@@ -5198,6 +5198,44 @@ describe('tvrb · 第三十条【弱势切抱团】', function() {
     expect(plan.blocks[0].picks[0].buyActionTag).toBe(CASH_NO_BUY_TAG);
   });
 
+  it('★★ 2026-08-18 天洋新材：toggle 主板第 5 ⇒ 不得再写成第 3；前三无同题材 ⇒ 空仓', function() {
+    // 用户报障原文：20日涨幅 toggle（竞价口径）里天洋新材是【第 5 名】，
+    // 但第三十条说明写成「总龙三 / 主板第 3 名」 ⇒ 两把尺子（名单内前五 vs 全市场前五）打架。
+    // 根因：旧 `ebbCtx.top5` 只收当日 9:25 名单，缺了爱丽家居 / 传智教育（当天不在名单、无竞价行），
+    //      把全市场第 5 压成了名单内第 3。现在第三十条改读 marketTop5（与 toggle 同源）。
+    const MARKET_TOP5 = [
+      { name: '爱丽家居', code: '603221', topic: '家居用品', pct: 156.85, rank20: 1, mainBoard: true, buyable: false },
+      { name: '一鸣食品', code: '605179', topic: '食品饮料', pct: 144.60, rank20: 2, mainBoard: true, buyable: true },
+      { name: '传智教育', code: '003032', topic: 'AI应用', pct: 142.44, rank20: 3, mainBoard: true, buyable: false },
+      { name: '高争民爆', code: '002827', topic: '基础建设', pct: 139.96, rank20: 4, mainBoard: true, buyable: true },
+      { name: '天洋新材', code: '603330', topic: '光模块,通信', pct: 111.27, rank20: 5, mainBoard: true, buyable: true }
+    ];
+    const ctx = Object.assign(ctxOf(TOP5), { marketTop5: MARKET_TOP5, marketTopReady: true });
+    const plan = buildTopicVolRatioPlan(grayTopics(), DM, { ebbCtx: ctx });
+    expect(plan.cashAlert.show).toBe(true);
+    expect(plan.weakHuddle).toBe(null);              // ⛔ 天洋第 5，不在前三 ⇒ 不选
+    const notes = plan.notes.join('\n');
+    expect(notes).toContain('爱丽家居');
+    expect(notes).toContain('一鸣食品');
+    expect(notes).toContain('传智教育');
+    expect(notes).not.toContain('天洋新材');          // ⛔ 不再把第 5 名说成第 3 名
+  });
+
+  it('★ 前三里有同题材票但没有 9:25 竞价数据 ⇒ 只占名次、不当买入票，仍然空仓', function() {
+    // 11-10 的「候选池只收 9:25 名单」不能被放宽：marketTop5 里 buyable=false 的票只参与名次。
+    const MARKET_TOP5 = [
+      { name: '大业股份', code: '603278', topic: TOPIC, pct: 120.0, rank20: 1, mainBoard: true, buyable: false },
+      { name: '新华传媒', code: '600825', topic: '文化传媒', pct: 110.0, rank20: 2, mainBoard: true, buyable: true },
+      { name: '九阳股份', code: '002242', topic: '家电', pct: 100.0, rank20: 3, mainBoard: true, buyable: true },
+      { name: '冰山冷热', code: '000530', topic: '冰雪产业', pct: 90.0, rank20: 4, mainBoard: true, buyable: true },
+      { name: '福莱新材', code: '605488', topic: TOPIC, pct: 80.0, rank20: 5, mainBoard: true, buyable: true }
+    ];
+    const ctx = Object.assign(ctxOf(TOP5), { marketTop5: MARKET_TOP5, marketTopReady: true });
+    const plan = buildTopicVolRatioPlan(grayTopics(), DM, { ebbCtx: ctx });
+    expect(plan.weakHuddle).toBe(null);              // 大业无竞价数据 ⇒ 不能买；福莱第 5 ⇒ 不在前三
+    expect(plan.notes.join('\n')).toContain('没有可买的');
+  });
+
   it('§10：20日涨幅前五还没就绪 ⇒ 不猜，说明区写「判不出」（⛔ 不等于今天没有抱团票）', function() {
     const noPool = ctxOf(null);
     delete noPool.top5;

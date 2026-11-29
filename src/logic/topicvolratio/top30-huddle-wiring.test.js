@@ -116,7 +116,7 @@ describe('第三十五条 · 两处「清空买点侧」都必须清掉它', () 
 
 describe('第三十五条 · 数据链路三环齐全（⑥）', () => {
   it('采集层：_ebbCtxOf 收第 11 参 range30Top，并产出 top30（名次是 rank30）', () => {
-    expect(COLLECT).toContain('range20Top10, range30Top) {');
+    expect(COLLECT).toContain('range20Top10, range30Top, range20MarketTop) {');
     expect(COLLECT).toContain('top30: top30,');
     expect(COLLECT).toContain('e.rank30 = i + 1;');
     // ⛔ 不许把 30 日下标塞进 rank20（那颗雷将来会被误读成「20日涨幅第 1 名」）
@@ -197,11 +197,15 @@ describe('第三十五条 · 转发层（collectDecisionTopics 重排 opts 时�
     expect(lit).toContain('range20Top10: (opts && opts.range20Top10) || null,');
     // 🔴 就是这一行漏了整整两轮报障（_ebbCtxOf 第 11 参恒 undefined）
     expect(lit).toContain('range30Top: (opts && opts.range30Top) || null,');
+    // ★★ [R20-MARKET-TOP 2026-11-29] 第三十条的全市场前五也必须一起转发
+    //   （undefined / null 语义不同，⛔ 不能写成 `|| null`）。
+    expect(lit).toContain('range20MarketTop: (opts && opts.range20MarketTop !== undefined) ? opts.range20MarketTop : undefined,');
   });
 
-  it('_ebbCtxOf 的第 11 参就是 range30Top（签名与调用两处必须同名同位）', () => {
-    expect(COLLECT).toContain('range30Top) {');
-    expect(COLLECT).toContain('opts && opts.range20Top10, opts && opts.range30Top);');
+  it('_ebbCtxOf 的第 11 参就是 range30Top、第 12 参就是 range20MarketTop（签名与调用两处必须同名同位）', () => {
+    expect(COLLECT).toContain('range30Top, range20MarketTop) {');
+    expect(COLLECT).toContain('opts && opts.range20Top10, opts && opts.range30Top,');
+    expect(COLLECT).toContain('opts && opts.range20MarketTop);');
   });
 });
 

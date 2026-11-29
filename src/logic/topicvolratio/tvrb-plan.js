@@ -1957,10 +1957,22 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
     //      本块是今天唯一还能买的那几只（渲染在灰化容器之外，语义必须一致 —— 与第二十九条同一条理由）。
     //   ⛔ 只在【常规空仓提醒】这一条分支里造：退潮首日 / 总龙首次分歧已各自接管 cashAlert，
     //      它们的买点通道（第二十一条 / 第二十五条）与本条互斥，⛔ 不许两条同时输出买点。
-    //   ⚠️ 池子取 `ebbCtx.top5`（已经是【只主板 + 20日涨幅降序 + 带 topic / rank20】）——
-    //      ⛔ 不在这里另排一次名次，那是第二份真相（§6）。
-    const whPool = (o.ebbCtx && Array.isArray(o.ebbCtx.top5)) ? o.ebbCtx.top5 : null;
+    //   ⚠️ 池子取 `ebbCtx.marketTop5`（全市场主板前五，带 topic / rank20 / buyable）；
+    //      老调用方没有 marketTop5 时才回落 `ebbCtx.top5`。⛔ 不在这里另排一次名次（§6）。
     const whTopic = String((out.cashAlert && out.cashAlert.topic) || '').trim();
+    // ★★ [R20-MARKET-TOP 2026-11-29 用户报障 · 8/18 天洋新材] 第三十条的排名参照改成【全市场主板前五】：
+    //   与「20日涨幅」toggle（竞价口径）的总龙一~五 同一份名次（`range20MarketTop` 来自
+    //   `readAuctionLegRange20Rank` 的 9:26 竞价口径全市场主板榜）。
+    //   ⛔ 不再用 `ebbCtx.top5`（那份只收当日 9:25 名单 ⇒ 会漏掉爱丽家居/传智教育，把第 5 名压成第 3 名）。
+    //   ⚠️ 11-10「候选池只收 9:25 名单」仍然有效：`marketTop5[].buyable=false` 的票只参与名次，
+    //      ⛔ 绝不作为买入票（见 tvrb-blocks#_buildWeakHuddleBlock 的 buyable 过滤）。
+    //   `marketTopReady=false`（名次还没读回来）⇒ whPool=null ⇒ 走 §10「判不出」，⛔ 不用名单内前五顶替。
+    const _mktReady = !(o.ebbCtx && o.ebbCtx.marketTopReady === false);
+    const whPool = _mktReady
+      ? ((o.ebbCtx && Array.isArray(o.ebbCtx.marketTop5) && o.ebbCtx.marketTop5.length > 0)
+          ? o.ebbCtx.marketTop5
+          : ((o.ebbCtx && Array.isArray(o.ebbCtx.top5)) ? o.ebbCtx.top5 : null))
+      : null;
 
     // ★★ [RULE-35 2026-11-18 用户口径] 第三十五条【30日涨幅抱团 · 补涨让路版】：
     //   空仓日先看【30日涨幅主板前三】（**9:26 竞价口径**）有没有与本灰色题材块【同大类】的票 ——
@@ -2047,7 +2059,7 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
           return t.name + '（' + (t.topic || '—') + '）';
         }).join('、');
         out.notes.push('⚠️【第' + WEAK_HUDDLE_RULE_NO + '条 · 弱势切抱团】20日涨幅主板前三名 = ' +
-          (topNames || '—') + '，其中【没有】' + whTopic + ' 的股票 ⇒ ' +
+          (topNames || '—') + '，其中【没有可买的】' + whTopic + ' 股票（要么不同题材，要么当天没有 9:25 竞价数据）⇒ ' +
           '灰色题材块里没有可抱团的市场龙头 ⇒ 【今天仍然空仓】（不选、不替补）。' +
           // ★ [CORE-CAT 2026-10-29] 把判据写清：上面括号里是【细分题材原文】，比对用的是【核心词大类】——
           //   ⛔ 用户看到的「家电」与块名「大消费」不是同一层级，不写清会以为是判错了（10-29 报障）。

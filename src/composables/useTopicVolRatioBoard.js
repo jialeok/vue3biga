@@ -1540,16 +1540,17 @@ export function useTopicVolRatioBoard() {
     // ①-c2 ★★ [R20-926 2026-10-24 用户口径] 展示日的【20日涨幅 · 9:26 竞价口径】主板名次。
     //   只服务一件事：买点侧走 20日涨幅通道的票（退潮替补 / 切换日新龙）在说明区写出
     //   「9:26 那一刻的涨幅 + 第几名」。
-    //   ⚠️ [TVRB-AUC-BOARD 2026-11-10] 它本身【不参与选股】，但选股的候选池现在也恒用竞价口径
-    //     （见 tvrb-auction-board.js）⇒ 说明里的名次与真实选股榜同口径，不会再出现「名次对不上」。
-    //   §26：一天只读一次（模块内会话缓存 + 单飞）；读不到 ⇒ null ⇒ 规则层一条说明都不写（§10）。
+    //   ⚠️ [TVRB-AUC-BOARD 2026-11-10] 候选池恒用竞价口径（见 tvrb-auction-board.js）。
+    //     ★ [R20-MARKET-TOP 2026-11-29] 这份【全市场主板名次】现在同时是第三十条的排名参照
+    //       （与「20日涨幅」toggle 同源）；但它只决定名次，⛔ 不放宽候选资格（buyable 仍由 9:25 名单决定）。
+    //   §26：一天只读一次（模块内会话缓存 + 单飞）；读不到 ⇒ null ⇒ 第三十条写「判不出」（§10）。
     if (d && r20AucDate.value !== d) {
       readAuctionLegRange20Rank(d).then(function(m) {
         if (currentDate.value !== d) return;      // 竞态：期间切了日期 ⇒ 丢弃
         r20AucMap.value = (m && m.size > 0) ? m : null;
         r20AucDate.value = d;
       }).catch(function(e) {
-        // §10：失败必须可见（但这个值只影响一条说明，⛔ 不影响任何选股结论）
+        // §10：失败必须可见（★ [R20-MARKET-TOP 2026-11-29] 现在会影响第三十条的排名参照 ⇒ 读不到时规则写「判不出」）
         console.warn('[TVRB] 20日涨幅 9:26 口径名次读取失败（只影响说明文案）:', e && e.message);
         r20AucMap.value = null;
         r20AucDate.value = d;
@@ -2124,6 +2125,29 @@ export function useTopicVolRatioBoard() {
       const _aucBoard = getTvrbAuctionBoard(d);
       const _aucReady = !!(_aucBoard && _aucBoard.ready && _aucBoard.top5.length > 0);
       const _r20Top = _aucReady ? _aucBoard.top5 : (getRange20Leaders(d) || null);
+      // ★★ [R20-MARKET-TOP 2026-11-29 用户报障 · 8/18 天洋新材] 「20日涨幅主板前三」必须与
+      //   「20日涨幅」toggle 看到的名次同一把尺子：
+      //     · 上面的 `_aucBoard.top5` 只收【当日 9:25 名单】内的票（11-10 为防止补位票进候选池），
+      //       但 toggle 的总龙一~五 还包含 `stock_range20_pct` 里、当天不在名单的高涨幅票；
+      //     · 8/18 实测：toggle 主板前五 = 爱丽/一鸣/传智/高争/天洋（天洋第 5），
+      //       而 `_aucBoard.top5` 缺了爱丽/传智 ⇒ 天洋被写成「第 3」⇒ 用户看到的第 5 与说明第 3 打架。
+      //   ⇒ 第三十条的【排名参照】改用 `readAuctionLegRange20Rank` 的全市场主板名次（与 toggle 同源）；
+      //     候选是否【可买】仍由 9:25 名单决定（marketTop5[].buyable，见 decision-collect）。
+      //   ⚠️ 两份池子各司其职：`range20Top` 继续喂第三十一/三十二/二十八/二十九等候选池（⛔ 不放宽）；
+      //      只有第三十条的「市场总龙前三」读 `range20MarketTop`。
+      const _r20MarketTop = (function() {
+        const m = r20AucMap.value;
+        if (!m || typeof m.forEach !== 'function' || m.size === 0) return null;
+        const arr = [];
+        m.forEach(function(v, name) {
+          if (!v || !isFinite(Number(v.rank))) return;
+          arr.push({ stock: name, pct: v.pct, days: v.days, code: getStockCode(name) || '', _rank: Number(v.rank) });
+        });
+        arr.sort(function(a, b) { return a._rank - b._rank; });
+        return arr.slice(0, 5).map(function(x) {
+          return { stock: x.stock, pct: x.pct, days: x.days, code: x.code };
+        });
+      })();
       const _r20Wide = _aucReady ? _aucBoard.wide : (getRange20LeadersWide(d) || null);
       const _r20Top10 = _aucReady ? _aucBoard.top10 : (getRange20LeadersTop10(d) || null);
       // ★★ [RULE-35 2026-11-18 用户口径] 第三十五条【30日涨幅抱团】的候选池 =
@@ -2197,6 +2221,10 @@ export function useTopicVolRatioBoard() {
         //   买点侧替补的【唯一】来源。恒 9:25 竞价口径榜；判不出才回落收盘口径发布榜（§10）。
         //   null = 该日还没发布结论 ⇒ 退潮规则本次不生效（§10，不猜）。
         range20Top: _r20Top,
+        // ★★ [R20-MARKET-TOP 2026-11-29] 第三十条「市场总龙前三」的排名参照 =
+        //   全市场 9:26 竞价口径主板前五（与「20日涨幅」toggle 的总龙一~五同一份名次）；
+        //   null = 名次还没读回来（§10：规则层先写「判不出」，⛔ 不回落成名单内第 N 名）。
+        range20MarketTop: _r20MarketTop,
         // ★★ [NEW-DRAGON-08 2026-10-22 用户口径] 20日涨幅【前八】—— 第二十八条挑新龙候选池。
         range20Wide: _r20Wide,
         // ★★ [EBB-MAIN-TOPIC 2026-10-25 用户口径] 20日涨幅【前十】—— 退潮判定
