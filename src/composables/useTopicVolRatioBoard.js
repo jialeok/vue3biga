@@ -189,6 +189,8 @@ import { buildLeaderDivergence, shouldGateBuySide } from '../logic/auction/leade
 import { getRange20WindowDates, RANGE20_PROBE_DAYS, isAfterCloseOf } from '../logic/auction/range20.js';
 //   K 线（同花顺，免费 0 额度）取总龙的每天收盘涨幅 + 开盘涨幅（竞价涨幅 = open/昨收-1）。
 import { fetchDailyPctRange } from '../data/daily-pct-range.js';
+// ★★ [ROUNDABOUT 2026-11-29 用户口径] 第三十九条「绕异动成功」的三天竞价口径偏离事实
+import { readRoundaboutAbnormalFact } from '../data/roundabout-abnormal-fact.js';
 // ★ 买点侧专用龙位（= 同一把尺子 computeDragonRankMap，只把十日涨幅换成 9:26 口径那份）
 import { rankDragonsWithPctMap } from '../logic/decision/decision-rules.js';
 // ★★ [EBB-R8 2026-10-14 用户口径] 退潮判定【落库表】的读写入口（§5 唯一出处）。
@@ -1841,6 +1843,52 @@ export function useTopicVolRatioBoard() {
    */
   const prevNextDayBuy = ref({ date: '', names: null, note: '', status: '' });
 
+  /**
+   * ★★ [ROUNDABOUT 2026-11-29 用户口径] 第三十九条【绕异动成功（假死回生）】的事实。
+   *
+   * 形状 = `{ date, status, ok, hit, hits, note, error }`：
+   *   · `status:'loading'` ⇒ 事实还没读完 ⇒ 定稿门控第 ⑲ 项挂住（⛔ 不许先定稿再补）；
+   *   · `ok:true` + `hit` ⇒ 命中那一只（当天唯一可买）；
+   *   · `ok:false` ⇒ 判不出（三天竞价行 / 指数腿 / 逐日腿缺）⇒ 规则层不施加限制，说明区如实标注（§10）。
+   * ⚠️ 消费侧必须核对日期（`date === 展示日`），切日期那一帧⛔ 不拿 A 日顶 B 日。
+   */
+  const roundaboutFact = ref({ date: '', status: '', ok: false, hit: null, hits: [], note: '', error: '' });
+
+  function _loadRoundaboutFact(d) {
+    const key = String(d || '').trim();
+    if (!key) {
+      roundaboutFact.value = { date: '', status: 'done', ok: false, hit: null, hits: [], note: '', error: '' };
+      return;
+    }
+    const pd = getPreviousTradingDay(key) || '';
+    const pd2 = pd ? (getPreviousTradingDay(pd) || '') : '';
+    if (!pd || !pd2) {
+      roundaboutFact.value = { date: key, status: 'done', ok: false, hit: null, hits: [], note: '', error: '' };
+      return;
+    }
+    roundaboutFact.value = { date: key, status: 'loading', ok: false, hit: null, hits: [], note: '', error: '' };
+    readRoundaboutAbnormalFact({ asOf: key, pd: pd, pd2: pd2 }).then(function(f) {
+      if (_disposed) return;
+      if (String(currentDate.value || '').trim() !== key) return;
+      roundaboutFact.value = {
+        date: key,
+        status: 'done',
+        ok: !!(f && f.ok === true),
+        hit: (f && f.hit) || null,
+        hits: (f && Array.isArray(f.hits)) ? f.hits : [],
+        note: (f && f.note) || '',
+        error: (f && f.error) || ''
+      };
+    }).catch(function(e) {
+      if (_disposed) return;
+      if (String(currentDate.value || '').trim() !== key) return;
+      roundaboutFact.value = {
+        date: key, status: 'done', ok: false, hit: null, hits: [],
+        note: '', error: String((e && e.message) || e)
+      };
+    });
+  }
+
   // ★★ [RULES-BUMP-ALL 2026-11-14 用户口径] 这里原有一个 `_bjTodayKey()`（北京「今天」日期串），
   //   唯一用途是给 `allowRulesInvalidation` 传「今天 true / 历史日 false」，让规则升级只重算今天。
   //   用户本轮明确推翻（原话「这个和规则没有关吧？你重算一遍」）⇒ 该选项与它一起删除，
@@ -2548,7 +2596,12 @@ export function useTopicVolRatioBoard() {
         //   auto   = 自动口径（9:25 竞价 / 收盘）在今天的 Map ⇒ 第三十六条「逼近不买」+ 三十六·b「异动卖」
         //   byDate = 收盘口径的历史日 Map（含上一交易日）⇒ 第三十四条「异动次日」
         //   ⚠️ 空事实（判不出）时规则层一律「不施加限制」，并由 `deviationRuleGapText` 在说明区交代。
-        devFacts: _dev.devFacts.value
+        devFacts: _dev.devFacts.value,
+        // ★★ [ROUNDABOUT 2026-11-29 用户口径] 第三十九条【绕异动成功】的事实：
+        //   日期对得上 + 已读完才注入（§10：⛔ 不拿旧日期顶替；loading 期间传 null，门控第 ⑲ 项会挂住）。
+        roundaboutAbnormal: (roundaboutFact.value.date === d && roundaboutFact.value.status === 'done')
+          ? roundaboutFact.value
+          : null
       });
 
       // ★★ [TVRB-DATA-GATE 2026-11-04] 把判定结果挂进 plan（§6：一行结论只有一个出处）。
@@ -2802,7 +2855,10 @@ export function useTopicVolRatioBoard() {
         //   与 ⑩ topicLibraryReady（只看 stock_topics 库）不同：原尚股份这类票的题材只在 hot
         //   note 里，库里没有。不等它 ⇒ 题材还是 '-'（大消费 3 只）时就定稿，hot 到货重建后
         //   变 4 只、九阳股份进出 ⇒「变来变去」。标志由 Data 层重建后置位（reactive，可读可追踪）。
-        hotDerivedTopicsReady: isHotDerivedTopicsReady()
+        hotDerivedTopicsReady: isHotDerivedTopicsReady(),
+        // ★★ [ROUNDABOUT 2026-11-29 用户口径 · 第十九项] 第三十九条的三天竞价口径偏离事实读完没有。
+        //   与 ⑰ 官方偏离值 / ⑬ 20 日榜 / ⑯ 30 日榜同一个病：事实没到就定稿 ⇒ 命中日被冻结成普通结论。
+        roundaboutTried: (roundaboutFact.value.date === d && roundaboutFact.value.status === 'done')
       });
       if (!_settle.settled) {
         plan.buyPending = true;
@@ -3488,6 +3544,9 @@ export function useTopicVolRatioBoard() {
     //   供今日卖点侧自动继承（用户不用再逐只补打「买入」标签）。
     //   ⚠️ 与 `_loadPlanSnapshot` 同一个入口、同一套竞态复核（回来时核对 currentDate 没被切走）。
     _loadPrevBuyPlanNames(d);
+    // ★★ [ROUNDABOUT 2026-11-29] 第三十九条：读「当天 + 前两个交易日」的竞价口径偏离事实
+    //   （命中日会把常规题材块里其它票灰化；判不出 ⇒ 不施加限制，§10）。
+    _loadRoundaboutFact(d);
     // ★★ [BUY-PUBLISH 2026-10-31 · 第五版] 换日 ⇒ **解冻**：新的一天要重新等数据、重新定稿。
     //   ⛔ 这里是唯一的自动解冻口（另一个是用户手动 `refresh()`）；两者都不在时，屏幕永不变。
     const _pub = _buyPublished.value;
@@ -3918,6 +3977,13 @@ export function useTopicVolRatioBoard() {
   }
   const top30Huddle = computed(() => _compactDropMerged((displayPlan.value && displayPlan.value.top30Huddle) || null));
   /**
+   * ★★ [ROUNDABOUT 2026-11-29 用户口径] 第三十九条【绕异动成功（假死回生）】独立买点块。
+   * ⚠️ 与 top30Huddle 同一约定：它【不在 blocks 里】，视图必须渲染在灰化容器【之外】
+   *   （它是当天唯一可买的那一只，不能被父级 grayscale 吞掉）。
+   *   未命中 / 命中股已在题材块里 / 判不出 ⇒ null ⇒ 视图 v-if 不渲染（§10 不拿空壳冒充结论）。
+   */
+  const roundaboutBuy = computed(() => _compactDropMerged((displayPlan.value && displayPlan.value.roundaboutBuy) || null));
+  /**
    * ★★ [WEAK-HUDDLE 2026-10-27 用户口径] 第三十条【弱势切抱团】那一块（20日涨幅主板前三 ∧ 与退潮题材同题材）。
    * ⚠️ 与 ebbBuy / divergeBuy / newDragon / range10Backup 同一约定：它【不在 blocks 里】，
    *   视图必须渲染在灰化容器（.tvrb-buy-list.tvrb-ebb）【之外】—— 它是今天唯一还能买的那一只，
@@ -4198,7 +4264,9 @@ export function useTopicVolRatioBoard() {
       // ★★ [CATCH-UP 2026-10-27] 补涨题材同理（第三十一条，同样不在 blocks 里）
       catchUp.value ? [catchUp.value] : [],
       // ★★ [NEW-DRAGON-LIFE 2026-11-28] 第三十七条续命票也要抓分笔（同样不在 blocks 里）
-      newDragonLife.value ? [newDragonLife.value] : []].forEach(function(arr) {
+      newDragonLife.value ? [newDragonLife.value] : [],
+      // ★★ [ROUNDABOUT 2026-11-29] 第三十九条绕异动成功票也要抓分笔（同样不在 blocks 里）
+      roundaboutBuy.value ? [roundaboutBuy.value] : []].forEach(function(arr) {
       arr.forEach(function(b) {
         (b.picks || []).forEach(function(p) {
           if (p && p.name && !seen.has(p.name)) seen.set(p.name, String(p.code || ''));
@@ -4393,6 +4461,8 @@ export function useTopicVolRatioBoard() {
     catchUp,
     // ★★ [NEW-DRAGON-LIFE 2026-11-28 用户口径] 第三十七条「新龙续命」买点块（渲染在灰化容器之外）
     newDragonLife,
+    // ★★ [ROUNDABOUT 2026-11-29 用户口径] 第三十九条「绕异动成功」买点块（渲染在灰化容器之外）
+    roundaboutBuy,
     divergePending,
     divergeWaitText,
     // ★★ [BUY-SETTLE 2026-10-31] 买点侧 7 项异步输入未全部落地 ⇒ 视图收起选票、只挂占位

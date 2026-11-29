@@ -1948,6 +1948,30 @@
     color: #0f766e;
 }
 
+/* ★★ [ROUNDABOUT 2026-11-29 用户口径] 第三十九条【绕异动成功（假死回生）】容器 ——
+   与上面几段同一前提：⛔ 必须渲染在灰化容器 .tvrb-buy-list（父级 grayscale）【之外】，
+   它正是当天【唯一可买】的那一只。
+   ⚠️ 配色用【琥珀 amber】而不是青（第三十五条）/ 靛蓝（第三十七条）：本看板规矩是
+      「一条规则一个可区分的颜色」，不能和「抱团 / 续命」读混。
+   ⚠️ 左侧 4px 强调边：它是覆盖式结论（常规题材块其它票全部不买），视觉权重与第三十五条同级。 */
+.tvrb-roundabout-only-buy {
+    margin: 2px 0 8px;
+    padding: 7px 9px 8px;
+    background: linear-gradient(180deg, #fffbeb 0%, #fef3c7 100%);
+    border: 2px solid #b45309;
+    border-left-width: 4px;
+    border-radius: 10px;
+    box-shadow: 0 1px 2px rgba(180, 83, 9, 0.12);
+}
+
+.tvrb-roundabout-only-label {
+    margin-bottom: 5px;
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    color: #92400e;
+}
+
 /* ★★ [NEW-DRAGON-LIFE 2026-11-28 用户口径] 第三十七条【新龙续命】容器 ——
    与上面几段同一前提：⛔ 必须渲染在 .tvrb-buy-list.tvrb-ebb（父级 grayscale + opacity）【之外】，
    CSS 的 filter 不能被后代撤销，放进去等于把今天要续命持有的这只也灰掉。

@@ -7,11 +7,11 @@
 //   opts.dataGateBlocked 为真时，必须走 _clearBuySideForDataGate 把买点侧清空；
 //   ⛔ 只在视图层 v-if 挡不住未来新增的买点通道。
 
-import { TVRB_MIN_COUNT, TVRB_TOPIC_LIMIT, TVRB_SMALL_TOPIC_MAX, TVRB_CASH_ALERT_AVG_VR, EBB_NO_BUY_TAG, EBB_NO_BUY_TONE, WEAK_HUDDLE_RULE_NO, WEAK_HUDDLE_TAG, WEAK_HUDDLE_TOP_N, WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG, CATCH_UP_RULE_NO, CATCH_UP_TAG, CATCH_UP_RANK_FROM, CATCH_UP_RANK_TO, CATCH_UP_MIN_COUNT, CATCH_UP_MAX_COUNT, CATCH_UP_MIN_STREAK, TOPIC_LEADER_LIMITDOWN_RULE_NO, TOPIC_LEADER_LIMITDOWN_TAG, TOPIC_LEADER_LIMITDOWN_NO_BUY_TAG, TVRB_CASH_ALERT_NONE, NEW_DRAGON_TAG, NEW_DRAGON_LOOKBACK_DAYS, NEW_DRAGON_CERTIFY_TOP_N, NEW_DRAGON_FAMILY_MIN_COUNT, ABNORMAL_RULE_NO, ABNORMAL_NO_BUY_TAG, ABNORMAL_NO_BUY_TONE, ABNORMAL_KIND_NEXT_DAY, ABNORMAL_KIND_LEADER_NOW, TVRB_ABNORMAL_NONE, SECOND_TOPIC_VOLWEAK_NO_BUY_TAG, TOP30_HUDDLE_RULE_NO, TOP30_HUDDLE_TAG, EBB_SECOND_RULE_NO, EBB_TOPIC_BAN_TAG, NEW_DRAGON_LIFE_RULE_NO } from './tvrb-constants.js';
+import { TVRB_MIN_COUNT, TVRB_TOPIC_LIMIT, TVRB_SMALL_TOPIC_MAX, TVRB_CASH_ALERT_AVG_VR, EBB_NO_BUY_TAG, EBB_NO_BUY_TONE, WEAK_HUDDLE_RULE_NO, WEAK_HUDDLE_TAG, WEAK_HUDDLE_TOP_N, WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG, CATCH_UP_RULE_NO, CATCH_UP_TAG, CATCH_UP_RANK_FROM, CATCH_UP_RANK_TO, CATCH_UP_MIN_COUNT, CATCH_UP_MAX_COUNT, CATCH_UP_MIN_STREAK, TOPIC_LEADER_LIMITDOWN_RULE_NO, TOPIC_LEADER_LIMITDOWN_TAG, TOPIC_LEADER_LIMITDOWN_NO_BUY_TAG, TVRB_CASH_ALERT_NONE, NEW_DRAGON_TAG, NEW_DRAGON_LOOKBACK_DAYS, NEW_DRAGON_CERTIFY_TOP_N, NEW_DRAGON_FAMILY_MIN_COUNT, ABNORMAL_RULE_NO, ABNORMAL_NO_BUY_TAG, ABNORMAL_NO_BUY_TONE, ABNORMAL_KIND_NEXT_DAY, ABNORMAL_KIND_LEADER_NOW, TVRB_ABNORMAL_NONE, SECOND_TOPIC_VOLWEAK_NO_BUY_TAG, TOP30_HUDDLE_RULE_NO, TOP30_HUDDLE_TAG, EBB_SECOND_RULE_NO, EBB_TOPIC_BAN_TAG, NEW_DRAGON_LIFE_RULE_NO, ROUNDABOUT_RULE_NO } from './tvrb-constants.js';
 import { pickFamilyNewDragon, splitTopicSegs, isLineageTopic } from './new-dragon-family.js';
 import { _normTopic, _sameTopicLoose, makeEbbTopicBan, ebbBanTopicsOf, buildLeaderEventTimeline, LEADER_EVENT_BASIS, _num, _pct2, _streakWord, _secondTopicLeaderInTop10, _range10RankMapOf, _closeRankOf, _rankTopEntries, _topicTop10Hits, _windowTextOf, _todayRankPhrase, _rankLabelOf, _oldTopicNameOf, _oldTopicBasisOf, _isBuyablePick } from './tvrb-utils.js';
 import { detectEbbDay, secondEbbTopicOfPrevDay, buildEbbDayRecord } from './tvrb-ebb.js';
-import { _applyPrevEbbSecondNoBuy, _applyLeaderLimitDownNoBuy, _applySecondTopicVolWeakNoBuy, _applyBigSecondR10NoBuy, _applyBigSecondR10SellNote, _applyEbbSellRules, _buildEbbPicksBlock, _applyEbbBuyRules, _applyCashAlertBuyRules, _applyDivergeNoBuyRules, _applyAbnormalNoBuyRules, _buildDivergeBuyBlock, _buildDivergeCashAlert, _buildWeakHuddleBlock, _buildLeaderLimitDownHuddleBlock, _buildCatchUpBlock, _buildTop30HuddleBlock, resolveTvrbTier, avgVolRatioOf, formatAvgVolRatio, buildCashAlert, _dragonCandidates, _buildBlock, _buildNewDragonBlock, _withAuctionLegPct, _buildRange10BackupBlock, _applyAbnormalTopicBan, _applyEbbTopicBan, _applyLeaderNearTopicBan } from './tvrb-blocks.js';
+import { _applyPrevEbbSecondNoBuy, _applyLeaderLimitDownNoBuy, _applySecondTopicVolWeakNoBuy, _applyBigSecondR10NoBuy, _applyBigSecondR10SellNote, _applyEbbSellRules, _buildEbbPicksBlock, _applyEbbBuyRules, _applyCashAlertBuyRules, _applyDivergeNoBuyRules, _applyAbnormalNoBuyRules, _buildDivergeBuyBlock, _buildDivergeCashAlert, _buildWeakHuddleBlock, _buildLeaderLimitDownHuddleBlock, _buildCatchUpBlock, _buildTop30HuddleBlock, resolveTvrbTier, avgVolRatioOf, formatAvgVolRatio, buildCashAlert, _dragonCandidates, _buildBlock, _buildNewDragonBlock, _withAuctionLegPct, _buildRange10BackupBlock, _applyAbnormalTopicBan, _applyEbbTopicBan, _applyLeaderNearTopicBan, _applyRoundaboutSuccess } from './tvrb-blocks.js';
 // ★★ [NEXT-DAY-BUY 2026-11-27 用户口径 · 规则手册八修] 第二十八条「次日买」与「次日承接块」
 //    独立成一个模块（⛔ 不并进 tvrb-blocks 的当天买通道）：本文件的职责只是**接线**。
 import { markNextDayBuy, finalizeNextDayBuy } from './nextday-buy.js';
@@ -767,6 +767,9 @@ export function pickNewDragon(top5, everInTop5, info) {
  *                   缺省 ⇒ 退回 prevRange10（收盘口径）并在文案里注明（§10 口径不许含糊）。
  *        prevRange10 = 上一交易日【收盘口径】的十日涨幅（readRangePctForDate(prevDate)）——
  *                   异动次日判定的退路 + 「昨日数值」的展示口径。
+ *        roundaboutAbnormal = ★★ [ROUNDABOUT 2026-11-29 用户口径] 第三十九条的事实（组合式异步读好注入）：
+ *                   `{status:'done', ok, hit:{name,code,window,devP2,devP1,dev0,thr,aucPct}, hits, note, error}`。
+ *                   `ok:false` ⇒ 判不出、不施加限制（§10）；`hit:null` 且 note 非空 ⇒ 多命中、不接管。
  * @returns {{topics:Array, blocks:Array, buy:object, sell:Array, excludedTopics:Array,
  *            notes:Array, pickCount:number, buyNames:Set<string>, cashAlert:object, ebb:object|null}}
  *   topics        —— 全部参与排名的题材（含被排除的），按排名，供说明 / 复核
@@ -836,7 +839,10 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
       top30Huddle: null,
       // ★★ [NEW-DRAGON-LIFE 2026-11-28 用户口径] 第三十七条：新龙续命（昨日买过、今日仍是龙一）。
       //   与 top30Huddle 同一理由挂在买点对象里：四个装饰器经 _buyBlocksOf 遍历取块（§6）。
-      newDragonLife: null
+      newDragonLife: null,
+      // ★★ [ROUNDABOUT 2026-11-29 用户口径] 第三十九条：绕异动成功（当天唯一可买）。
+      //   与 top30Huddle 同一理由挂在买点对象里：四个装饰器经 _buyBlocksOf 遍历取块（§6）。
+      roundaboutBuy: null
     },
     sell: [],
     excludedTopics: [],
@@ -881,6 +887,9 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
     //   空仓日里，昨日买点侧真的买了、今日仍是所在题材龙一的票 ⇒ 续命买入（渲染在灰化容器之外）。
     //   不命中 / 判不出 / 非空仓日 ⇒ 恒为 null（视图 v-if 不渲染，§10 不拿空壳冒充结论）。
     newDragonLife: null,
+    // ★★ [ROUNDABOUT 2026-11-29 用户口径] 第三十九条【绕异动成功】独立买点块：
+    //   命中股不在任何常规题材块里时构造（独立容器、渲染在灰化容器之外）；在块里 / 未命中 ⇒ null。
+    roundaboutBuy: null,
     // ★★ [LEADER-LIMITDOWN 2026-11-02 用户口径] 第三十二条【题材龙一竞价跌停 ⇒ 切抱团】的事实：
     //   `{topic, name, code, aucPct, aucPctText, count, avgText}` —— 由扫描循环在发现
     //   「排名第一的入选题材的龙一竞价跌停」时写下；没命中 ⇒ 恒为 null（§11 零行为变化）。
@@ -2781,6 +2790,35 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
   //     剔出 buyNames 要赶在卖点判「今天又进买点 ⇒ 持有」之前（与 [ABN-TB] / [DEV-RULE] 同一不变式）。
   _applyLeaderNearTopicBan(out, o.stockTopicsOf);
 
+  // ★★ [ROUNDABOUT 2026-11-29 用户口径] 第三十九条【绕异动成功（假死回生）】：
+  //   前两个交易日（同一窗口）连续两天逼近红线、当天脱离且 9:25 竞价高开 ⇒ 命中股是今天【唯一可买】。
+  //   · 只覆盖 `out.blocks`（常规题材块）：其它票灰化 + 标签【绕异动 · 其它不买】、剔出 buyNames；
+  //   · 命中股不在块里 ⇒ 构造 `out.roundaboutBuy` 独立块（灰化容器之外）；
+  //   · 其它通道（29条候补 / 抱团 / 补涨 / 新龙 / 承接 / 续命）一律不动（用户「现阶段只影响题材块」）。
+  //   ⚠️ 必须排在所有【块级】改写之后、卖点段之前：剔出 buyNames 要赶在卖点判「今天又进买点 ⇒ 持有」之前。
+  //   ⚠️ 与第三十四条：`out.abnormal.show === true` 时由 `_applyRoundaboutSuccess` 自动让位（空仓更严）。
+  const _ra = (o.roundaboutAbnormal && typeof o.roundaboutAbnormal === 'object') ? o.roundaboutAbnormal : null;
+  if (_ra && _ra.ok === true) {
+    if (_ra.hit) {
+      const _raRes = _applyRoundaboutSuccess(out, _ra.hit, fOpts, list);
+      const _hh = _ra.hit;
+      out.notes.push('⚠️【第' + ROUNDABOUT_RULE_NO + '条 · 绕异动成功】今天【' + _hh.name + '】前两个交易日连续两天' +
+        '（' + (Number(_hh.window) === 30 ? '30 日' : '10 日') + '窗口）在红线附近徘徊（' +
+        (_hh.devP2 === null ? '—' : Number(_hh.devP2).toFixed(2) + '%') + ' → ' +
+        (_hh.devP1 === null ? '—' : Number(_hh.devP1).toFixed(2) + '%') + '），今天回到 ' +
+        (_hh.dev0 === null ? '—' : Number(_hh.dev0).toFixed(2) + '%') + '（脱离）且 9:25 竞价 ' +
+        (Number(_hh.aucPct) > 0 ? '+' : '') + Number(_hh.aucPct).toFixed(2) + '%（高开）⇒ 绕异动成功、假死回生。' +
+        '今天它【唯一可买】：常规题材块里其它 ' + _raRes.count + ' 只已灰化、不替补；其它通道不受影响。' +
+        (_raRes.inBlock ? '（它已在某个题材块里，就地打标签）' : '（它不在任何题材块里，已单独列一行）'));
+    } else if (_ra.note) {
+      out.notes.push('⚠️ ' + _ra.note);
+    }
+  } else if (_ra && _ra.status === 'done') {
+    out.notes.push('⚠️【第' + ROUNDABOUT_RULE_NO + '条 · 绕异动成功】本次【判不出】——' +
+      (_ra.note || _ra.error || '三天竞价口径偏离数据不完整') +
+      '；本条本次【不施加限制】，其它规则照常生效（§10：判不出 ≠ 今天没有，也不空仓）。');
+  }
+
   // ★★ [EBB-TOPIC-MEMBER 2026-11-27 用户口径] 第二十条买点侧分流 · 二次确认退潮 ⇒ 退潮题材【票级】收口。
   //   常规扫描已在候选层剔除（不占名额、块内顺延）；这里兜住【不经过块候选序列】的通道
   //   （21 退潮替补 / 30 抱团 / 31 补涨 / 35 三十日抱团），把残留的命中票改成【退潮题材不买】。
@@ -2853,6 +2891,21 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
   if (o.sellMemberStats) out.sellMemberStats = o.sellMemberStats;
   if (sellRows.length > 0 && list.length > 0) {
     out.sell = buildSellPlan(sellRows, list, dragonMap, ctx.prevDragonNames || null, out.buyNames);
+    // ★★ [ROUNDABOUT 2026-11-29 用户口径 · 铁律 4] 第三十九条命中股若昨天买过：
+    //   今天它仍是【唯一可买】⇒ 卖点侧维持【持有】，并写清是第39条让它继续持有（买点 / 卖点两侧说明同源）。
+    //   ⛔ 不改分组、不改客观数据、不删行；只补这一只的 actionNote。
+    if (_ra && _ra.ok === true && _ra.hit && _ra.hit.name) {
+      const _raName = String(_ra.hit.name).trim();
+      (out.sell || []).forEach(function(g) {
+        (g.items || []).forEach(function(it) {
+          if (!it || String(it.name || '').trim() !== _raName) return;
+          const _oldNote = String(it.actionNote || '').trim();
+          it.actionNote = '【第' + ROUNDABOUT_RULE_NO + '条 · 绕异动成功】今天它仍是唯一可买' +
+            '（前两个交易日同一窗口连续逼近红线、今天脱离且 9:25 竞价高开）⇒ 卖点侧维持【持有】，' +
+            '不按普通卖出处理。' + (_oldNote ? ' ' + _oldNote : '');
+        });
+      });
+    }
     // ★ [SELL-AVG-VR 2026-10-11 用户报障] 卖点侧题材标题行也要显示【平均竞价量比】——
     //   用户原话：「题材量比看板的卖点侧，题材的平均量比数值没有显示出来，只出现 -，这个符号。修复下」。
     //   根因（两处叠加，缺一不可）：① 分组 g 是 buildSellPlan 产出的（那是决策看板的实现，

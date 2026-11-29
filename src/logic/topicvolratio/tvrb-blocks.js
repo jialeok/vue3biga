@@ -11,7 +11,9 @@
 // 外部依赖的口径说明（原 topic-vol-ratio-rules.js 头部的 import 注释，逐条搬过来）：
 
 import { TVRB_MIN_COUNT, TVRB_MID_MAX, TVRB_PICK_MID, TVRB_PICK_BIG, TVRB_SMALL_TOPIC_MAX, TVRB_CASH_ALERT_AVG_VR, EBB_PICK_TAG, EBB_PICK_TONE, EBB_NO_BUY_TAG, EBB_NO_BUY_TONE, EBB_SECOND_BUY_TAG, EBB_SECOND_BUY_TONE, EBB_SECOND_RULE_NO, CASH_NO_BUY_TAG, CASH_NO_BUY_TONE, WEAK_HUDDLE_RULE_NO, WEAK_HUDDLE_TAG, WEAK_HUDDLE_BLOCK_TOPIC, WEAK_HUDDLE_TOP_N, WEAK_HUDDLE_TONE, WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG, WEAK_HUDDLE_LIMITDOWN_NO_BUY_TONE, CATCH_UP_RULE_NO, CATCH_UP_TAG, CATCH_UP_BLOCK_TOPIC, CATCH_UP_RANK_FROM, CATCH_UP_RANK_TO, CATCH_UP_MIN_COUNT, CATCH_UP_MAX_COUNT, CATCH_UP_MIN_STREAK, CATCH_UP_TONE, TOPIC_LEADER_LIMITDOWN_RULE_NO, TOPIC_LEADER_LIMITDOWN_TAG, TOPIC_LEADER_LIMITDOWN_BLOCK_TOPIC, TOPIC_LEADER_LIMITDOWN_NO_BUY_TAG, TOPIC_LEADER_LIMITDOWN_NO_BUY_TONE, SECOND_TOPIC_VOLWEAK_NO_BUY_TAG, SECOND_TOPIC_VOLWEAK_NO_BUY_TONE, BIG_SECOND_R10_NO_BUY_TAG, BIG_SECOND_R10_NO_BUY_TONE, DIVERGE_DIP_TAG, DIVERGE_FOLLOW_TAG, DIVERGE_NO_BUY_TAG, DIVERGE_BUY_TONE, DIVERGE_NO_BUY_TONE, DIVERGE_RULE_NO, TVRB_CASH_ALERT_NONE, SWITCH_RULE_NO, NEW_DRAGON_TAG, NEW_DRAGON_TONE, RANGE10_BACKUP_TONE, RANGE10_BACKUP_TAG, ABNORMAL_RULE_NO, ABNORMAL_NO_BUY_TAG, ABNORMAL_NO_BUY_TONE, ABNORMAL_KIND_NEXT_DAY, ABNORMAL_TOPIC_BAN_TAG, ABNORMAL_TOPIC_BAN_TONE, EBB_TOPIC_BAN_TAG, EBB_TOPIC_BAN_TONE, TOP30_HUDDLE_RULE_NO, TOP30_HUDDLE_TAG, TOP30_HUDDLE_BLOCK_TOPIC, TOP30_HUDDLE_TONE, TOP30_HUDDLE_TOP_N, LEADER_NEAR_TOPIC_RULE_NO, LEADER_NEAR_TOPIC_NO_BUY_TAG, LEADER_NEAR_TOPIC_TONE,
-R29_TOPIC_GATE_MIN_COUNT, R29_TOPIC_GATE_NO_BUY_TAG, R29_TOPIC_GATE_TONE } from './tvrb-constants.js';
+R29_TOPIC_GATE_MIN_COUNT, R29_TOPIC_GATE_NO_BUY_TAG, R29_TOPIC_GATE_TONE,
+ROUNDABOUT_RULE_NO, ROUNDABOUT_BUY_TAG, ROUNDABOUT_BUY_TONE, ROUNDABOUT_BLOCK_TOPIC,
+ROUNDABOUT_GRAY_TAG, ROUNDABOUT_GRAY_TONE } from './tvrb-constants.js';
 // ★★ [RULE-35 2026-11-18 用户口径] 第三十五条【30日涨幅抱团】的判定纯函数（§6 唯一实现：
 //   「30日涨幅前三里与本灰色题材块同大类的、名次最靠前的那 1 只」只在这里算一次）。
 import { pickTop30Huddle } from './top30-huddle.js';
@@ -840,6 +842,197 @@ export function _applyLeaderNearTopicBan(out, topicsOf) {
       '）⇒ 同题材【' + segs.join('、') + '】有 ' + res.count + ' 只票今天【不买】：' +
       res.names.join('、') + '。它们只灰化显示、⛔ 不替补（用户口径：不替换成别的票）。' +
       '其它题材照常。');
+  }
+  return res;
+}
+
+/**
+ * ★★ [ROUNDABOUT 2026-11-29 用户口径，逐字] 第三十九条 · 命中股的【独立买点块】 ★★
+ *   「你就单独开一条规则给这类特殊情况，那个UI设计就像其它规则一样，要说明的，不然不清楚怎么选出来的」
+ *   「灰化范围现在阶段是题材块，其它不是」
+ *
+ * ⚠️ 只在命中股【不在任何常规题材块里】时构造（在块里 ⇒ 就地给那一行打标签，⛔ 不重复开块）。
+ *   ⛔ 不复用第三十五条那个「抱团块」构造器：那条依赖 30 日榜 / 灰块题材；本条只看三天偏离事实。
+ *
+ * @param {object} hit `{name, code, window, devP2, devP1, dev0, thr, aucPct}`
+ * @param {Array} list 题材块数组（只为找真实成员行拿 code / 占比；取不到也照常出票）
+ * @param {object} fOpts finishBuyBlock 的入参
+ * @returns {object|null}
+ */
+export function _buildRoundaboutBuyBlock(hit, list, fOpts) {
+  if (!hit || !hit.name) return null;
+  const name = String(hit.name).trim();
+  const member = _findMemberByName(list, name);
+  const code = String(hit.code || (member && member.code) || '').trim();
+  const aucText = isFinite(Number(hit.aucPct)) ? (Number(hit.aucPct) > 0 ? '+' : '') + Number(hit.aucPct).toFixed(2) + '%' : '—';
+  const devText = function(v) {
+    return isFinite(Number(v)) ? (Number(v) > 0 ? '+' : '') + Number(v).toFixed(2) + '%' : '—';
+  };
+  const winText = Number(hit.window) === 30 ? '30 日' : '10 日';
+  const factText = '【' + name + '】9:25 竞价口径的官方偏离值（' + winText + '窗口）：前二交易日 ' +
+    devText(hit.devP2) + ' → 前一交易日 ' + devText(hit.devP1) + ' → 今天 ' + devText(hit.dev0) +
+    '（红线 ' + (isFinite(Number(hit.thr)) ? Number(hit.thr).toFixed(0) : '—') + '%，逼近档 = 红线的 90%）；' +
+    '今天 9:25 竞价 ' + aucText + '（高开）。';
+
+  const block = {
+    block: {
+      topic: ROUNDABOUT_BLOCK_TOPIC,
+      rank: null,
+      count: null,
+      yiziCount: null,
+      members: member ? [member] : []
+    },
+    rankWord: '',
+    pickRank: null,
+    reason: '【第' + ROUNDABOUT_RULE_NO + '条 · 绕异动成功（假死回生）】' + factText +
+      '前两个交易日连续两天【逼近红线但没越线】、今天该窗口【脱离阈值】且竞价【高开】⇒ ' +
+      '说明它是「假死」、绕异动成功 ⇒ 今天其它常规题材块的票一律不买，只买这一只。',
+    mode: 'roundabout',
+    ruleNo: ROUNDABOUT_RULE_NO,
+    isCandidate: false,
+    candidateTag: '',
+    qualified: true,
+    notQualifiedText: '',
+    picks: [{
+      seq: 1,
+      name: name,
+      dragonLabel: '',
+      dragonRank: null,
+      pct: null,
+      code: code,
+      pctText: '—',
+      aucShare: member ? _num(member.aucShare) : null,
+      position: ''
+    }],
+    notes: [
+      '⚠️ 本行【不是】题材选股的结果：它按【前两个交易日连续逼近红线 + 今天脱离且高开】单独选出。',
+      '【三条同时满足】① 前两个交易日（' + winText + '窗口）连续两天逼近红线（≥ 红线×90%）但没越线；' +
+        '② 今天该窗口回到红线×90% 以下（脱离）；③ 今天 9:25 竞价涨幅 > 0。',
+      '⚠️ 只认主板（创业板 / 科创板 / 北交所不适用）；不要求跌停、也不看收盘口径。',
+      '⚠️ 它今天【不在任何常规题材块里】，所以单独列一行；常规题材块的其它票今天【全部不买】（不替补、不顺延）。',
+      '⚠️ 为什么其它票不能买：这只票在监管临界点徘徊两日后还能高开、偏离回落 ⇒ 说明它绕异动成功、' +
+        '是「假死」，资金还会围绕它；同一天别的票会被它压制，所以只选它。'
+    ].concat(member ? [] : [
+      'ℹ️【占比留空的原因】' + name + ' 不在「本日入选题材块的成员名单」里 ⇒ 行上的【竞价占比】取不到值，留空显示。' +
+        '⚠️ 这不影响本条结论：判定只吃【三天竞价口径偏离 + 今天竞价涨幅】。'
+    ]),
+    topic: ROUNDABOUT_BLOCK_TOPIC,
+    rank: null,
+    count: null,
+    yiziCount: null,
+    avgVolRatio: null,
+    avgVolRatioText: '',
+    tier: ROUNDABOUT_BUY_TONE,
+    pickCount: 0,
+    rangeText: '',
+    skippedNames: [],
+    isRoundabout: true
+  };
+
+  // 客观数据 + 原始买点信号（决策看板同一份实现），再覆盖成本条的标签与说明
+  finishBuyBlock(block, fOpts);
+  (block.picks || []).forEach(function(p) {
+    p.buyActionTag = ROUNDABOUT_BUY_TAG;
+    p.buyActionTone = ROUNDABOUT_BUY_TONE;
+    p.holdTag = '';
+    p.position = '';
+    p.roundaboutBuy = true;
+    p.actionNote = '【第' + ROUNDABOUT_RULE_NO + '条 · 绕异动成功】' + factText +
+      '⇒ 它是今天【唯一可买】的票（只灰常规题材块，其它通道不动）。' +
+      '⚠️ 这是「假死回生」买点，不是题材选股；停牌 / 竞价一字的信息照常显示。';
+  });
+  return block;
+}
+
+/**
+ * ★★ [ROUNDABOUT 2026-11-29 用户口径，逐字] 第三十九条 · 买点侧收口 ★★
+ *
+ * 触发事实由组合式注入（`o.roundaboutAbnormal`，⛔ 规则层不取数）；本函数只做「覆盖式改写」：
+ *   · 命中股 = 今天【唯一可买】；
+ *   · `out.blocks`（**只常规题材块**）里除命中股外的每一只可买票 ⇒ 灰化 + 【绕异动 · 其它不买】、
+ *     清仓位/持有、从 `buyNames` 剔除，⛔ 不替补 / 不顺延；
+ *   · 命中股在块里 ⇒ 就地打【绕异动成功】标签（⛔ 不重复开块）；
+ *   · 命中股不在任何块里 ⇒ 构造独立块 `out.roundaboutBuy`（渲染在灰化容器之外）。
+ *   · 其它通道（29条候补 / 抱团 / 补涨 / 新龙 / 承接 / 续命）一律不动（用户口径「现阶段只影响题材块」）。
+ *
+ * ⚠️ 顺序：必须排在第三十六条 / 第三十八条 / 退潮 / 空仓提醒等所有【块级】改写【之后】，
+ *   且排在【卖点段之前】（剔出 buyNames 要赶在卖点判「今天又进买点 ⇒ 持有」之前）。
+ * ⚠️ 与第三十四条：`out.abnormal.show === true`（全场空仓）时本条让位（空仓更严）。
+ *
+ * @param {object} out 计划（原地改）
+ * @param {object|null} hit `{name, code, window, devP2, devP1, dev0, thr, aucPct}`
+ * @param {object} fOpts finishBuyBlock 的入参
+ * @param {Array} list 题材块数组
+ * @returns {{count:number, names:string[], inBlock:boolean, block:object|null}}
+ */
+export function _applyRoundaboutSuccess(out, hit, fOpts, list) {
+  const res = { count: 0, names: [], inBlock: false, block: null };
+  if (!out || typeof out !== 'object') return res;
+  if (out.abnormal && out.abnormal.show) return res;      // 第三十四条全场空仓 ⇒ 让位
+  if (!hit || !hit.name) return res;
+  const name = String(hit.name).trim();
+  if (!name) return res;
+
+  const devText = function(v) {
+    return isFinite(Number(v)) ? (Number(v) > 0 ? '+' : '') + Number(v).toFixed(2) + '%' : '—';
+  };
+  const winText = Number(hit.window) === 30 ? '30 日' : '10 日';
+  const aucText = isFinite(Number(hit.aucPct)) ? (Number(hit.aucPct) > 0 ? '+' : '') + Number(hit.aucPct).toFixed(2) + '%' : '—';
+  const lead = '【第' + ROUNDABOUT_RULE_NO + '条 · 绕异动成功】今天【' + name + '】前两个交易日连续两天' +
+    '（' + winText + '窗口）在监管红线附近徘徊（' + devText(hit.devP2) + ' → ' + devText(hit.devP1) + '），' +
+    '今天偏离回到 ' + devText(hit.dev0) + '（脱离）且 9:25 竞价 ' + aucText + '（高开）⇒ 它是「假死回生」的' +
+    '绕异动成功票，今天【唯一可买】。';
+
+  let inBlock = false;
+  (Array.isArray(out.blocks) ? out.blocks : []).forEach(function(b) {
+    if (!b || typeof b !== 'object') return;
+    const picks = Array.isArray(b.picks) ? b.picks : [];
+    let gray = 0;
+    picks.forEach(function(p) {
+      if (!p || !p.name) return;
+      const nm = String(p.name).trim();
+      if (nm === name) {
+        inBlock = true;
+        p.position = '';
+        p.holdTag = '';
+        p.buyActionTag = ROUNDABOUT_BUY_TAG;
+        p.buyActionTone = ROUNDABOUT_BUY_TONE;
+        p.roundaboutBuy = true;
+        p.actionNote = lead + '本股就是那只票 ⇒ 今天【照常买】，它是唯一买点（不是题材选股）。';
+        if (out.buyNames && typeof out.buyNames.add === 'function') out.buyNames.add(nm);
+        return;
+      }
+      // 已经是「不买」的票不重复改写（保留更具体的原因，§6 一把尺子）
+      if (!_isBuyablePick(p)) return;
+      gray++;
+      p.position = '';
+      p.holdTag = '';
+      p.buyActionTag = ROUNDABOUT_GRAY_TAG;
+      p.buyActionTone = ROUNDABOUT_GRAY_TONE;
+      p.noBuyRowGray = true;
+      p.roundaboutGray = true;
+      p.actionNote = lead + '本股今天【不买】—— 同一天其它常规题材块的票都被它压制；' +
+        '⛔ 不替补、⛔ 不顺延（用户口径：当天只买那一只）。';
+      res.names.push(nm);
+      if (out.buyNames && typeof out.buyNames.delete === 'function') out.buyNames.delete(nm);
+    });
+    if (gray > 0) {
+      b.roundaboutGray = true;
+      if (!Array.isArray(b.notes)) b.notes = [];
+      b.notes.push('⚠️ ' + lead + '本题材块的票今天【全部不买】（只灰这一块，其它通道不动）。');
+    }
+    res.count += gray;
+  });
+
+  res.inBlock = inBlock;
+  if (!inBlock) {
+    const blk = _buildRoundaboutBuyBlock(hit, Array.isArray(list) ? list : [], fOpts);
+    if (blk) {
+      out.roundaboutBuy = blk;
+      if (out.buy) out.buy.roundaboutBuy = blk;
+      res.block = blk;
+      if (out.buyNames && typeof out.buyNames.add === 'function') out.buyNames.add(name);
+    }
   }
   return res;
 }

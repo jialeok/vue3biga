@@ -57,7 +57,10 @@ export const EXTRA_BLOCK_KEYS = ['ebbBuy', 'divergeBuy', 'newDragon', 'range10Ba
   // ★★ [NEW-DRAGON-LIFE 2026-11-28 用户口径] 第三十七条【新龙续命】块（昨日买过、今日仍是龙一）。
   //   同样渲染在灰化容器之外、同样「今天真要持有 / 买入」⇒ 必须在这张清单里，
   //   否则那一行点开是「分笔明细暂不可用」，也不会被存档遍历 / 次日卖点继承。
-  'newDragonLife'];
+  'newDragonLife',
+  // ★★ [ROUNDABOUT 2026-11-29 用户口径] 第三十九条【绕异动成功】块：当天唯一可买，
+  //   渲染在灰化容器之外 ⇒ 必须在这张清单里（分笔装饰 / 存档克隆 / 次日卖点继承）。
+  'roundaboutBuy'];
 
 /**
  * 遍历一份 plan 里【所有】会渲染买点行的块（唯一实现，§6）。

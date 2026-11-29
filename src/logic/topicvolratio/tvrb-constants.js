@@ -845,6 +845,32 @@ export const R29_TOPIC_GATE_MIN_COUNT = 4;      // 常规阈值：题材只数 �
 export const R29_TOPIC_GATE_NO_BUY_TAG = '29条不选 · 题材只数·量比不达标';
 /** 深墨灰化档（与其它不买标签同一档，⛔ 不新造 CSS） */
 export const R29_TOPIC_GATE_TONE = EBB_NO_BUY_TONE;
+
+/**
+ * ★★ [ROUNDABOUT 2026-11-29 用户口径，逐字] ★★
+ *   「只是主板的，非主板的不适合这条规则」
+ *   「前面两天有没有连续两天竞价口径逼近红线的，当天又高开的……当天的竞价口径偏离值是脱离红线的」
+ *   「竞价大于0%就行」「（要求跌停）这个不用要求」
+ *   「你就单独开一条规则给这类特殊情况，那个UI设计就像其它规则一样，要说明的」
+ *   「灰化范围现在阶段是题材块，其它不是」
+ *
+ * ⇒ 第三十九条【绕异动成功（假死回生）】：只主板；前两个交易日在【同一个窗口】（10日 或 30日）
+ *   连续两天 near（`dev ∈ [0.9×thr, thr)`）；当天该窗口脱离（`dev < 0.9×thr`）且 9:25 竞价涨幅 > 0
+ *   ⇒ 这只票当天是【唯一可买】，常规题材块里其它票全部灰化（只灰题材块，其它通道不动）。
+ *   命中股不在任何题材块里 ⇒ 另开独立买点块（灰化容器之外）。
+ *   ⛔ 与第三十四条：全场空仓时让位（空仓更严）。
+ */
+export const ROUNDABOUT_RULE_NO = 39;
+/** 命中股的动作标签（买点档，⛔ 不进 `NO_BUY_ACTION_TAGS`） */
+export const ROUNDABOUT_BUY_TAG = '绕异动成功';
+/** 买点配色档：复用【新龙续命】那一档（⛔ 不新造 CSS） */
+export const ROUNDABOUT_BUY_TONE = NEW_DRAGON_LIFE_TONE;
+/** 独立买点块的标题（渲染在灰化容器之外） */
+export const ROUNDABOUT_BLOCK_TOPIC = '绕异动成功 · 买点';
+/** 常规题材块里被本条灰化的行标签（不买档，必须并入 `NO_BUY_ACTION_TAGS`） */
+export const ROUNDABOUT_GRAY_TAG = '绕异动 · 其它不买';
+/** 深墨灰化档（与其它不买标签同一档，⛔ 不新造 CSS） */
+export const ROUNDABOUT_GRAY_TONE = EBB_NO_BUY_TONE;
 // ⛔ [2026-11-26 用户口径：旧自定义阈值彻底退役]
 //   原先这里的 `TVRB_RANGE10_CAP`（95 → 97）与 `TVRB_RANGE10_ABNORMAL`（100 分级）
 //   两个常量【已删除】—— 它们只被文案引用、早已不是判据，但在用户可见的说明里反复出现
@@ -1026,5 +1052,7 @@ export const NO_BUY_ACTION_TAGS = [
     // ★ [LEADER-NEAR-TOPIC 2026-11-29 用户口径] 第三十七条：市龙一当天逼近红线 ⇒ 同题材不买
     LEADER_NEAR_TOPIC_NO_BUY_TAG,
     // ★ [R29-TOPIC-GATE 2026-11-29 用户口径] 第二十九条：题材只数<4 且 均量比<25（含判不出）⇒ 灰化不选
-    R29_TOPIC_GATE_NO_BUY_TAG
+    R29_TOPIC_GATE_NO_BUY_TAG,
+    // ★ [ROUNDABOUT 2026-11-29 用户口径] 第三十九条：当天有【绕异动成功】的票 ⇒ 常规题材块其它票不买
+    ROUNDABOUT_GRAY_TAG
 ];

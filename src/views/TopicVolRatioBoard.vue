@@ -430,6 +430,23 @@
                 v-if="nextDayCarry"
                 :block="nextDayCarry"
               />
+              <!-- ★★ [ROUNDABOUT 2026-11-29 用户口径] 第三十九条【绕异动成功（假死回生）】：
+               前两个交易日（同一窗口）连续两天逼近红线、今天脱离且竞价高开 ⇒ 这只票是今天【唯一可买】。
+               它【不在任何题材块里】时单独列在这里（灰化容器 .tvrb-buy-list【之外】——
+               唯一能买的那一只不能被 grayscale 吞掉）；命中股已在题材块里 / 未命中 / 判不出 ⇒ null ⇒ 不渲染。
+               ⛔ 类名独立（.tvrb-roundabout-only-*）—— 与其它通道各不相同，DOM 查询不能混。 -->
+              <div
+                v-if="roundaboutBuy"
+                class="tvrb-roundabout-only-buy"
+              >
+                <div class="tvrb-roundabout-only-label tvrb-selectable">
+                  绕异动成功 · 唯一可买（第三十九条 · 三天竞价口径偏离，不是选题材）
+                </div>
+                <TvrbBuyBlock
+                  :block="roundaboutBuy"
+                  :head-text="roundaboutBuy.block.topic"
+                />
+              </div>
               <!-- ★★ [R10-BACKUP 2026-10-24 用户口径] 第二十九条【十日涨幅 · 在列次数候补】那一只。
                结构与退潮替补 / 分歧买点 / 新龙同一形态：渲染在灰化容器 .tvrb-buy-list【之外】
                （今天真要买的那一只不能被 grayscale 吞掉）；不需要候补 / 选不出 / 次数未到 ⇒ 不渲染。
@@ -623,6 +640,9 @@ const {
   // ★★ [NEW-DRAGON-LIFE 2026-11-28 用户口径] 第三十七条「新龙续命」买点块
   //   （渲染在灰化容器【之外】—— 空仓日里昨日买过、今日仍是龙一的续命票）
   newDragonLife,
+  // ★★ [ROUNDABOUT 2026-11-29 用户口径] 第三十九条「绕异动成功」买点块
+  //   （渲染在灰化容器【之外】—— 当天唯一可买的那一只，常规题材块其它票已灰化）
+  roundaboutBuy,
   summaryText,
   rulesLines,
   toggleExpand,
