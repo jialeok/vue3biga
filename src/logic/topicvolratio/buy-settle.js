@@ -81,9 +81,6 @@
  *                        false ⇒ 不许定稿 —— 否则只存在于 hot note 的题材（如原尚股份「跨境电商」
  *                        属大消费）还没进缓存，定稿在 3 只、hot 到货重建后变 4 只 ⇒ 屏幕变来变去。
  *                        缺省 undefined ⇒ 就绪（§11 老调用方 / 既有单测零行为变化）。
- *   roundaboutTried     ★ [ROUNDABOUT 2026-11-29] 第三十九条的三天竞价口径偏离事实「读过」没有
- *                        （成功或失败都算）；false ⇒ 不许定稿（否则命中日会被冻结成普通结论）。
- *                        缺省 undefined ⇒ 就绪（§11 老调用方零行为变化）。
  * @returns {{settled:boolean, missing:string[], text:string}} missing = 中文项名（给用户看）
  */
 /**
@@ -259,13 +256,6 @@ export function resolveBuySettle(ctx) {
   //   ⚠️ 缺省 undefined ⇒ 就绪（§11：老调用方 / 既有单测零行为变化）。
   if (o.hotDerivedTopicsReady === false) {
     missing.push('热门股票题材归类');
-  }
-  // ⑲ ★★ [ROUNDABOUT 2026-11-29 用户口径] 第三十九条【绕异动成功】的三天竞价口径偏离事实读完了没有。
-  //   与 ⑰（官方偏离值）/ ⑬ 20 日榜 / ⑯ 30 日榜同一个病：事实没落地就定稿 ⇒ 定稿的是一份
-  //   「本条按判不出放行」的普通结论；数据到货后重算又被冻结挡住，命中日永远看不到那只票。
-  //   §10：「读过就算落地」（成功或失败都算）；缺省 undefined ⇒ 就绪（老调用方零行为变化）。
-  if (o.roundaboutTried === false) {
-    missing.push('绕异动成功判定');
   }
 
   if (missing.length === 0) return { settled: true, missing: [], text: '' };

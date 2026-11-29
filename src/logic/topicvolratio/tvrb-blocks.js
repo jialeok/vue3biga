@@ -972,6 +972,9 @@ export function _applyRoundaboutSuccess(out, hit, fOpts, list) {
   if (!hit || !hit.name) return res;
   const name = String(hit.name).trim();
   if (!name) return res;
+  // ★ 给计划留一个「本条已接管」的标记：组合式据此判断已定稿的那一份是否已包含本条
+  //   （命中事实通常晚于首屏定稿到达 ⇒ 需要一次受控的修订重算，⛔ 不是每帧都重算）。
+  out.roundaboutState = 'hit:' + name;
 
   const devText = function(v) {
     return isFinite(Number(v)) ? (Number(v) > 0 ? '+' : '') + Number(v).toFixed(2) + '%' : '—';

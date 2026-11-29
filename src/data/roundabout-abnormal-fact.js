@@ -94,8 +94,8 @@ async function _fetch(asOf, pd, pd2) {
     return Object.assign(_empty('done', asOf, pd, pd2, '', ''), { ok: true });
   }
 
-  // ③ 候选的逐日收盘腿（往前 45 个自然日足够覆盖 30 日窗口 + 3 个点）
-  const daily = await readDailyPctRowsFor(names, shiftYmd(asOf, -45), asOf);
+  // ③ 候选的逐日收盘腿（往前 60 个自然日：30 个交易日 ≈ 42 天，再留节假日与 pd2 的余量）
+  const daily = await readDailyPctRowsFor(names, shiftYmd(asOf, -60), asOf);
   if (!daily) return _empty('done', asOf, pd, pd2, '逐日腿读取失败', '个股逐日涨幅腿读不到 ⇒ 本次判不出（§10）');
 
   // ④ 对应指数逐日腿（只读云端，⛔ 不走外网兜底）
