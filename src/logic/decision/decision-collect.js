@@ -1067,6 +1067,10 @@ function _ebbCtxOf(rows, topics, dragonMap, date, prevRangeMap, rangeMap, prevDa
       //   用途 = 第三十条：参照池前五里【补位票也参与名次】，但「没有竞价数据」的票 ⛔ 不能当买入票。
       //   `t.buyable` 由 assemble 侧按来源直接给定（名单 = true / 补位 = false）；
       //   没给时回落「当日题材成员行里有 aucPct ⇒ true」（§10：缺数据 ≠ 可买）。
+      // ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 用户口径] 当天 9:25 竞价涨幅（没有 ⇒ null）。
+      //   唯一消费点 = 第三十条：抱团票自己竞价跌停 ⇒ 抱团不成立、不买（判据在 tvrb-blocks，
+      //   ⛔ 本层不判涨跌停，只透出客观数值，§6 一把尺子）。
+      aucPct: (row && typeof row.aucPct === 'number' && isFinite(row.aucPct)) ? row.aucPct : null,
       buyable: (t.buyable === false) ? false
         : !!(row && typeof row.aucPct === 'number' && isFinite(row.aucPct)),
       topic: _topicOf(name),

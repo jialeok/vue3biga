@@ -10,7 +10,7 @@
 //
 // 外部依赖的口径说明（原 topic-vol-ratio-rules.js 头部的 import 注释，逐条搬过来）：
 
-import { TVRB_MIN_COUNT, TVRB_MID_MAX, TVRB_PICK_MID, TVRB_PICK_BIG, TVRB_SMALL_TOPIC_MAX, TVRB_CASH_ALERT_AVG_VR, EBB_PICK_TAG, EBB_PICK_TONE, EBB_NO_BUY_TAG, EBB_NO_BUY_TONE, EBB_SECOND_BUY_TAG, EBB_SECOND_BUY_TONE, EBB_SECOND_RULE_NO, CASH_NO_BUY_TAG, CASH_NO_BUY_TONE, WEAK_HUDDLE_RULE_NO, WEAK_HUDDLE_TAG, WEAK_HUDDLE_BLOCK_TOPIC, WEAK_HUDDLE_TOP_N, WEAK_HUDDLE_TONE, CATCH_UP_RULE_NO, CATCH_UP_TAG, CATCH_UP_BLOCK_TOPIC, CATCH_UP_RANK_FROM, CATCH_UP_RANK_TO, CATCH_UP_MIN_COUNT, CATCH_UP_MAX_COUNT, CATCH_UP_MIN_STREAK, CATCH_UP_TONE, TOPIC_LEADER_LIMITDOWN_RULE_NO, TOPIC_LEADER_LIMITDOWN_TAG, TOPIC_LEADER_LIMITDOWN_BLOCK_TOPIC, TOPIC_LEADER_LIMITDOWN_NO_BUY_TAG, TOPIC_LEADER_LIMITDOWN_NO_BUY_TONE, SECOND_TOPIC_VOLWEAK_NO_BUY_TAG, SECOND_TOPIC_VOLWEAK_NO_BUY_TONE, BIG_SECOND_R10_NO_BUY_TAG, BIG_SECOND_R10_NO_BUY_TONE, DIVERGE_DIP_TAG, DIVERGE_FOLLOW_TAG, DIVERGE_NO_BUY_TAG, DIVERGE_BUY_TONE, DIVERGE_NO_BUY_TONE, DIVERGE_RULE_NO, TVRB_CASH_ALERT_NONE, SWITCH_RULE_NO, NEW_DRAGON_TAG, NEW_DRAGON_TONE, RANGE10_BACKUP_TONE, RANGE10_BACKUP_TAG, ABNORMAL_RULE_NO, ABNORMAL_NO_BUY_TAG, ABNORMAL_NO_BUY_TONE, ABNORMAL_KIND_NEXT_DAY, ABNORMAL_TOPIC_BAN_TAG, ABNORMAL_TOPIC_BAN_TONE, EBB_TOPIC_BAN_TAG, EBB_TOPIC_BAN_TONE, TOP30_HUDDLE_RULE_NO, TOP30_HUDDLE_TAG, TOP30_HUDDLE_BLOCK_TOPIC, TOP30_HUDDLE_TONE, TOP30_HUDDLE_TOP_N } from './tvrb-constants.js';
+import { TVRB_MIN_COUNT, TVRB_MID_MAX, TVRB_PICK_MID, TVRB_PICK_BIG, TVRB_SMALL_TOPIC_MAX, TVRB_CASH_ALERT_AVG_VR, EBB_PICK_TAG, EBB_PICK_TONE, EBB_NO_BUY_TAG, EBB_NO_BUY_TONE, EBB_SECOND_BUY_TAG, EBB_SECOND_BUY_TONE, EBB_SECOND_RULE_NO, CASH_NO_BUY_TAG, CASH_NO_BUY_TONE, WEAK_HUDDLE_RULE_NO, WEAK_HUDDLE_TAG, WEAK_HUDDLE_BLOCK_TOPIC, WEAK_HUDDLE_TOP_N, WEAK_HUDDLE_TONE, WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG, WEAK_HUDDLE_LIMITDOWN_NO_BUY_TONE, CATCH_UP_RULE_NO, CATCH_UP_TAG, CATCH_UP_BLOCK_TOPIC, CATCH_UP_RANK_FROM, CATCH_UP_RANK_TO, CATCH_UP_MIN_COUNT, CATCH_UP_MAX_COUNT, CATCH_UP_MIN_STREAK, CATCH_UP_TONE, TOPIC_LEADER_LIMITDOWN_RULE_NO, TOPIC_LEADER_LIMITDOWN_TAG, TOPIC_LEADER_LIMITDOWN_BLOCK_TOPIC, TOPIC_LEADER_LIMITDOWN_NO_BUY_TAG, TOPIC_LEADER_LIMITDOWN_NO_BUY_TONE, SECOND_TOPIC_VOLWEAK_NO_BUY_TAG, SECOND_TOPIC_VOLWEAK_NO_BUY_TONE, BIG_SECOND_R10_NO_BUY_TAG, BIG_SECOND_R10_NO_BUY_TONE, DIVERGE_DIP_TAG, DIVERGE_FOLLOW_TAG, DIVERGE_NO_BUY_TAG, DIVERGE_BUY_TONE, DIVERGE_NO_BUY_TONE, DIVERGE_RULE_NO, TVRB_CASH_ALERT_NONE, SWITCH_RULE_NO, NEW_DRAGON_TAG, NEW_DRAGON_TONE, RANGE10_BACKUP_TONE, RANGE10_BACKUP_TAG, ABNORMAL_RULE_NO, ABNORMAL_NO_BUY_TAG, ABNORMAL_NO_BUY_TONE, ABNORMAL_KIND_NEXT_DAY, ABNORMAL_TOPIC_BAN_TAG, ABNORMAL_TOPIC_BAN_TONE, EBB_TOPIC_BAN_TAG, EBB_TOPIC_BAN_TONE, TOP30_HUDDLE_RULE_NO, TOP30_HUDDLE_TAG, TOP30_HUDDLE_BLOCK_TOPIC, TOP30_HUDDLE_TONE, TOP30_HUDDLE_TOP_N } from './tvrb-constants.js';
 // ★★ [RULE-35 2026-11-18 用户口径] 第三十五条【30日涨幅抱团】的判定纯函数（§6 唯一实现：
 //   「30日涨幅前三里与本灰色题材块同大类的、名次最靠前的那 1 只」只在这里算一次）。
 import { pickTop30Huddle } from './top30-huddle.js';
@@ -26,6 +26,10 @@ import { formatRangePct, RULE_NO, finishBuyBlock, SELL_OUT_TAG, SELL_ACTION_TONE
 import { getDragonLabel } from '../auction/dragon-rank.js';
 import { readRangePct } from '../auction/range-pct-sort.js';
 import { totalDragonLabel } from '../auction/range20-top5-label.js';
+// ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 用户口径] 「竞价跌停」的判据只有一处实现（§6）：
+//   与「涨跌停」看板 / 第三十二条龙一跌停同一份 `getAuctionLimitState`（主板 10% / 创业·科创 20% /
+//   北交所 30% / ST 5%，容差 0.15）。⛔ 不在这里手写 -9.9 / -10 之类的阈值。
+import { getAuctionLimitState } from '../auction/limit-up.js';
 import { pickDivergeFollowers } from '../auction/leader-divergence.js';
 import { RANGE10_BACKUP_RULE_NO } from './range10-backup.js';
 // ★ [AUCTION-YIZI-WAIT 2026-11-12] 竞价一字那只进买点侧时的专用标签
@@ -1041,6 +1045,77 @@ export function _buildDivergeCashAlert(ld, n) {
  * @param {(raw:string)=>string} [coreRes] ★ [CORE-CAT 2026-10-29 用户口径] 题材大类归一函数（见 _normTopic）
  * @returns {object|null} null = 不渲染（该题材没有票进前三 / 题材名缺失 ⇒ 调用方保持空仓）
  */
+/**
+ * ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 用户口径] 第三十条 / 第三十二条 共用收口：
+ *   抱团票**自己** 9:25 竞价跌停 ⇒ 抱团不成立、不及预期 ⇒ 这一只今天【不买】。
+ *
+ * 用户原话（逐字）：
+ *   「现在是抱团规则也是一样当天竞价跌停，抱团就不成立了。这是个硬性标准。
+ *     8月21一鸣食品，9/16 国芳、11/2 新华都是竞价跌停，30条就不成立」
+ *   「30条只加上当天竞价跌停的情况，变灰色……说明抱团不成立，不及预期，确实不能买了」
+ *   「35条不用改」
+ *
+ * 行为（⛔ 只灰不删、⛔ 不替补、⛔ 不顺延）：
+ *   · 判据 = `limit-up.js#getAuctionLimitState` —— 与「涨跌停」看板、龙一跌停同一份实现（§6），
+ *     ⛔ 不在这里手写 -9.9 / -10 之类的阈值；
+ *   · 命中 ⇒ 行灰化（`noBuyRowGray`）+ 标签 `WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG` + 该票不进 buyNames；
+ *   · 说明里必须写清「哪只 / 竞价多少 / 为什么抱团不成立」。
+ *   · §10：竞价涨幅读不到 ⇒ 判不出 ⇒ ⛔ 不按跌停算，保持原样。
+ *
+ * @param {object} block 已成型（含 picks）的抱团块（三十 / 三十二）
+ * @param {Array}  src   与此块 picks 同名同源的池子行（必须带 `aucPct`）
+ * @param {number|string} ruleNo 规则编号（三十 / 三十二）—— 只影响说明里的「第 X 条」
+ */
+function _applyWeakHuddleLimitDownNoBuy(block, src, ruleNo) {
+  if (!block || !Array.isArray(block.picks) || block.picks.length === 0) return;
+  const by = new Map();
+  (Array.isArray(src) ? src : []).forEach(function(x) {
+    if (x && x.name) by.set(String(x.name).trim(), x);
+  });
+  const downs = [];
+  block.picks.forEach(function(p) {
+    const s = by.get(p.name) || null;
+    const raw = s ? s.aucPct : null;
+    const code = String(p.code || (s && s.code) || '').trim();
+    if (getAuctionLimitState(raw, code, p.name) !== 'down') return;
+    const v = Number(raw);
+    const txt = isFinite(v) ? ((v >= 0 ? '+' : '') + v.toFixed(2) + '%') : '—';
+    downs.push({ name: p.name, txt: txt });
+    p.buyActionTag = WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG;
+    p.buyActionTone = WEAK_HUDDLE_LIMITDOWN_NO_BUY_TONE;
+    p.holdTag = '';
+    p.position = '';
+    p.noBuyRowGray = true;
+    p.weakHuddleLimitDownNoBuy = true;
+    p.weakHuddleLimitDownPct = isFinite(v) ? v : null;
+    p.actionNote = '【第' + ruleNo + '条 · 弱势切抱团】本股今天 9:25 竞价涨幅 ' + txt +
+      ' = 【竞价跌停】⇒ 抱团票自己都被摁在跌停板上，抱团【不成立】、不及预期 ⇒ 今天【不买】' +
+      '（这一行只灰化留档，⛔ 不替补、⛔ 不顺延）。' +
+      '⚠️ 跌停判据与「涨跌停」看板同一实现（主板 10% / 创业板·科创板 20% / 北交所 30% / ST 5%，容差 0.15）；' +
+      '竞价涨幅读不到时【不】按跌停算。';
+  });
+  if (downs.length === 0) return;
+
+  const nm = downs.map(function(x) { return '【' + x.name + '】'; }).join('、');
+  const tx = downs.map(function(x) { return x.txt; }).join('、');
+  const allDown = downs.length >= block.picks.length;
+
+  // 原说明里的「可以买」结论必须撤掉，否则会和灰色行打架（用户 2026-11-26：说不清为什么选它 = 没交付）
+  block.reason = String(block.reason || '')
+    .replace('这一只可以作为当天买入的票', '原本要抱团的是这一只')
+    .replace('这一只今天可以买（弱势切抱团）', '原本要抱团的是这一只');
+  block.reason += ' ⚠️ 但' + nm + '自己 9:25 竞价涨幅 ' + tx + ' = 【竞价跌停】⇒ 抱团不成立、不及预期 ⇒ ' +
+    '今天【不买】' + (allDown ? '（空仓、不替补）' : '（这几只只灰化、不当买入票）') + '。';
+  block.notes.unshift('⚠️【抱团不成立 · 竞价跌停】' + nm + '就是这次要抱团的票，但它自己 9:25 竞价涨幅 ' +
+    tx + ' 已经打在【跌停价】上 ⇒ 抱团票自己都跌停了，抱团就【不成立】、不及预期 ⇒ 今天【不买】。' +
+    '这一行只做灰化留档，⛔ 不替补、⛔ 不顺延。跌停判据与「涨跌停」看板同一实现（limit-up.js）；' +
+    '竞价涨幅读不到时【不】按跌停算（§10）。');
+
+  block.weakHuddleLimitDown = true;
+  block.weakHuddleLimitDownAll = allDown;
+  block.weakHuddleLimitDownNames = downs.map(function(x) { return x.name; });
+}
+
 export function _buildWeakHuddleBlock(pool, cashAlert, list, fOpts, coreRes) {
   const topic = _normTopic((cashAlert && cashAlert.topic) || '', coreRes);
   if (!topic) return null;
@@ -1069,7 +1144,10 @@ export function _buildWeakHuddleBlock(pool, cashAlert, list, fOpts, coreRes) {
       code: t.code || '',
       pct: t.pct,
       pctText: isFinite(Number(t.pct)) ? Number(t.pct).toFixed(2) + '%' : '',
-      rank20: t.rank20
+      rank20: t.rank20,
+      // ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29] 当天 9:25 竞价涨幅（decision-collect#_enrich 透出）；
+      //   只用于「抱团票自己竞价跌停 ⇒ 不成立」这一条硬判据。
+      aucPct: (t.aucPct === null || t.aucPct === undefined) ? null : Number(t.aucPct)
     };
   });
 
@@ -1163,6 +1241,8 @@ export function _buildWeakHuddleBlock(pool, cashAlert, list, fOpts, coreRes) {
       '⚠️ 停牌 / 竞价一字的信息照常显示；竞价一字涨停的票【可以买，但要等开板后再进】，别在封板上硬追。' +
       (rawTag ? ('它的常规买点信号是【' + rawTag + '】——' + (rawNote || '')) : '');
   });
+  // ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 用户口径] 抱团票自己竞价跌停 ⇒ 抱团不成立（只灰这一行）
+  _applyWeakHuddleLimitDownNoBuy(block, buyPicks, WEAK_HUDDLE_RULE_NO);
   return block;
 }
 
@@ -1446,6 +1526,9 @@ export function _buildLeaderLimitDownHuddleBlock(pool, ld, list, fOpts) {
       '⚠️ 停牌 / 竞价一字的信息照常显示；竞价一字涨停的票【可以买，但要等开板后再进】，别在封板上硬追。' +
       (rawTag ? ('它的常规买点信号是【' + rawTag + '】——' + (rawNote || '')) : '');
   });
+  // ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 用户口径] 第三十二条也收口：抱团的总龙一自己竞价跌停
+  //   ⇒ 抱团不成立（只灰这一行、不替补）。第三十五条不调用本函数（用户「35条不用改」）。
+  _applyWeakHuddleLimitDownNoBuy(block, arr, TOPIC_LEADER_LIMITDOWN_RULE_NO);
   return { block: block, reason: '' };
 }
 

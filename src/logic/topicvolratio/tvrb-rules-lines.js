@@ -4,7 +4,7 @@
 // ⛔ 文案里的数字必须用 tvrb-constants.js 的常量拼接，不许写死 ——
 //   否则用户点开规则看到的条文与实际选股不一致（那比没有说明更坏）。
 
-import { TVRB_MIN_COUNT, TVRB_MID_MAX, TVRB_PICK_MID, TVRB_PICK_BIG, TVRB_TOPIC_LIMIT, TVRB_SMALL_TOPIC_MAX, TVRB_CASH_ALERT_AVG_VR, EBB_PICK_TAG, EBB_NO_BUY_TAG, EBB_SECOND_BUY_TAG, EBB_TOPIC_BAN_TAG, CASH_NO_BUY_TAG, WEAK_HUDDLE_TAG, CATCH_UP_TAG, CATCH_UP_RANK_FROM, CATCH_UP_RANK_TO, CATCH_UP_MIN_COUNT, CATCH_UP_MAX_COUNT, CATCH_UP_MIN_STREAK, TOPIC_LEADER_LIMITDOWN_TAG, TOPIC_LEADER_LIMITDOWN_NO_BUY_TAG, NEW_DRAGON_TAG, RANGE10_BACKUP_TAG, ABNORMAL_RULE_NO, ABNORMAL_NO_BUY_TAG, ABNORMAL_TOPIC_BAN_TAG, ABNORMAL_TOPIC_BAN_DAY_OFFSET, TOP30_HUDDLE_RULE_NO, TOP30_HUDDLE_TAG, TOP30_HUDDLE_TOP_N, TOP30_HUDDLE_PICK_COUNT, NEW_DRAGON_LIFE_RULE_NO, NEW_DRAGON_LIFE_TAG } from './tvrb-constants.js';
+import { TVRB_MIN_COUNT, TVRB_MID_MAX, TVRB_PICK_MID, TVRB_PICK_BIG, TVRB_TOPIC_LIMIT, TVRB_SMALL_TOPIC_MAX, TVRB_CASH_ALERT_AVG_VR, EBB_PICK_TAG, EBB_NO_BUY_TAG, EBB_SECOND_BUY_TAG, EBB_TOPIC_BAN_TAG, CASH_NO_BUY_TAG, WEAK_HUDDLE_TAG, WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG, CATCH_UP_TAG, CATCH_UP_RANK_FROM, CATCH_UP_RANK_TO, CATCH_UP_MIN_COUNT, CATCH_UP_MAX_COUNT, CATCH_UP_MIN_STREAK, TOPIC_LEADER_LIMITDOWN_TAG, TOPIC_LEADER_LIMITDOWN_NO_BUY_TAG, NEW_DRAGON_TAG, RANGE10_BACKUP_TAG, ABNORMAL_RULE_NO, ABNORMAL_NO_BUY_TAG, ABNORMAL_TOPIC_BAN_TAG, ABNORMAL_TOPIC_BAN_DAY_OFFSET, TOP30_HUDDLE_RULE_NO, TOP30_HUDDLE_TAG, TOP30_HUDDLE_TOP_N, TOP30_HUDDLE_PICK_COUNT, NEW_DRAGON_LIFE_RULE_NO, NEW_DRAGON_LIFE_TAG } from './tvrb-constants.js';
 // ★★ [DEV-RULE 2026-11-25] 手册第三十四条换官方口径 / 新增三十六、三十六·b ——
 //   阈值与标签一律取自 deviation-rule-facts（⛔ 手册里不许写死 100 / 200 / 0.9 这些数字）。
 import {
@@ -492,6 +492,12 @@ export function buildTvrbRulesLines() {
       '② 在其中挑【与那个灰色题材块同题材】的股票 ⇒ 全部选入（一只有一只，两只有两只）；' +
       '③ ⛔ 一只都不在前三名 ⇒ 【今天仍然空仓】（不选、不替补）—— 用户原话「如果该题材的股票' +
       '不是排名第三的话，还是要空仓的」。' +
+      // ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 用户口径 · 逐字] 硬条件：抱团票自己竞价跌停
+      '④ ⛔【硬条件】抱团票【自己】9:25 竞价跌停 ⇒ 抱团【不成立】、不及预期 ⇒ 这一只今天【不买】' +
+      '（该行只灰化、标签【' + WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG + '】，⛔ 不替补、⛔ 不顺延）。' +
+      '用户原话：「8月21一鸣食品，9/16 国芳、11/2 新华都是竞价跌停，30条就不成立」「抱团就不成立了，' +
+      '这是个硬性标准」。跌停判据与「涨跌停」看板同一实现（主板 10% / 创业板·科创板 20% / 北交所 30% / ' +
+      'ST 5%，容差 0.15）；竞价涨幅读不到时【不】按跌停算。第三十五条不适用此条件（用户「35条不用改」）。' +
       '★ 为什么要有这条（用户口径）：「因为行情差时，选市场龙头（也是题材龙头），叫弱势切抱团。」' +
       '题材本身已经退潮（平均量比太低、整段不看），但资金在下跌市里会往【最强的市场龙头】上抱团，' +
       '而它往往正好就是那个退潮题材里唯一还活着的那一只。' +

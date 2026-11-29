@@ -7,7 +7,7 @@
 //   opts.dataGateBlocked 为真时，必须走 _clearBuySideForDataGate 把买点侧清空；
 //   ⛔ 只在视图层 v-if 挡不住未来新增的买点通道。
 
-import { TVRB_MIN_COUNT, TVRB_TOPIC_LIMIT, TVRB_SMALL_TOPIC_MAX, TVRB_CASH_ALERT_AVG_VR, EBB_NO_BUY_TAG, EBB_NO_BUY_TONE, WEAK_HUDDLE_RULE_NO, WEAK_HUDDLE_TAG, WEAK_HUDDLE_TOP_N, CATCH_UP_RULE_NO, CATCH_UP_TAG, CATCH_UP_RANK_FROM, CATCH_UP_RANK_TO, CATCH_UP_MIN_COUNT, CATCH_UP_MAX_COUNT, CATCH_UP_MIN_STREAK, TOPIC_LEADER_LIMITDOWN_RULE_NO, TOPIC_LEADER_LIMITDOWN_TAG, TOPIC_LEADER_LIMITDOWN_NO_BUY_TAG, TVRB_CASH_ALERT_NONE, NEW_DRAGON_TAG, NEW_DRAGON_LOOKBACK_DAYS, NEW_DRAGON_CERTIFY_TOP_N, NEW_DRAGON_FAMILY_MIN_COUNT, ABNORMAL_RULE_NO, ABNORMAL_NO_BUY_TAG, ABNORMAL_NO_BUY_TONE, ABNORMAL_KIND_NEXT_DAY, ABNORMAL_KIND_LEADER_NOW, TVRB_ABNORMAL_NONE, SECOND_TOPIC_VOLWEAK_NO_BUY_TAG, TOP30_HUDDLE_RULE_NO, TOP30_HUDDLE_TAG, EBB_SECOND_RULE_NO, EBB_TOPIC_BAN_TAG, NEW_DRAGON_LIFE_RULE_NO } from './tvrb-constants.js';
+import { TVRB_MIN_COUNT, TVRB_TOPIC_LIMIT, TVRB_SMALL_TOPIC_MAX, TVRB_CASH_ALERT_AVG_VR, EBB_NO_BUY_TAG, EBB_NO_BUY_TONE, WEAK_HUDDLE_RULE_NO, WEAK_HUDDLE_TAG, WEAK_HUDDLE_TOP_N, WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG, CATCH_UP_RULE_NO, CATCH_UP_TAG, CATCH_UP_RANK_FROM, CATCH_UP_RANK_TO, CATCH_UP_MIN_COUNT, CATCH_UP_MAX_COUNT, CATCH_UP_MIN_STREAK, TOPIC_LEADER_LIMITDOWN_RULE_NO, TOPIC_LEADER_LIMITDOWN_TAG, TOPIC_LEADER_LIMITDOWN_NO_BUY_TAG, TVRB_CASH_ALERT_NONE, NEW_DRAGON_TAG, NEW_DRAGON_LOOKBACK_DAYS, NEW_DRAGON_CERTIFY_TOP_N, NEW_DRAGON_FAMILY_MIN_COUNT, ABNORMAL_RULE_NO, ABNORMAL_NO_BUY_TAG, ABNORMAL_NO_BUY_TONE, ABNORMAL_KIND_NEXT_DAY, ABNORMAL_KIND_LEADER_NOW, TVRB_ABNORMAL_NONE, SECOND_TOPIC_VOLWEAK_NO_BUY_TAG, TOP30_HUDDLE_RULE_NO, TOP30_HUDDLE_TAG, EBB_SECOND_RULE_NO, EBB_TOPIC_BAN_TAG, NEW_DRAGON_LIFE_RULE_NO } from './tvrb-constants.js';
 import { pickFamilyNewDragon, splitTopicSegs, isLineageTopic } from './new-dragon-family.js';
 import { _normTopic, _sameTopicLoose, makeEbbTopicBan, ebbBanTopicsOf, buildLeaderEventTimeline, LEADER_EVENT_BASIS, _num, _pct2, _streakWord, _secondTopicLeaderInTop10, _range10RankMapOf, _closeRankOf, _rankTopEntries, _topicTop10Hits, _windowTextOf, _todayRankPhrase, _rankLabelOf, _oldTopicNameOf, _oldTopicBasisOf, _isBuyablePick } from './tvrb-utils.js';
 import { detectEbbDay, secondEbbTopicOfPrevDay, buildEbbDayRecord } from './tvrb-ebb.js';
@@ -2046,12 +2046,22 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
         const names = (out.weakHuddle.picks || []).map(function(p) {
           return '【' + (p.dragonLabel || '') + p.name + '】';
         }).join('、');
-        out.notes.push('⚠️【第' + WEAK_HUDDLE_RULE_NO + '条 · 弱势切抱团】灰色题材块【' + whTopic +
-          '】已退潮（平均竞价量比 ' + out.cashAlert.avgVolRatioText + ' ＜ ' + out.cashAlert.threshold +
-          '）⇒ 买点侧整段灰化；但它的票里 ' + names + ' 同时在【20日涨幅主板前三】之内 ⇒ ' +
-          '行情差时资金会抱团最强的市场龙头（也是题材龙头），' +
-          '这一只作为【今天可以买】的票单独列在最前面（标签【' + WEAK_HUDDLE_TAG + '】）。' +
-          '⚠️ 它仍会在下面那个灰化块里出现一次（题材结论 ≠ 股票结论，两处都保留）。');
+        if (out.weakHuddle.weakHuddleLimitDownAll) {
+          // ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 用户口径] 抱团票自己竞价跌停 ⇒ 抱团不成立
+          out.notes.push('⚠️【第' + WEAK_HUDDLE_RULE_NO + '条 · 弱势切抱团】灰色题材块【' + whTopic +
+            '】已退潮（平均竞价量比 ' + out.cashAlert.avgVolRatioText + ' ＜ ' + out.cashAlert.threshold +
+            '）⇒ 买点侧整段灰化；它的票里 ' + names + ' 本来在【20日涨幅主板前三】之内、可以抱团，' +
+            '但它自己 9:25 竞价已经是【跌停】⇒ 抱团【不成立】、不及预期 ⇒ 这一只【今天不买】' +
+            '（只把这一行灰化、标签【' + WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG + '】，⛔ 不替补、⛔ 不顺延）。' +
+            '⚠️ 它仍会在下面那个灰化块里出现一次（题材结论 ≠ 股票结论，两处都保留）。');
+        } else {
+          out.notes.push('⚠️【第' + WEAK_HUDDLE_RULE_NO + '条 · 弱势切抱团】灰色题材块【' + whTopic +
+            '】已退潮（平均竞价量比 ' + out.cashAlert.avgVolRatioText + ' ＜ ' + out.cashAlert.threshold +
+            '）⇒ 买点侧整段灰化；但它的票里 ' + names + ' 同时在【20日涨幅主板前三】之内 ⇒ ' +
+            '行情差时资金会抱团最强的市场龙头（也是题材龙头），' +
+            '这一只作为【今天可以买】的票单独列在最前面（标签【' + WEAK_HUDDLE_TAG + '】）。' +
+            '⚠️ 它仍会在下面那个灰化块里出现一次（题材结论 ≠ 股票结论，两处都保留）。');
+        }
       } else if (whTopic) {
         // 有池子但没有同题材的票进前三 ⇒ 用户口径「还是要空仓的」
         const topNames = whPool.slice(0, WEAK_HUDDLE_TOP_N).map(function(t) {
@@ -2162,10 +2172,19 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
           '（空仓提醒那条通道），但本题材的龙一已经【竞价跌停】= 更硬的弱势信号 ⇒ 抱团对象改为' +
           '【市场总龙一】，第三十条那几只不再作为买点（同一槽位只保留一条，⛔ 不并列出两只）。');
       }
-      out.notes.push('⚠️【第' + TOPIC_LEADER_LIMITDOWN_RULE_NO + '条 · 弱势切抱团】买点侧改为抱团' +
-        '【市场总龙一】' + hdNames + '（20日涨幅主板第 1 名，竞价口径）⇒ 作为【今天可以买】的票' +
-        '单独列在最前面（标签【' + TOPIC_LEADER_LIMITDOWN_TAG + '】）。' +
-        '⚠️ 被否掉的那个题材块照常列在下面，但块内票一律【' + TOPIC_LEADER_LIMITDOWN_NO_BUY_TAG + '】。');
+      if (out.weakHuddle.weakHuddleLimitDownAll) {
+        // ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 用户口径] 连「市场总龙一」自己都竞价跌停 ⇒ 抱团不成立
+        out.notes.push('⚠️【第' + TOPIC_LEADER_LIMITDOWN_RULE_NO + '条 · 弱势切抱团】买点侧本要改抱' +
+          '【市场总龙一】' + hdNames + '（20日涨幅主板第 1 名，竞价口径），但它自己 9:25 竞价也是【跌停】' +
+          '⇒ 抱团【不成立】、不及预期 ⇒ 这一只【今天不买】' +
+          '（只把这一行灰化、标签【' + WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG + '】，⛔ 不替补、⛔ 不顺延）。' +
+          '⚠️ 被否掉的那个题材块照常列在下面，但块内票一律【' + TOPIC_LEADER_LIMITDOWN_NO_BUY_TAG + '】。');
+      } else {
+        out.notes.push('⚠️【第' + TOPIC_LEADER_LIMITDOWN_RULE_NO + '条 · 弱势切抱团】买点侧改为抱团' +
+          '【市场总龙一】' + hdNames + '（20日涨幅主板第 1 名，竞价口径）⇒ 作为【今天可以买】的票' +
+          '单独列在最前面（标签【' + TOPIC_LEADER_LIMITDOWN_TAG + '】）。' +
+          '⚠️ 被否掉的那个题材块照常列在下面，但块内票一律【' + TOPIC_LEADER_LIMITDOWN_NO_BUY_TAG + '】。');
+      }
     } else if (hdBuilt.reason === 'same') {
       // §10：判不出就必须说清原因（⛔ 沉默会让人以为「今天本来就没有抱团票」）
       out.notes.push('⚠️【第' + TOPIC_LEADER_LIMITDOWN_RULE_NO + '条 · 弱势切抱团】20日涨幅主板第 1 名' +
@@ -2662,7 +2681,18 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
   //   ⇒ 进买点名单（同一不变式：它若昨天已在卖点侧候选里，卖点侧要标【持有】而不是「竞价清仓」）。
   //   ⚠️ 只在本条命中时加 —— 第三十条那条通道进不进名单是它自己的既有行为，⛔ 不顺手改动（§11）。
   if (out.leaderLimitDown && out.weakHuddle) {
-    (out.weakHuddle.picks || []).forEach(function(p) { if (p && p.name) out.buyNames.add(p.name); });
+    (out.weakHuddle.picks || []).forEach(function(p) {
+      // ★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 用户口径] 竞价跌停的抱团票今天【不买】⇒ ⛔ 不进买点名单
+      if (p && p.name && _isBuyablePick(p)) out.buyNames.add(p.name);
+    });
+  }
+  // ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 用户口径] 不论第三十条 / 第三十二条，抱团票自己 9:25 竞价跌停
+  //   ⇒ 今天不买 ⇒ 一律从买点名单剔除（它可能经「灰化块」等别的通道被加进来；只灰不删、不替补）。
+  //   ⚠️ 第三十五条不在此列（用户「35条不用改」）。
+  if (out.weakHuddle) {
+    (out.weakHuddle.picks || []).forEach(function(p) {
+      if (p && p.name && p.weakHuddleLimitDownNoBuy) out.buyNames.delete(p.name);
+    });
   }
   // ★★ [RULE-35 2026-11-18 用户口径] 第三十五条抱团那一只也是【今天真要买】的票 ⇒ 必须进买点名单。
   //   理由与上面第三十二条逐字相同（同一不变式）：它若昨天已在卖点侧候选里，

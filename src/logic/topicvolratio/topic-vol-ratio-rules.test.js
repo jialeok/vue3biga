@@ -105,6 +105,8 @@ import {
   WEAK_HUDDLE_RULE_NO,
   WEAK_HUDDLE_TAG,
   WEAK_HUDDLE_TONE,
+  // ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 用户口径] 抱团票自己竞价跌停 ⇒ 抱团不成立
+  WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG,
   WEAK_HUDDLE_BLOCK_TOPIC,
   WEAK_HUDDLE_TOP_N,
   // ★★ [RULE-35 2026-11-18 用户口径] 第三十五条【30日涨幅抱团（补涨让路版）】
@@ -5257,6 +5259,52 @@ describe('tvrb · 第三十条【弱势切抱团】', function() {
     expect(plan.notes.join('\n')).toContain('没有可买的');
   });
 
+  // ══════════════════════════════════════════════════════════════════════════════════════
+  // ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 用户口径] 抱团票【自己】9:25 竞价跌停 ⇒ 抱团不成立
+  //   用户原话：「现在是抱团规则也是一样当天竞价跌停，抱团就不成立了。这是个硬性标准。
+  //     8月21一鸣食品，9/16 国芳、11/2 新华都是竞价跌停，30条就不成立」
+  //     「30条只加上当天竞价跌停的情况，变灰色……说明抱团不成立，不及预期，确实不能买了」
+  // ══════════════════════════════════════════════════════════════════════════════════════
+  it('★★ 抱团票自己竞价跌停 ⇒ 标签『抱团不成立 · 竞价跌停』、行灰化、不进买点名单', function() {
+    // 形状 = 8/21 一鸣食品：前三第 1 就是同题材票，但它自己 9:25 竞价 −9.96%（主板跌停）
+    const DISPLAY_TOP5 = [
+      { name: '大业股份', code: '603278', topic: TOPIC, pct: 144.60, rank20: 1, mainBoard: true, buyable: true, aucPct: -9.96 },
+      { name: '一鸣食品', code: '605179', topic: '食品饮料', pct: 139.96, rank20: 2, mainBoard: true, buyable: true, aucPct: 0.5 },
+      { name: '高争民爆', code: '002827', topic: '基础建设', pct: 111.27, rank20: 3, mainBoard: true, buyable: true, aucPct: 1.2 },
+      { name: '百花医药', code: '600721', topic: '实控人变更', pct: 102.61, rank20: 4, mainBoard: true, buyable: true, aucPct: 0 },
+      { name: '誉衡药业', code: '002437', topic: '医药', pct: 76.68, rank20: 5, mainBoard: true, buyable: true, aucPct: 0 }
+    ];
+    const ctx = Object.assign(ctxOf(TOP5), { displayTop5: DISPLAY_TOP5, displayTopReady: true });
+    const plan = buildTopicVolRatioPlan(grayTopics(), DM, { ebbCtx: ctx });
+    expect(plan.weakHuddle).not.toBe(null);           // 行仍然显示（用户「变灰色」而不是删掉）
+    const pick = plan.weakHuddle.picks[0];
+    expect(pick.name).toBe('大业股份');
+    expect(pick.buyActionTag).toBe(WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG);
+    expect(pick.noBuyRowGray).toBe(true);
+    expect(plan.buyNames.has('大业股份')).toBe(false);  // ⛔ 今天不买、也不替补
+    const notes = plan.notes.join('\n');
+    expect(notes).toContain('抱团不成立');
+    expect(notes).toContain('不买');
+    expect(String(plan.weakHuddle.reason || '')).toContain('竞价跌停');
+    expect(String(pick.actionNote || '')).toContain('-9.96%');
+  });
+
+  it('★ 回归：抱团票当天没跌停（竞价 +2.00%）⇒ 仍按第三十条买入（标签不变、进买点名单）', function() {
+    const DISPLAY_TOP5 = [
+      { name: '大业股份', code: '603278', topic: TOPIC, pct: 144.60, rank20: 1, mainBoard: true, buyable: true, aucPct: 2.0 },
+      { name: '一鸣食品', code: '605179', topic: '食品饮料', pct: 139.96, rank20: 2, mainBoard: true, buyable: true, aucPct: 0.5 },
+      { name: '高争民爆', code: '002827', topic: '基础建设', pct: 111.27, rank20: 3, mainBoard: true, buyable: true, aucPct: 1.2 },
+      { name: '百花医药', code: '600721', topic: '实控人变更', pct: 102.61, rank20: 4, mainBoard: true, buyable: true, aucPct: 0 },
+      { name: '誉衡药业', code: '002437', topic: '医药', pct: 76.68, rank20: 5, mainBoard: true, buyable: true, aucPct: 0 }
+    ];
+    const ctx = Object.assign(ctxOf(TOP5), { displayTop5: DISPLAY_TOP5, displayTopReady: true });
+    const plan = buildTopicVolRatioPlan(grayTopics(), DM, { ebbCtx: ctx });
+    expect(plan.weakHuddle).not.toBe(null);
+    expect(plan.weakHuddle.picks[0].buyActionTag).toBe(WEAK_HUDDLE_TAG);
+    expect(plan.weakHuddle.picks[0].noBuyRowGray).toBeFalsy();
+    expect(plan.buyNames.has('大业股份')).toBe(true);
+  });
+
   it('§10：20日涨幅前五还没就绪 ⇒ 不猜，说明区写「判不出」（⛔ 不等于今天没有抱团票）', function() {
     const noPool = ctxOf(null);
     delete noPool.top5;
@@ -5819,6 +5867,23 @@ describe('tvrb · 第三十二条【题材龙一竞价跌停 ⇒ 弱势切抱团
     expect(notes).toContain('第三十二条');
     expect(notes).toContain('海洋王');
     expect(notes).toContain('九阳股份');
+  });
+
+  // ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 用户口径] 第三十二条也收口：
+  //   「改抱的市场总龙一」自己也是 9:25 竞价跌停 ⇒ 抱团不成立 ⇒ 灰化、不买。
+  it('★★ 11-02 反向：市场总龙一（九阳股份）自己也竞价跌停 ⇒ 抱团不成立、灰化、不进买点名单', function() {
+    const TOP5_WITH_DOWN_DRAGON = TOP5.map(function(x, i) {
+      return i === 0 ? Object.assign({}, x, { aucPct: -9.97 }) : x;
+    });
+    const plan = buildTopicVolRatioPlan(topicsOf(-9.99), DM, { ebbCtx: ctxOf(TOP5_WITH_DOWN_DRAGON) });
+    expect(plan.weakHuddle).toBeTruthy();
+    expect(plan.weakHuddle.isLeaderLimitDownHuddle).toBe(true);
+    const p0 = plan.weakHuddle.picks[0];
+    expect(p0.name).toBe('九阳股份');
+    expect(p0.buyActionTag).toBe(WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG);
+    expect(p0.noBuyRowGray).toBe(true);
+    expect(plan.buyNames.has('九阳股份')).toBe(false);   // ⛔ 不买、不替补
+    expect(plan.notes.join('\n')).toContain('抱团不成立');
   });
 
   it('§11：龙一没跌停（-3%）⇒ 零行为变化（不是这条规则的事）', function() {
