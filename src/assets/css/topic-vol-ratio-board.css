@@ -436,6 +436,19 @@
     text-align: left;
 }
 
+/* ★★ [UX-PROGRESS 2026-11-30 用户口径] 等待时钟：已等 X 秒 · 预计还需 Y 秒 · 请勿刷新
+   目的：让「还要等多久」有上限感，避免用户以为卡死而手动刷新（刷新会从头再加载）。
+   ⚠️ 等宽数字（tabular-nums）避免每秒变化时宽度抖动。 */
+.tvrb-buysettle-pending-clock {
+    margin-top: 4px;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1.5;
+    color: #b45309;
+    text-align: left;
+    font-variant-numeric: tabular-nums;
+}
+
 .tvrb-buysettle-pending-detail {
     margin-top: 5px;
     font-size: 11.5px;

@@ -1861,6 +1861,35 @@ export function useTopicVolRatioBoard() {
   const roundaboutFact = ref({ date: '', status: '', ok: false, hit: null, hits: [], note: '', error: '' });
   // 非响应式去重表（§19：不要用响应式状态做「读没读过」的开关）：同一天只读一次。
   const _roundaboutLast = { date: '', status: '' };
+  // 本次会话已排过期扫描的日期（切回同一日不再重复排期；用户手动刷新才会清空重试）
+  const _roundaboutScanned = new Set();
+
+  /**
+   * ★★ [ROUNDABOUT 2026-11-30 性能修订] 把这条极低频规则的取数排到「首屏之后、网络空闲时」。
+   *
+   * 大厂做法一致：**关键路径只放首屏必需请求**，低优先级数据用 idle / 延迟调度，
+   * 且不与首屏抢浏览器那 6 条连接。这里刻意 `setTimeout` 不是掩盖问题，而是明确降级：
+   *   · 1200ms 后再开始（首屏渲染与首批交互先走完）；
+   *   · 若届时 `netIdle === false`（还有关键请求在途）⇒ 每 800ms 再让一次，最多 6 次；
+   *   · 期间切了日期 ⇒ 直接放弃（旧日期的结果本来也会被日期守卫丢掉）。
+   */
+  function _scheduleRoundaboutScan(d) {
+    const key = String(d || '').trim();
+    if (!key || _roundaboutScanned.has(key)) return;
+    _roundaboutScanned.add(key);
+    let tries = 0;
+    const attempt = function() {
+      if (_disposed) return;
+      if (String(currentDate.value || '').trim() !== key) return;
+      if (!netIdle.value && tries < 6) {
+        tries++;
+        setTimeout(attempt, 800);
+        return;
+      }
+      _loadRoundaboutFact(key);
+    };
+    setTimeout(attempt, 1200);
+  }
 
   function _loadRoundaboutFact(d) {
     const key = String(d || '').trim();
@@ -3604,7 +3633,7 @@ export function useTopicVolRatioBoard() {
   watch(_buyPublished, function(pub) {
     if (!pub || !pub.date) return;
     if (String(currentDate.value || '').trim() !== pub.date) return;
-    _loadRoundaboutFact(pub.date);
+    _scheduleRoundaboutScan(pub.date);
   }, { immediate: true });
 
   watch(roundaboutFact, function(f) {
@@ -4144,6 +4173,54 @@ export function useTopicVolRatioBoard() {
     return '';
   });
   /**
+   * ★★ [UX-PROGRESS 2026-11-30 用户口径] 等待进度时钟（只在买点侧占位期间每秒走一次）。
+   *
+   * 用户原话：「你把之前那个进度去掉了……用户看到久久不能加载完成，就会手动刷新，
+   *   又重新加载，这样反而更久。」⇒ 等待必须**看得见、有上限感、且明确劝阻刷新**。
+   *
+   * §22 / §34：这是纯 UI 状态，只被占位面板读取；⛔ 不进 plan / 不触发任何业务重算。
+   * 每秒只改一个 `_buyWaitTick` ⇒ 只让那一行小字重渲染，标题栏与列表都不动。
+   */
+  const _buyWaitStart = ref(0);
+  const _buyWaitTick = ref(0);
+  let _buyWaitTimer = null;
+  function _stopBuyWaitTimer() {
+    if (_buyWaitTimer) { clearInterval(_buyWaitTimer); _buyWaitTimer = null; }
+  }
+  watch(buyPending, function(pending) {
+    if (pending) {
+      if (!_buyWaitStart.value) _buyWaitStart.value = Date.now();
+      if (!_buyWaitTimer) {
+        _buyWaitTimer = setInterval(function() { _buyWaitTick.value = Date.now(); }, 1000);
+      }
+    } else {
+      _stopBuyWaitTimer();
+      _buyWaitStart.value = 0;
+    }
+  }, { immediate: true });
+  onUnmounted(_stopBuyWaitTimer);
+
+  /**
+   * 占位面板里的时钟文案：`已等待 X 秒 · 预计还需约 Y 秒 · 请勿刷新`。
+   * · 有 20 日精算进度 ⇒ 按「已完成只数」外推（最诚实的剩余时间来源）；
+   * · 没有进度 ⇒ 给实测区间（冷启动 10~30 秒，见 net-activity 的 NET_STALL_MS / NET_HARD_MS 依据），
+   *   ⛔ 不编一个精确倒计时骗人。
+   */
+  const buyWaitClockText = computed(function() {
+    if (!buyPending.value) return '';
+    const started = _buyWaitStart.value;
+    if (!started) return '';
+    const sec = Math.max(0, Math.round(((_buyWaitTick.value || Date.now()) - started) / 1000));
+    const pr = range20Progress.value;
+    let eta = ' · 通常 10~30 秒';
+    if (pr && pr.date === currentDate.value && pr.total > 0 && pr.done > 0 && pr.done < pr.total) {
+      const per = sec / pr.done;
+      const left = Math.max(1, Math.round(per * (pr.total - pr.done)));
+      eta = ' · 预计还需约 ' + left + ' 秒';
+    }
+    return '已等待 ' + sec + ' 秒' + eta + ' · 请勿刷新（刷新会从头再加载，反而更慢）';
+  });
+  /**
    * 是否处于「数据缺失 ⇒ 不选股」状态（视图据此只渲染提示板，⛔ 一只票都不渲染）。
    * ⚠️ 刻意声明在 `buyPending` **之后**：它读 `buyPending.value`，
    *   提前声明会踩 TDZ（`const` 未初始化），且读起来也违背「先有等待语义、再有缺失语义」。
@@ -4377,6 +4454,7 @@ export function useTopicVolRatioBoard() {
     //   （失败 / 切日期后的重试口；无命中仍然零响应式写入）。
     _roundaboutLast.date = '';
     _roundaboutLast.status = '';
+    _roundaboutScanned.clear();
     _recheckPlanSnapshotFreshness('user-refresh');
     const _s2 = planSnapshot.value;
     const _stillFrozen = !!(_s2 && _s2.date === currentDate.value && _s2.status === 'hit');
@@ -4510,6 +4588,8 @@ export function useTopicVolRatioBoard() {
     buyPending,
     // 占位小字：把「还差哪几项」点名出来（空 ⇒ 不渲染，§21 模板零计算，文案在组合式）
     buyPendingText,
+    // ★★ [UX-PROGRESS 2026-11-30] 占位面板里的等待时钟（已等 X 秒 · 预计还需 Y 秒 · 请勿刷新）
+    buyWaitClockText,
     // ★★ [NET-QUIET 2026-10-31] 上游读取超时警示（§10：不确定必须可见）
     buyDataWarning,
     // ★★ [TVRB-DATA-GATE 2026-11-04 用户口径 · 第七轮] 数据缺失 ⇒ 今天不能选股（硬空仓）。

@@ -204,6 +204,15 @@
               >
                 {{ buyPendingText }}
               </div>
+              <!-- ★★ [UX-PROGRESS 2026-11-30 用户口径] 等待时钟：已等 X 秒 / 预计还需 Y 秒 / 请勿刷新。
+                   用户原话「用户看到久久不能加载完成，就会手动刷新，又重新加载，这样反而更久」——
+                   必须给出时间感与「别刷新」的明确提示（每秒只重渲染这一行，§22）。 -->
+              <div
+                v-if="buyWaitClockText"
+                class="tvrb-buysettle-pending-clock tvrb-selectable"
+              >
+                {{ buyWaitClockText }}
+              </div>
               <div class="tvrb-buysettle-pending-detail">
                 买点侧要凑齐好几份数据才敢定稿：早上 9:26 竞价那一刻的十日涨幅、核心题材大类与题材库怎么分组、
                 昨日退潮判定与近 20 日退潮历史、还有决定退潮替补的 20 日涨幅前五。这些数据是陆续到货的，
@@ -613,6 +622,8 @@ const {
   buyPending,
   // 占位小字「还差：A · B · C」—— 用户明确要的「提示下，等最终结果」
   buyPendingText,
+  // ★★ [UX-PROGRESS 2026-11-30 用户口径] 等待时钟（已等 X 秒 · 预计还需 Y 秒 · 请勿刷新）
+  buyWaitClockText,
   // ★★ [NET-QUIET 2026-10-31] 读取超时警示（只有在途请求 25s 未归零才出现，§10 不确定必须可见）
   buyDataWarning,
   // ★★ [TVRB-DATA-GATE 2026-11-04 用户口径 · 第七轮] 数据缺失 ⇒ 今天不能选股
