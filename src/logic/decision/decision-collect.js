@@ -18,7 +18,7 @@ import { getTodayGroupList, getAuctionData } from '../app-core-api.js';
 import { getPreviousTradingDay } from '../date/trading-day-helpers.js';
 import { getStockCode } from '../../data/stock-code-map.js';
 import { getPrimaryTopicMap, classifyStockPrimaryTopic, buildTopicSizeMap } from '../auction/topic-sort.js';
-import { isAuctionYiZi, parseAucPct } from '../auction/limit-up.js';
+import { isAuctionYiZi, parseAucPct, resolveAuctionPct } from '../auction/limit-up.js';
 import { getDragonRangePct } from '../auction/dragon-rank.js';
 import { getDragonLeadersForDisplay } from '../auction/dragon-group.js';
 import { getPrevSoldInheritedSet } from '../auction/inherited-sold.js';
@@ -940,7 +940,7 @@ export function _cleanTopicText(raw) {
   return s;
 }
 
-function _ebbCtxOf(rows, topics, dragonMap, date, prevRangeMap, rangeMap, prevDate, range20Top, range20Wide, range20Top10, range30Top, range20DisplayTop) {
+function _ebbCtxOf(rows, topics, dragonMap, date, prevRangeMap, rangeMap, prevDate, range20Top, range20Wide, range20Top10, range30Top, range20DisplayTop, aucPctByName) {
   const none = {
     ready: false, leader: null, second: null,
     leaderSuspended: false, leaderShare: null, leaderAucPct: null,
@@ -1070,7 +1070,11 @@ function _ebbCtxOf(rows, topics, dragonMap, date, prevRangeMap, rangeMap, prevDa
       // ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 用户口径] 当天 9:25 竞价涨幅（没有 ⇒ null）。
       //   唯一消费点 = 第三十条：抱团票自己竞价跌停 ⇒ 抱团不成立、不买（判据在 tvrb-blocks，
       //   ⛔ 本层不判涨跌停，只透出客观数值，§6 一把尺子）。
-      aucPct: (row && typeof row.aucPct === 'number' && isFinite(row.aucPct)) ? row.aucPct : null,
+      // ★★ [二修 2026-11-29] 取值顺序 = 【全日竞价涨幅 Map】优先 → 当日行字段兜底 → null。
+      //   为什么：抱团票（20日补位 / 市场总龙）常常【不在当日正式列表】
+
+      //   ⇒ 行内 `auc_pct_chg` 是 null ⇒ 9/16 国芳、11/2 新华 竞价跌停判不出来、没灰化。
+      aucPct: resolveAuctionPct(aucPctByName, name, row ? row.aucPct : null),
       buyable: (t.buyable === false) ? false
         : !!(row && typeof row.aucPct === 'number' && isFinite(row.aucPct)),
       topic: _topicOf(name),
@@ -1664,7 +1668,7 @@ export function collectDecisionData(date, opts) {
       out.ebbCtx = _ebbCtxOf(rows, topics, dragonMap, date,
         opts && opts.prevRangeMap, rangeMap, prevDate, opts && opts.range20Top,
         opts && opts.range20Wide, opts && opts.range20Top10, opts && opts.range30Top,
-        opts && opts.range20DisplayTop);
+        opts && opts.range20DisplayTop, opts && opts.aucPctByName);
     }
     // ★★ [SUSPEND-NOBUY 2026-10-14 用户口径] 买点侧「买不进名单」= 连续停牌第 2 天及以上的票。
     //   放在本出口的【公共段】（⛔ 不在上面 topicActionContext 分支里）：这份名单只依赖
@@ -1988,6 +1992,9 @@ export function collectDecisionTopics(date, opts) {
     //     · 老调用方不传（undefined）⇒ `_ebbCtxOf` 回落 top5（向后兼容）；
     //     · 组合式明确传 null（名次判不出）⇒ displayTopReady=false ⇒ 规则层判不出。
     range20DisplayTop: (opts && opts.range20DisplayTop !== undefined) ? opts.range20DisplayTop : undefined,
+    // ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 二修] 当日全日 9:25 竞价涨幅 Map（名称 -> %）：
+    //   抱团票可能不在当日正式列表里，行内读不到 auc ⇒ 用它兜住（null = 未就绪，§10 判不出不算跌停）。
+    aucPctByName: (opts && opts.aucPctByName) || null,
     // ★★ [SELL-AUTO 2026-11-12 用户口径] 前一交易日【买点侧】的股票名（`collectBuyNames(昨日 plan)` 产出）——
     //   卖点侧成员的主力来源：用户早上按买点侧买进去，次日自动进卖点侧，不用逐只补打「买入」标签。
     //   ⚠️ 由调用方按 prevDate 从 `tvrb_plan_snapshot` 读回后注入（§4：拿数据的只管拿，本文件不读云）。

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { getLimitUpPct, parseAucPct, formatAucPct, isAuctionYiZi, buildYiZiSet, isStStockName, getCloseLimitState, getCloseNameTone, getBoardKind, isHighLimitBoard, getAuctionLimitState, getLimitStateByPct, isAucPctOutOfRange, AUCPCT_MAX_ROUND_OVER, BOARD_STAR, BOARD_GROWTH, BOARD_BJ, BOARD_MAIN, BOARD_UNKNOWN } from './limit-up.js';
+import { getLimitUpPct, parseAucPct, formatAucPct, isAuctionYiZi, buildYiZiSet, isStStockName, getCloseLimitState, getCloseNameTone, getBoardKind, isHighLimitBoard, getAuctionLimitState, getLimitStateByPct, isAucPctOutOfRange, buildAuctionPctMap, resolveAuctionPct, AUCPCT_MAX_ROUND_OVER, BOARD_STAR, BOARD_GROWTH, BOARD_BJ, BOARD_MAIN, BOARD_UNKNOWN } from './limit-up.js';
 
 // [2026-09-22] 涨跌停看板：「竞价就涨停 / 竞价就跌停」判定。
 // 与 getCloseLimitState 共用同一个核心（涨跌停幅度只有一份口径），这里锁住的是【竞价口径】的语义。
@@ -369,5 +369,41 @@ describe('getCloseNameTone 股票名字体颜色档位（2026-09-11 新增）', 
     expect(getCloseNameTone('+9.90%', null)).toBe(null);
     expect(getCloseNameTone('+9.90%', { byTopic: true })).toBe(null);
     expect(getCloseNameTone('+9.90%', { closeWindow: true })).toBe(null);
+  });
+});
+
+// ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 二修 · 9/16 国芳 / 11/2 新华 没灰化]
+//   根因：决策看板的行只来自「当日正式列表 / 灰行」，抱团票常常不在里面 ⇒ 行内 auc 是 null ⇒ 跌停判不出来。
+//   修法：用当日 market_metrics(scope=auction) 全量行建 Map，取值「Map 优先 → 行内兜底 → null」。
+describe('buildAuctionPctMap / resolveAuctionPct 全日竞价涨幅口径', () => {
+  it('建 Map：只收有值的行；字符串百分号能解析', () => {
+    const m = buildAuctionPctMap([
+      { stock: '国芳集团', auc_pct_chg: '-10.01%' },
+      { stock: '新华传媒', aucPctChg: '-10.03%' },
+      { stock: '缺数据', auc_pct_chg: null },
+      { stock: '', auc_pct_chg: '1.00%' }
+    ]);
+    expect(m.get('国芳集团')).toBe(-10.01);
+    expect(m.get('新华传媒')).toBe(-10.03);
+    expect(m.has('缺数据')).toBe(false);
+    expect(m.has('')).toBe(false);
+  });
+
+  it('§10：空数组 / null ⇒ null（= 判不出，⛔ 不伪造成空 Map）', () => {
+    expect(buildAuctionPctMap([])).toBe(null);
+    expect(buildAuctionPctMap(null)).toBe(null);
+  });
+
+  it('取值：Map 优先于当日行（行内 null 也能靠 Map 判出跌停）', () => {
+    const m = buildAuctionPctMap([{ stock: '新华传媒', auc_pct_chg: '-10.03%' }]);
+    expect(resolveAuctionPct(m, '新华传媒', null)).toBe(-10.03);
+    expect(getAuctionLimitState(resolveAuctionPct(m, '新华传媒', null), '600825', '新华传媒')).toBe('down');
+  });
+
+  it('取值：Map 没有这只票 ⇒ 回落行内值；两边都没有 ⇒ null', () => {
+    const m = buildAuctionPctMap([{ stock: '别的票', auc_pct_chg: '1.00%' }]);
+    expect(resolveAuctionPct(m, '一鸣食品', '-9.96%')).toBe(-9.96);
+    expect(resolveAuctionPct(null, '一鸣食品', '-9.96%')).toBe(-9.96);
+    expect(resolveAuctionPct(null, '一鸣食品', null)).toBe(null);
   });
 });

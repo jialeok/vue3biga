@@ -51,6 +51,10 @@ import { buildAuctionLegBoard } from '../auction/auction-leg-board.js';
 const _state = ref({
   date: '',
   board: null,
+  // ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 二修] 当日 `market_metrics(scope='auction')` 原始行。
+  //   只为了给决策层建「全日竞价涨幅 Map」（抱团票可能不在当日正式列表里，行内 auc 读不到）；
+  //   ⛔ 不再多请求一次（与 buildAuctionLegBoard 用的是同一份 pair[1]）。
+  metrics: null,
   version: 0
 });
 /** 单飞：date -> Promise（同一天并发只算一遍） */
@@ -78,6 +82,14 @@ export function buildTvrbAuctionBoard(pctMap, metricRows, opts) {
   const o = Object.assign({}, opts || {});
   if (typeof o.codeOf !== 'function') o.codeOf = getStockCode;
   return buildAuctionLegBoard(pctMap, metricRows, o);
+}
+
+/** ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 二修] 同步读某日已加载的 9:25 竞价指标行（null = 还没拉 / 拉失败，§10） */
+export function getTvrbAuctionMetrics(date) {
+  const d = String(date || '').trim();
+  const s = _state.value;
+  if (!d || s.date !== d) return null;
+  return Array.isArray(s.metrics) ? s.metrics : null;
 }
 
 /** 同步读某日已算好的竞价口径榜（null = 还没算过 / 判不出，§10 两者都按「未就绪」处理） */
@@ -125,7 +137,7 @@ export function ensureTvrbAuctionBoard(date) {
     const board = buildTvrbAuctionBoard(pair[0], pair[1]);
     // ⚠️ 切日期竞态：只发布「最新那次请求」的结果（§26 / §10）
     if (_latestDate === d) {
-      _state.value = { date: d, board: board, version: _state.value.version + 1 };
+      _state.value = { date: d, board: board, metrics: Array.isArray(pair[1]) ? pair[1] : null, version: _state.value.version + 1 };
     }
     return board;
   }).finally(function() {
@@ -137,7 +149,7 @@ export function ensureTvrbAuctionBoard(date) {
 
 /** 仅供测试：清空会话缓存（⛔ 正常业务流程无需调用） */
 export function clearTvrbAuctionBoardCache() {
-  _state.value = { date: '', board: null, version: 0 };
+  _state.value = { date: '', board: null, metrics: null, version: 0 };
   _inflight.clear();
   _latestDate = '';
 }

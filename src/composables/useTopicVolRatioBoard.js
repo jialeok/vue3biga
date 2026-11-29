@@ -129,8 +129,12 @@ import {
   ensureTvrbAuctionBoard,
   getTvrbAuctionBoard,
   getTvrbAuctionBoardToken,
+  // ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 二修] 当日 9:25 竞价指标原始行（= 全日竞价涨幅来源）
+  getTvrbAuctionMetrics,
   hasTvrbAuctionBoardVerdict
 } from '../logic/topicvolratio/tvrb-auction-board.js';
+// ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 二修] 把全日 9:25 指标行建成 `名称 -> 竞价涨幅` Map（§6 只解析一次）
+import { buildAuctionPctMap } from '../logic/auction/limit-up.js';
 // ★★ [RULE-35 2026-11-18 用户口径] 第三十五条【30日涨幅抱团】的候选池（9:26 竞价口径 · 只主板）。
 //   与 20 日榜同款 API：ensure 触发计算（幂等 / 会话缓存 / 单飞）→ Token 建立响应式依赖 →
 //   get 读发布结果（ready=false ⇒ 判不出，规则层不接管并如实标注，§10）。
@@ -2165,6 +2169,11 @@ export function useTopicVolRatioBoard() {
       })();
       const _r20Wide = _aucReady ? _aucBoard.wide : (getRange20LeadersWide(d) || null);
       const _r20Top10 = _aucReady ? _aucBoard.top10 : (getRange20LeadersTop10(d) || null);
+      // ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 二修 · 9/16 国芳 / 11/2 新华 没灰化] ★★
+      //   抱团票（20日补位票 / 市场总龙）可能【不在当日正式列表】⇒ 采集层的行内 `auc_pct_chg`
+      //   读到 null ⇒ 竞价跌停判不出来。用同一天 `market_metrics(scope='auction')` 的全量行建 Map
+      //   （⛔ 0 新增请求：复用 ensureTvrbAuctionBoard 刚拉过的那一份）；null = 还没拉到（§10 判不出）。
+      const _aucPctByName = buildAuctionPctMap(getTvrbAuctionMetrics(d));
       // ★★ [RULE-35 2026-11-18 用户口径] 第三十五条【30日涨幅抱团】的候选池 =
       //   30日涨幅 **9:26 竞价口径** 榜（只主板 + 腿数达标 + 当日 9:25 名单内，降序）。
       //   ⚠️ 与 20 日榜【不共用 ready 判定】：两条规则尺子不同，20 日榜判不出不该把 35 一起拖死。
@@ -2240,6 +2249,9 @@ export function useTopicVolRatioBoard() {
         //   与「20日涨幅」toggle 同一份渲染行集（名单 + 20日/30日补位）按 20 日涨幅降序取主板前五；
         //   null = 名单榜判不出（§10：规则层写「判不出」，⛔ 不回落成名单内第 N 名）。
         range20DisplayTop: _r20DisplayTop,
+        // ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 二修] 全日 9:25 竞价涨幅 Map（名称 -> %）：
+        //   抱团票自己竞价跌停的判据靠它；null = 未就绪 ⇒ 采集层回落行内值（§10 判不出不算跌停）。
+        aucPctByName: _aucPctByName,
         // ★★ [NEW-DRAGON-08 2026-10-22 用户口径] 20日涨幅【前八】—— 第二十八条挑新龙候选池。
         range20Wide: _r20Wide,
         // ★★ [EBB-MAIN-TOPIC 2026-10-25 用户口径] 20日涨幅【前十】—— 退潮判定

@@ -182,6 +182,48 @@ export function parseAucPct(raw) {
 }
 
 /**
+ * ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 二修 · 9/16 国芳 / 11/2 新华 没灰化] ★★
+ * 把某日 `market_metrics(scope='auction')` 的行建成 `name -> 竞价涨幅(%)` 的全日 Map（⛔ 只收有值的）。
+ *
+ * 为什么必须有这一份：决策看板的 `rows` 来自「当日正式列表 / 灰行补位」，**不是全市场**；
+ * 抱团票（尤其是 20 日补位 / 市场总龙）可能不在那个列表里 ⇒ 只看行内 `auc_pct_chg` 会读到 null，
+ * 于是「竞价跌停」判不出来（9/16 国芳、11/2 新华就是这么漏掉的）。§6：竞价涨幅只解析一次。
+ *
+ * @param {Array<{stock?:string, auc_pct_chg?:string|number, aucPctChg?:string|number}>|null} rows
+ * @returns {Map<string, number>|null} 空 / 无 rows ⇒ null（= 判不出，⛔ 不伪造成空 Map）
+ */
+export function buildAuctionPctMap(rows) {
+    if (!Array.isArray(rows) || rows.length === 0) return null;
+    const m = new Map();
+    rows.forEach(function(r) {
+        if (!r || !r.stock) return;
+        const nm = String(r.stock).trim();
+        if (!nm) return;
+        const v = parseAucPct(r.auc_pct_chg !== undefined && r.auc_pct_chg !== null
+            ? r.auc_pct_chg : r.aucPctChg);
+        if (v === null) return;              // §10：缺数据 ≠ 0
+        m.set(nm, v);
+    });
+    return m.size > 0 ? m : null;
+}
+
+/**
+ * 竞价涨幅的唯一取值口径：全日 Map 优先 → 当日行字段兜底 → null（§10 判不出）。
+ * @param {Map<string, number>|null} map     `buildAuctionPctMap` 的结果
+ * @param {string} name
+ * @param {number|string|null} rowAucPct    当日行里的竞价涨幅（可为字符串）
+ * @returns {number|null}
+ */
+export function resolveAuctionPct(map, name, rowAucPct) {
+    if (map && typeof map.get === 'function' && name) {
+        const v = map.get(String(name).trim());
+        if (typeof v === 'number' && isFinite(v)) return v;
+    }
+    const n = parseAucPct(rowAucPct);
+    return n === null ? null : n;
+}
+
+/**
  * 竞价涨幅【展示文本】（与 parseAucPct 配对：一个解析、一个格式化，§6 单一实现）。
  * 口径与早盘竞价看板完全一致：正数补 '+'、固定 2 位小数（如 '+1.20%' / '-2.60%' / '0.00%'）。
  *

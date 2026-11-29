@@ -116,7 +116,7 @@ describe('第三十五条 · 两处「清空买点侧」都必须清掉它', () 
 
 describe('第三十五条 · 数据链路三环齐全（⑥）', () => {
   it('采集层：_ebbCtxOf 收第 11 参 range30Top，并产出 top30（名次是 rank30）', () => {
-    expect(COLLECT).toContain('range20Top10, range30Top, range20DisplayTop) {');
+    expect(COLLECT).toContain('range20Top10, range30Top, range20DisplayTop, aucPctByName) {');
     expect(COLLECT).toContain('top30: top30,');
     expect(COLLECT).toContain('e.rank30 = i + 1;');
     // ⛔ 不许把 30 日下标塞进 rank20（那颗雷将来会被误读成「20日涨幅第 1 名」）
@@ -203,9 +203,12 @@ describe('第三十五条 · 转发层（collectDecisionTopics 重排 opts 时�
   });
 
   it('_ebbCtxOf 的第 11 参就是 range30Top、第 12 参就是 range20DisplayTop（签名与调用两处必须同名同位）', () => {
-    expect(COLLECT).toContain('range30Top, range20DisplayTop) {');
+    expect(COLLECT).toContain('range30Top, range20DisplayTop, aucPctByName) {');
     expect(COLLECT).toContain('opts && opts.range20Top10, opts && opts.range30Top,');
-    expect(COLLECT).toContain('opts && opts.range20DisplayTop);');
+    expect(COLLECT).toContain('opts && opts.range20DisplayTop, opts && opts.aucPctByName);');
+    // ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 二修] 竞价涨幅必须走「全日 Map 优先」的唯一口径
+    expect(COLLECT).toContain('resolveAuctionPct(aucPctByName, name, row ? row.aucPct : null),');
+    expect(COLLECT).toContain('aucPctByName: (opts && opts.aucPctByName) || null,');
   });
 });
 
