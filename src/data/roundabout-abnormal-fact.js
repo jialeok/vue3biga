@@ -94,17 +94,18 @@ async function _fetch(asOf, pd, pd2) {
     return Object.assign(_empty('done', asOf, pd, pd2, '', ''), { ok: true });
   }
 
-  // ③ 候选的逐日收盘腿（往前 60 个自然日：30 个交易日 ≈ 42 天，再留节假日与 pd2 的余量）
-  const daily = await readDailyPctRowsFor(names, shiftYmd(asOf, -60), asOf);
-  if (!daily) return _empty('done', asOf, pd, pd2, '逐日腿读取失败', '个股逐日涨幅腿读不到 ⇒ 本次判不出（§10）');
-
-  // ④ 对应指数逐日腿（只读云端，⛔ 不走外网兜底）
+  // ③ 候选的逐日收盘腿 ‖ 对应指数逐日腿【并行读】（互不依赖，★ 定稿前能并行就并行）
   const idxCodes = Array.from(new Set(names.map(function (n) {
     const info = pickBaseIndexForCode(codeOf.get(n) || '');
     return info ? info.code : '';
   }).filter(Boolean)));
-  const dates = _weekdaysBetween(shiftYmd(asOf, -70), asOf);
-  const idxRes = await readIndexLegsForDates(dates, idxCodes.length ? { codes: idxCodes, allowQt: false } : { allowQt: false });
+  const idxDates = _weekdaysBetween(shiftYmd(asOf, -70), asOf);
+  const dailyPromise = readDailyPctRowsFor(names, shiftYmd(asOf, -60), asOf);
+  const idxPromise = readIndexLegsForDates(idxDates, idxCodes.length ? { codes: idxCodes, allowQt: false } : { allowQt: false });
+  const both = await Promise.all([dailyPromise, idxPromise]);
+  const daily = both[0];
+  const idxRes = both[1];
+  if (!daily) return _empty('done', asOf, pd, pd2, '逐日腿读取失败', '个股逐日涨幅腿读不到 ⇒ 本次判不出（§10）');
   if (!idxRes || !idxRes.ready) {
     return _empty('done', asOf, pd, pd2, (idxRes && idxRes.error) || '指数腿未就绪',
       '对应指数逐日腿没读到 ⇒ 本次判不出（§10）');

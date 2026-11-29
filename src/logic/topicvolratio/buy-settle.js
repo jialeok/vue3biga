@@ -81,6 +81,11 @@
  *                        false ⇒ 不许定稿 —— 否则只存在于 hot note 的题材（如原尚股份「跨境电商」
  *                        属大消费）还没进缓存，定稿在 3 只、hot 到货重建后变 4 只 ⇒ 屏幕变来变去。
  *                        缺省 undefined ⇒ 就绪（§11 老调用方 / 既有单测零行为变化）。
+ *   roundaboutTried     ★ [ROUNDABOUT 2026-11-30] 第三十九条的三天竞价口径偏离事实「读过」没有
+ *                        （成功 / 失败 / 8s 超时都算）；false ⇒ 不许定稿。
+ *                        🔴 为什么必须有它：用户 2026-11-30 明确「第一次出结果就是最终答案，
+ *                        定稿后盘中不许再变」。事实若晚于定稿到达就只能放弃（⛔ 不许事后解冻改板），
+ *                        所以必须在**定稿前**等它一次（上限 8s，见组合式 ROUNDABOUT_WAIT_MS）。
  * @returns {{settled:boolean, missing:string[], text:string}} missing = 中文项名（给用户看）
  */
 /**
@@ -256,6 +261,11 @@ export function resolveBuySettle(ctx) {
   //   ⚠️ 缺省 undefined ⇒ 就绪（§11：老调用方 / 既有单测零行为变化）。
   if (o.hotDerivedTopicsReady === false) {
     missing.push('热门股票题材归类');
+  }
+  // ⑲ ★★ [ROUNDABOUT 2026-11-30 用户口径] 第三十九条【绕异动成功】的事实：定稿前必须等一次
+  //   （成功 / 失败 / 超时都算「读过」）。⛔ 不许事后解冻改板 —— 第一次出结果就是最终答案。
+  if (o.roundaboutTried === false) {
+    missing.push('绕异动成功判定');
   }
 
   if (missing.length === 0) return { settled: true, missing: [], text: '' };

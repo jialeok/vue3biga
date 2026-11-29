@@ -1850,46 +1850,25 @@ export function useTopicVolRatioBoard() {
    *   · `ok:true` + `hit` ⇒ 命中那一只（当天唯一可买）；
    *   · `ok:false` ⇒ 判不出（三天竞价行 / 指数腿 / 逐日腿缺）⇒ 规则层不施加限制，说明区如实标注（§10）。
    *
-   * 🔴 2026-11-30 用户报障「加载完成出结果的响应速度明显比之前慢了很多」——
-   *   根因：上一版把「三天竞价行 + 82 只逐日腿 + 指数腿」（冷启动实测约 6.5s）塞进首屏装载窗口，
-   *   并用定稿门控第 ⑲ 项挂住买点侧 ⇒ netIdle 一直不静默 ⇒ 整块看板被这一条极低频规则拖慢。
-   *   ✅ 现在：① 不占首屏关键路径 —— 等这一天的结论**定稿之后**才读（见下方 `watch(_buyPublished)`）；
-   *          ② 绝大多数日子【无命中】⇒ ⛔ 不写响应式 ref（否则每切一天都白重算一次整张 plan）；
-   *          ③ 命中 / 判不出才写一次 ref，并由下面的 watch 做**一次受控修订重算**。
+   * 🔴 [2026-11-30 定稿铁律 · 用户原话]「第一次出结果就是最终答案，定稿后盘中不许再变」。
+   *   所以本条事实**必须在定稿前**等一次；⛔ 绝不允许「定稿后再解冻改板」——
+   *   那会让用户在竞价时间按 A 下单，盘中却看到 B，直接造成损失。
+   *
+   * 做法：
+   *   ① 切日期时**并行**开始读（与其它首屏数据同时走），不额外串行；
+   *   ② 定稿门控第 ⑲ 项等它一次，**上限 8s**（`ROUNDABOUT_WAIT_MS`）——超时/失败都算「读过」，
+   *      本次按判不出处理（§10），之后⛔ 不再补、不再改；
+   *   ③ 无命中 ⇒ 只置 `roundaboutTried`（定稿前的一次重算），⛔ 不写事实 ref / 不产生任何可见变化；
+   *   ④ 命中 / 判不出 ⇒ 写一次事实 ref，随首屏那一份定稿一起出结果，之后冻结。
    *   ⚠️ 消费侧必须核对日期（`date === 展示日`），切日期那一帧⛔ 不拿 A 日顶 B 日。
    */
   const roundaboutFact = ref({ date: '', status: '', ok: false, hit: null, hits: [], note: '', error: '' });
   // 非响应式去重表（§19：不要用响应式状态做「读没读过」的开关）：同一天只读一次。
   const _roundaboutLast = { date: '', status: '' };
-  // 本次会话已排过期扫描的日期（切回同一日不再重复排期；用户手动刷新才会清空重试）
-  const _roundaboutScanned = new Set();
-
-  /**
-   * ★★ [ROUNDABOUT 2026-11-30 性能修订] 把这条极低频规则的取数排到「首屏之后、网络空闲时」。
-   *
-   * 大厂做法一致：**关键路径只放首屏必需请求**，低优先级数据用 idle / 延迟调度，
-   * 且不与首屏抢浏览器那 6 条连接。这里刻意 `setTimeout` 不是掩盖问题，而是明确降级：
-   *   · 1200ms 后再开始（首屏渲染与首批交互先走完）；
-   *   · 若届时 `netIdle === false`（还有关键请求在途）⇒ 每 800ms 再让一次，最多 6 次；
-   *   · 期间切了日期 ⇒ 直接放弃（旧日期的结果本来也会被日期守卫丢掉）。
-   */
-  function _scheduleRoundaboutScan(d) {
-    const key = String(d || '').trim();
-    if (!key || _roundaboutScanned.has(key)) return;
-    _roundaboutScanned.add(key);
-    let tries = 0;
-    const attempt = function() {
-      if (_disposed) return;
-      if (String(currentDate.value || '').trim() !== key) return;
-      if (!netIdle.value && tries < 6) {
-        tries++;
-        setTimeout(attempt, 800);
-        return;
-      }
-      _loadRoundaboutFact(key);
-    };
-    setTimeout(attempt, 1200);
-  }
+  // 门控第 ⑲ 项：记录「哪一天已经读过（成功/失败/超时都算）」，值是日期串。
+  const roundaboutTried = ref('');
+  // 定稿前等待本条事实的上限：超过就按判不出放行，⛔ 不拖住整块看板、⛔ 更不许事后补。
+  const ROUNDABOUT_WAIT_MS = 8000;
 
   function _loadRoundaboutFact(d) {
     const key = String(d || '').trim();
@@ -1901,17 +1880,24 @@ export function useTopicVolRatioBoard() {
     _roundaboutLast.status = 'loading';
     if (!pd || !pd2) {
       _roundaboutLast.status = 'done';
+      roundaboutTried.value = key;
       return;
     }
-    readRoundaboutAbnormalFact({ asOf: key, pd: pd, pd2: pd2 }).then(function(f) {
+    let settled = false;
+    let timer = null;
+    const finish = function(f) {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
       if (_disposed) return;
       if (_roundaboutLast.date !== key) return;                       // 已切走
       if (String(currentDate.value || '').trim() !== key) return;
       _roundaboutLast.status = 'done';
       const ok = !!(f && f.ok === true);
       const hit = (f && f.hit) || null;
-      // ★★ 性能红线：绝大多数日子【没有命中】⇒ ⛔ 不碰响应式 ref。
-      //   只读数据层缓存 / 组合式去重，就能保证「无命中 = 零重算」。
+      // 先放行定稿，再决定要不要写事实 ref（都发生在**定稿之前**，不存在改板）。
+      roundaboutTried.value = key;
+      // ★ 无命中 ⇒ ⛔ 不写事实 ref：绝大多数日子零额外重算、零可见变化。
       if (ok && !hit) return;
       roundaboutFact.value = {
         date: key,
@@ -1922,15 +1908,15 @@ export function useTopicVolRatioBoard() {
         note: (f && f.note) || '',
         error: (f && f.error) || ''
       };
+    };
+    const timer2 = setTimeout(function() {
+      finish({ ok: false, note: '第三十九条事实读取超过 ' + Math.round(ROUNDABOUT_WAIT_MS / 1000) + ' 秒 ⇒ 本次按【判不出】处理' });
+    }, ROUNDABOUT_WAIT_MS);
+    timer = timer2;
+    readRoundaboutAbnormalFact({ asOf: key, pd: pd, pd2: pd2 }).then(function(f) {
+      finish(f);
     }).catch(function(e) {
-      if (_disposed) return;
-      if (_roundaboutLast.date !== key) return;
-      if (String(currentDate.value || '').trim() !== key) return;
-      _roundaboutLast.status = 'done';
-      roundaboutFact.value = {
-        date: key, status: 'done', ok: false, hit: null, hits: [],
-        note: '', error: String((e && e.message) || e)
-      };
+      finish({ ok: false, note: '', error: String((e && e.message) || e) });
     });
   }
 
@@ -2901,7 +2887,10 @@ export function useTopicVolRatioBoard() {
         //   与 ⑩ topicLibraryReady（只看 stock_topics 库）不同：原尚股份这类票的题材只在 hot
         //   note 里，库里没有。不等它 ⇒ 题材还是 '-'（大消费 3 只）时就定稿，hot 到货重建后
         //   变 4 只、九阳股份进出 ⇒「变来变去」。标志由 Data 层重建后置位（reactive，可读可追踪）。
-        hotDerivedTopicsReady: isHotDerivedTopicsReady()
+        hotDerivedTopicsReady: isHotDerivedTopicsReady(),
+        // ★★ [ROUNDABOUT 2026-11-30 定稿铁律] 第⑲项：本条事实「读过」没有（成功/失败/8s 超时都算）。
+        //   ⛔ 不许先定稿再补：定稿后任何改动都会打乱用户竞价时间的下单计划。
+        roundaboutTried: (roundaboutTried.value === d)
       });
       if (!_settle.settled) {
         plan.buyPending = true;
@@ -3587,9 +3576,10 @@ export function useTopicVolRatioBoard() {
     //   供今日卖点侧自动继承（用户不用再逐只补打「买入」标签）。
     //   ⚠️ 与 `_loadPlanSnapshot` 同一个入口、同一套竞态复核（回来时核对 currentDate 没被切走）。
     _loadPrevBuyPlanNames(d);
-    // ★★ [ROUNDABOUT 2026-11-30 性能修订] 第三十九条的事实【不在这里读】：
-    //   它要读三天竞价行 + 逐日腿 + 指数腿（冷启动 ~6.5s），塞进首屏装载窗口会拖慢整块看板定稿。
-    //   ⇒ 改为「定稿之后」由 `watch(_buyPublished)` 触发（命中才做一次受控修订重算）。
+    // ★★ [ROUNDABOUT 2026-11-30 定稿铁律] 第三十九条：**定稿前并行**读「当天 + 前两个交易日」的竞价口径偏离事实。
+    //   门控第 ⑲ 项等它一次（上限 8s）；⛔ 绝不允许定稿后再改板（用户：第一次出结果就是最终答案）。
+    roundaboutTried.value = '';
+    _loadRoundaboutFact(d);
     // ★★ [BUY-PUBLISH 2026-10-31 · 第五版] 换日 ⇒ **解冻**：新的一天要重新等数据、重新定稿。
     //   ⛔ 这里是唯一的自动解冻口（另一个是用户手动 `refresh()`）；两者都不在时，屏幕永不变。
     const _pub = _buyPublished.value;
@@ -3625,28 +3615,10 @@ export function useTopicVolRatioBoard() {
    */
   const _buyRelease = ref('');
 
-  // ★★ [ROUNDABOUT 2026-11-29 用户口径 · 2026-11-30 性能修订] 第三十九条【绕异动成功】：
-  //   ① 这一天的买点结论【定稿之后】再读三天竞价偏离事实 ⇒ 不占首屏关键路径、不拖慢 netIdle；
-  //      历史日命中存档（`_buyPublished.fromSnapshot`）同样会触发。
-  //   ② 事实晚到且【命中 / 判不出】⇒ 已定稿的那一份不含本条 ⇒ 清放行闩做一次受控修订重算
-  //      （`_persistPlanSnapshot` 会按新的 selection_sig 写 revision）。无命中 ⇒ 零副作用。
-  watch(_buyPublished, function(pub) {
-    if (!pub || !pub.date) return;
-    if (String(currentDate.value || '').trim() !== pub.date) return;
-    _scheduleRoundaboutScan(pub.date);
-  }, { immediate: true });
-
-  watch(roundaboutFact, function(f) {
-    if (!f || !f.date) return;
-    if (String(currentDate.value || '').trim() !== f.date) return;
-    const desired = (f.ok && f.hit) ? ('hit:' + f.hit.name) : 'unavailable';
-    const pub = _buyPublished.value;
-    if (!pub || pub.date !== f.date) return;
-    if (pub.plan && pub.plan.roundaboutState === desired) return;
-    _buyPublished.value = null;
-    _buyRelease.value = '';
-    _dbgLog('[TVRB-ROUNDABOUT] ' + f.date + ' 晚到事实（' + desired + '）⇒ 解冻重算并修订本日结论');
-  });
+  // ★★ [ROUNDABOUT 2026-11-30 定稿铁律] 这里**不再有任何**「定稿后再补 / 再解冻」的 watch。
+  //   用户原话：「第一次出结果就是最终答案，定稿后盘中不许再变」——
+  //   本条事实已在切日期时并行读、并由定稿门控第 ⑲ 项在定稿前等过一次（上限 8s）；
+  //   超时 / 失败都算读过，之后⛔ 不许补算、⛔ 不许改板（宁可本次判不出，也不能让用户按 A 下单却看到 B）。
 
   /**
    * ★★ [REVISABLE 2026-11-11] 规则输入变化 ⇒ 重新校验当前这一天的存档。
@@ -4454,7 +4426,7 @@ export function useTopicVolRatioBoard() {
     //   （失败 / 切日期后的重试口；无命中仍然零响应式写入）。
     _roundaboutLast.date = '';
     _roundaboutLast.status = '';
-    _roundaboutScanned.clear();
+    roundaboutTried.value = '';
     _recheckPlanSnapshotFreshness('user-refresh');
     const _s2 = planSnapshot.value;
     const _stillFrozen = !!(_s2 && _s2.date === currentDate.value && _s2.status === 'hit');

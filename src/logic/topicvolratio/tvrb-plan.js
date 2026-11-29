@@ -2814,7 +2814,6 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
       out.notes.push('⚠️ ' + _ra.note);
     }
   } else if (_ra && _ra.status === 'done') {
-    out.roundaboutState = 'unavailable';
     out.notes.push('⚠️【第' + ROUNDABOUT_RULE_NO + '条 · 绕异动成功】本次【判不出】——' +
       (_ra.note || _ra.error || '三天竞价口径偏离数据不完整') +
       '；本条本次【不施加限制】，其它规则照常生效（§10：判不出 ≠ 今天没有，也不空仓）。');
