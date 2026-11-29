@@ -814,6 +814,21 @@ export const RANGE10_BACKUP_LABEL = '第十日周期候补 · 买点（第' + RA
  *   退潮是【单个题材】的预期差，异动是【全市场】的风险，两者同一天成立时以后者为准。
  */
 export const ABNORMAL_RULE_NO = '三十四';
+
+/**
+ * ★★ [LEADER-NEAR-TOPIC 2026-11-29 用户口径，逐字] ★★
+ *   「8月17日，哈药股份作为30日涨幅竞价口径，市龙一，当天逼近红线不买，这个会影响到同题材的
+ *     百花医药也不能买」「10日窗口和30日窗口看哪个先逼近了，就可以判断连带关系」
+ *   「同题材判定：任一题材有交集就算」「被禁的票……变灰色 + 标签」「不替补」「只约束30日涨幅市龙一」
+ *
+ * ⇒ 第三十八条：市龙一（30日涨幅第1·主板）**当天**9:25 竞价口径的官方偏离已逼近红线（10日或30日
+ *   任一先到）⇒ 它所属**任一题材**有交集的其它买点票：灰化 + 【同题材不买 · 龙一逼近红线】、
+ *   从 buyNames 剔除、⛔ 不替补。触发对象只有市龙一（⛔ 不是 20 日总龙一）。
+ */
+export const LEADER_NEAR_TOPIC_RULE_NO = 38;
+export const LEADER_NEAR_TOPIC_NO_BUY_TAG = '同题材不买 · 龙一逼近红线';
+/** 深墨灰化档（与逼近红线不买 / 异动不买同一档，⛔ 不新造 CSS） */
+export const LEADER_NEAR_TOPIC_TONE = EBB_NO_BUY_TONE;
 // ⛔ [2026-11-26 用户口径：旧自定义阈值彻底退役]
 //   原先这里的 `TVRB_RANGE10_CAP`（95 → 97）与 `TVRB_RANGE10_ABNORMAL`（100 分级）
 //   两个常量【已删除】—— 它们只被文案引用、早已不是判据，但在用户可见的说明里反复出现
@@ -991,5 +1006,7 @@ export const NO_BUY_ACTION_TAGS = [
     BIG_SECOND_R10_NO_BUY_TAG,
     // ★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 用户口径] 第三十条：抱团票自己当天 9:25 竞价跌停
     //   ⇒ 抱团不成立、不及预期 ⇒ 这一只不买（只灰这一行，不空仓、不替补）
-    WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG
+    WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG,
+    // ★ [LEADER-NEAR-TOPIC 2026-11-29 用户口径] 第三十七条：市龙一当天逼近红线 ⇒ 同题材不买
+    LEADER_NEAR_TOPIC_NO_BUY_TAG
 ];

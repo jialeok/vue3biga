@@ -28,6 +28,8 @@ import {
   BIG_SECOND_R10_NO_BUY_TAG,
   // ★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 用户口径] 第三十条/三十二：抱团票自己竞价跌停 ⇒ 抱团不成立
   WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG,
+  // ★ [LEADER-NEAR-TOPIC 2026-11-29 用户口径] 第三十七条：市龙一逼近红线 ⇒ 同题材不买
+  LEADER_NEAR_TOPIC_NO_BUY_TAG,
   TOP30_HUDDLE_TAG,
   CATCH_UP_TAG,
   WEAK_HUDDLE_TAG,
@@ -43,7 +45,7 @@ function read(rel) {
 }
 
 describe('[BUYABLE-COUNT] 「不买」标签总表', () => {
-  it('十一枚已知「不买 / 不开新仓」标签全部登记', () => {
+  it('十二枚已知「不买 / 不开新仓」标签全部登记', () => {
     expect(NO_BUY_ACTION_TAGS).toEqual([
       EBB_NO_BUY_TAG,
       CASH_NO_BUY_TAG,
@@ -58,7 +60,9 @@ describe('[BUYABLE-COUNT] 「不买」标签总表', () => {
       // ★★ [RULE-4D 2026-11-29] 第四·d：大题材第二只未进十日涨幅主板前十 ⇒ 不买
       BIG_SECOND_R10_NO_BUY_TAG,
       // ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 用户口径] 第三十条/三十二：抱团票自己竞价跌停 ⇒ 不成立、不买
-      WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG
+      WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG,
+      // ★★ [LEADER-NEAR-TOPIC 2026-11-29 用户口径] 第三十七条：市龙一逼近红线 ⇒ 同题材不买
+      LEADER_NEAR_TOPIC_NO_BUY_TAG
     ]);
     expect(new Set(NO_BUY_ACTION_TAGS).size).toBe(NO_BUY_ACTION_TAGS.length);   // 不许重复
   });

@@ -10,7 +10,7 @@
 //
 // 外部依赖的口径说明（原 topic-vol-ratio-rules.js 头部的 import 注释，逐条搬过来）：
 
-import { TVRB_MIN_COUNT, TVRB_MID_MAX, TVRB_PICK_MID, TVRB_PICK_BIG, TVRB_SMALL_TOPIC_MAX, TVRB_CASH_ALERT_AVG_VR, EBB_PICK_TAG, EBB_PICK_TONE, EBB_NO_BUY_TAG, EBB_NO_BUY_TONE, EBB_SECOND_BUY_TAG, EBB_SECOND_BUY_TONE, EBB_SECOND_RULE_NO, CASH_NO_BUY_TAG, CASH_NO_BUY_TONE, WEAK_HUDDLE_RULE_NO, WEAK_HUDDLE_TAG, WEAK_HUDDLE_BLOCK_TOPIC, WEAK_HUDDLE_TOP_N, WEAK_HUDDLE_TONE, WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG, WEAK_HUDDLE_LIMITDOWN_NO_BUY_TONE, CATCH_UP_RULE_NO, CATCH_UP_TAG, CATCH_UP_BLOCK_TOPIC, CATCH_UP_RANK_FROM, CATCH_UP_RANK_TO, CATCH_UP_MIN_COUNT, CATCH_UP_MAX_COUNT, CATCH_UP_MIN_STREAK, CATCH_UP_TONE, TOPIC_LEADER_LIMITDOWN_RULE_NO, TOPIC_LEADER_LIMITDOWN_TAG, TOPIC_LEADER_LIMITDOWN_BLOCK_TOPIC, TOPIC_LEADER_LIMITDOWN_NO_BUY_TAG, TOPIC_LEADER_LIMITDOWN_NO_BUY_TONE, SECOND_TOPIC_VOLWEAK_NO_BUY_TAG, SECOND_TOPIC_VOLWEAK_NO_BUY_TONE, BIG_SECOND_R10_NO_BUY_TAG, BIG_SECOND_R10_NO_BUY_TONE, DIVERGE_DIP_TAG, DIVERGE_FOLLOW_TAG, DIVERGE_NO_BUY_TAG, DIVERGE_BUY_TONE, DIVERGE_NO_BUY_TONE, DIVERGE_RULE_NO, TVRB_CASH_ALERT_NONE, SWITCH_RULE_NO, NEW_DRAGON_TAG, NEW_DRAGON_TONE, RANGE10_BACKUP_TONE, RANGE10_BACKUP_TAG, ABNORMAL_RULE_NO, ABNORMAL_NO_BUY_TAG, ABNORMAL_NO_BUY_TONE, ABNORMAL_KIND_NEXT_DAY, ABNORMAL_TOPIC_BAN_TAG, ABNORMAL_TOPIC_BAN_TONE, EBB_TOPIC_BAN_TAG, EBB_TOPIC_BAN_TONE, TOP30_HUDDLE_RULE_NO, TOP30_HUDDLE_TAG, TOP30_HUDDLE_BLOCK_TOPIC, TOP30_HUDDLE_TONE, TOP30_HUDDLE_TOP_N } from './tvrb-constants.js';
+import { TVRB_MIN_COUNT, TVRB_MID_MAX, TVRB_PICK_MID, TVRB_PICK_BIG, TVRB_SMALL_TOPIC_MAX, TVRB_CASH_ALERT_AVG_VR, EBB_PICK_TAG, EBB_PICK_TONE, EBB_NO_BUY_TAG, EBB_NO_BUY_TONE, EBB_SECOND_BUY_TAG, EBB_SECOND_BUY_TONE, EBB_SECOND_RULE_NO, CASH_NO_BUY_TAG, CASH_NO_BUY_TONE, WEAK_HUDDLE_RULE_NO, WEAK_HUDDLE_TAG, WEAK_HUDDLE_BLOCK_TOPIC, WEAK_HUDDLE_TOP_N, WEAK_HUDDLE_TONE, WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG, WEAK_HUDDLE_LIMITDOWN_NO_BUY_TONE, CATCH_UP_RULE_NO, CATCH_UP_TAG, CATCH_UP_BLOCK_TOPIC, CATCH_UP_RANK_FROM, CATCH_UP_RANK_TO, CATCH_UP_MIN_COUNT, CATCH_UP_MAX_COUNT, CATCH_UP_MIN_STREAK, CATCH_UP_TONE, TOPIC_LEADER_LIMITDOWN_RULE_NO, TOPIC_LEADER_LIMITDOWN_TAG, TOPIC_LEADER_LIMITDOWN_BLOCK_TOPIC, TOPIC_LEADER_LIMITDOWN_NO_BUY_TAG, TOPIC_LEADER_LIMITDOWN_NO_BUY_TONE, SECOND_TOPIC_VOLWEAK_NO_BUY_TAG, SECOND_TOPIC_VOLWEAK_NO_BUY_TONE, BIG_SECOND_R10_NO_BUY_TAG, BIG_SECOND_R10_NO_BUY_TONE, DIVERGE_DIP_TAG, DIVERGE_FOLLOW_TAG, DIVERGE_NO_BUY_TAG, DIVERGE_BUY_TONE, DIVERGE_NO_BUY_TONE, DIVERGE_RULE_NO, TVRB_CASH_ALERT_NONE, SWITCH_RULE_NO, NEW_DRAGON_TAG, NEW_DRAGON_TONE, RANGE10_BACKUP_TONE, RANGE10_BACKUP_TAG, ABNORMAL_RULE_NO, ABNORMAL_NO_BUY_TAG, ABNORMAL_NO_BUY_TONE, ABNORMAL_KIND_NEXT_DAY, ABNORMAL_TOPIC_BAN_TAG, ABNORMAL_TOPIC_BAN_TONE, EBB_TOPIC_BAN_TAG, EBB_TOPIC_BAN_TONE, TOP30_HUDDLE_RULE_NO, TOP30_HUDDLE_TAG, TOP30_HUDDLE_BLOCK_TOPIC, TOP30_HUDDLE_TONE, TOP30_HUDDLE_TOP_N, LEADER_NEAR_TOPIC_RULE_NO, LEADER_NEAR_TOPIC_NO_BUY_TAG, LEADER_NEAR_TOPIC_TONE } from './tvrb-constants.js';
 // ★★ [RULE-35 2026-11-18 用户口径] 第三十五条【30日涨幅抱团】的判定纯函数（§6 唯一实现：
 //   「30日涨幅前三里与本灰色题材块同大类的、名次最靠前的那 1 只」只在这里算一次）。
 import { pickTop30Huddle } from './top30-huddle.js';
@@ -20,7 +20,7 @@ import { pickTop30Huddle } from './top30-huddle.js';
 //   官方红线数值从 deviation-rule-facts 取（阈值本体在 abnormal-deviation#DEV_THRESHOLDS，§6 一份实现）。
 //   ⛔ 本文件不写任何「> 95 / > 97 / >= 100」这类字面量比较 —— 那会变成第二份规则（§6）。
 import { DEV_OFFICIAL_RED_LINE_10D } from '../auction/deviation-rule-facts.js';
-import { _normTopic, _sameTopicLoose, _ebbEligibleNames, _ebbBuyPickNames, _num, _pct2, _findMemberByName, _streakWord, _closeRankOf, _windowTextOf, _todayRankPhrase, _rankLabelOf, _oldTopicNameOf, _oldTopicBasisOf } from './tvrb-utils.js';
+import { _normTopic, _sameTopicLoose, _ebbEligibleNames, _ebbBuyPickNames, _num, _pct2, _findMemberByName, _streakWord, _closeRankOf, _windowTextOf, _todayRankPhrase, _rankLabelOf, _oldTopicNameOf, _oldTopicBasisOf, _isBuyablePick } from './tvrb-utils.js';
 
 import { formatRangePct, RULE_NO, finishBuyBlock, SELL_OUT_TAG, SELL_ACTION_TONE_OUT, HOLD_TAG } from '../decision/decision-rules.js';
 import { getDragonLabel } from '../auction/dragon-rank.js';
@@ -740,6 +740,106 @@ export function _applyAbnormalTopicBan(out, ban, topicsOf) {
     }
     res.count += ownHit;
   });
+  return res;
+}
+
+/**
+ * ★★ [LEADER-NEAR-TOPIC 2026-11-29 用户口径，逐字] 第三十八条 ★★
+ *   「8月17日，哈药股份作为30日涨幅竞价口径，市龙一，当天逼近红线不买，这个会影响到同题材的
+ *     百花医药也不能买」「10日窗口和30日窗口看哪个先逼近了，就可以判断连带关系」「一般市龙一是30日的窗口」
+ *   「同题材判定：任一题材有交集就算」「变灰色 + 标签（如同题材不买）」「不替补」「只约束30日涨幅市龙一」
+ *
+ * 触发（只认市龙一，⛔ 不是 20 日总龙一）：
+ *   `out.abnormal.leaderName` 是【30日涨幅第1·主板】，且**当天**（9:25 竞价口径）官方偏离已逼近红线
+ *   （`leaderDevTodayLevel` = near / severe；10 日 ≥ +90% 或 30 日 ≥ +180%，哪个先到都算）。
+ *
+ * 动作（只灰命中行，⛔ 不空仓、⛔ 不替补、⛔ 不删票）：
+ *   · 与市龙一【任一题材】有交集的其它买点票 ⇒ 标签【同题材不买 · 龙一逼近红线】+ `noBuyRowGray`；
+ *   · 从 `buyNames` 剔除（否则卖点侧会把它标成【持有】，与「今天不买」矛盾）；
+ *   · 市龙一自己不动（第三十六条已经给它挂【逼近红线不买】）；
+ *   · 已经是「不买」的票不重复改写（保留更具体的原因）；
+ *   · 块内全命中 ⇒ 整块灰化。
+ *
+ * ⚠️ 顺序：必须紧跟 `_applyDeviationNearRule`（第三十六条）、且在卖点段之前。
+ * ⚠️ 与第三十四条的分工：`abnormal.show === true`（越线 ⇒ 全场空仓）时本条让位（空仓更严）。
+ * §10：读不到市龙一 / 读不到题材 / 偏离判不出 ⇒ 不施加限制，但写「判不出」，⛔ 不猜。
+ *
+ * @param {object} out buildTopicVolRatioPlan 正在组装的计划（原地改）
+ * @param {(name:string)=>string} [topicsOf] 票名 → 题材串（题材库；取不到 ⇒ ''）
+ * @returns {{count:number, names:string[], segments:string[]}}
+ */
+export function _applyLeaderNearTopicBan(out, topicsOf) {
+  const res = { count: 0, names: [], segments: [] };
+  if (!out || !out.abnormal) return res;
+  if (out.abnormal.show) return res;                       // 全场空仓（三十四）⇒ 让位
+  const ab = out.abnormal;
+  const leader = String(ab.leaderName || '').trim();
+  if (!leader) return res;
+  // ★ 只约束「30日涨幅第1·主板」这个市龙一（用户：「只约束30日涨幅市龙一」）
+  if (!/30日涨幅/.test(String(ab.leaderLabel || ''))) return res;
+  const lv = String(ab.leaderDevTodayLevel || '');
+  if (!/near|severe/.test(lv)) return res;                 // 当天不逼近 / 判不出 ⇒ 不牵连（§10）
+  if (typeof topicsOf !== 'function') return res;
+
+  let own = '';
+  try { own = String(topicsOf(leader) || ''); } catch (e) { own = ''; }
+  const segs = splitTopicSegments(own);
+  if (!segs.length) {
+    if (Array.isArray(out.notes)) {
+      out.notes.push('⚠️【第' + LEADER_NEAR_TOPIC_RULE_NO + '条 · 同题材不买】市龙一【' + leader +
+        '】今天已【逼近红线】、它自己被标记不买，但读不到它的题材（题材库为空 / 当天还没有题材数据）' +
+        ' ⇒ 本条本次【没有执行同题材剔除】（§10：判不出 ≠ 没有同题材），请复核题材库。');
+    }
+    return res;
+  }
+  const segSet = new Set(segs);
+  res.segments = segs.slice();
+
+  const lead = '【第' + LEADER_NEAR_TOPIC_RULE_NO + '条 · 同题材不买】市龙一【' + leader +
+    '】（30日涨幅第1·主板）今天 9:25 竞价口径的官方偏离已【逼近交易所红线】（10日 ' +
+    (ab.leaderDevTodayText || '—') + ' / 30日 ' + (ab.leaderDevToday30Text || '—') + '）⇒ 它自己今天' +
+    '【逼近红线不买】；本股与它同题材【' + segs.join('、') + '】⇒ 同题材今天也【不买】' +
+    '（只灰化这一行，⛔ 不替补、⛔ 不顺延）。';
+
+  eachBuyBlock(out, function(b) {
+    if (!b || typeof b !== 'object') return;
+    const picks = Array.isArray(b.picks) ? b.picks : [];
+    let hit = 0;
+    picks.forEach(function(p) {
+      if (!p || !p.name) return;
+      const nm = String(p.name).trim();
+      if (nm === leader) return;                           // 龙一自己交给第三十六条
+      if (!_isBuyablePick(p)) return;                      // 已经是「不买」的票不重复改写
+      let tp = '';
+      try { tp = String(topicsOf(nm) || ''); } catch (e) { tp = ''; }
+      const ps = splitTopicSegments(tp);
+      if (!ps.some(function(t) { return segSet.has(t); })) return;
+      hit++;
+      p.position = '';
+      p.holdTag = '';
+      p.buyActionTag = LEADER_NEAR_TOPIC_NO_BUY_TAG;
+      p.buyActionTone = LEADER_NEAR_TOPIC_TONE;
+      p.noBuyRowGray = true;
+      p.leaderNearTopicBlocked = true;
+      p.actionNote = lead;
+      res.names.push(nm);
+      if (out.buyNames && typeof out.buyNames.delete === 'function') out.buyNames.delete(nm);
+    });
+    if (hit > 0 && hit === picks.length) {
+      b.leaderNearTopicGray = true;
+      if (!Array.isArray(b.notes)) b.notes = [];
+      b.notes.push('⚠️ ' + lead + ' 本题材今天一律不买，其它题材不受影响。');
+    }
+    res.count += hit;
+  });
+
+  if (res.count > 0 && Array.isArray(out.notes)) {
+    out.notes.push('⚠️【第' + LEADER_NEAR_TOPIC_RULE_NO + '条 · 同题材不买】市龙一【' + leader +
+      '】当天已逼近红线（' + (ab.leaderDevTodayLevel === 'severe' ? '已越线' : '逼近') +
+      '）⇒ 同题材【' + segs.join('、') + '】有 ' + res.count + ' 只票今天【不买】：' +
+      res.names.join('、') + '。它们只灰化显示、⛔ 不替补（用户口径：不替换成别的票）。' +
+      '其它题材照常。');
+  }
   return res;
 }
 

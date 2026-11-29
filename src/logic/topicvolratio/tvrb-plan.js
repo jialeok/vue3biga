@@ -11,7 +11,7 @@ import { TVRB_MIN_COUNT, TVRB_TOPIC_LIMIT, TVRB_SMALL_TOPIC_MAX, TVRB_CASH_ALERT
 import { pickFamilyNewDragon, splitTopicSegs, isLineageTopic } from './new-dragon-family.js';
 import { _normTopic, _sameTopicLoose, makeEbbTopicBan, ebbBanTopicsOf, buildLeaderEventTimeline, LEADER_EVENT_BASIS, _num, _pct2, _streakWord, _secondTopicLeaderInTop10, _range10RankMapOf, _closeRankOf, _rankTopEntries, _topicTop10Hits, _windowTextOf, _todayRankPhrase, _rankLabelOf, _oldTopicNameOf, _oldTopicBasisOf, _isBuyablePick } from './tvrb-utils.js';
 import { detectEbbDay, secondEbbTopicOfPrevDay, buildEbbDayRecord } from './tvrb-ebb.js';
-import { _applyPrevEbbSecondNoBuy, _applyLeaderLimitDownNoBuy, _applySecondTopicVolWeakNoBuy, _applyBigSecondR10NoBuy, _applyBigSecondR10SellNote, _applyEbbSellRules, _buildEbbPicksBlock, _applyEbbBuyRules, _applyCashAlertBuyRules, _applyDivergeNoBuyRules, _applyAbnormalNoBuyRules, _buildDivergeBuyBlock, _buildDivergeCashAlert, _buildWeakHuddleBlock, _buildLeaderLimitDownHuddleBlock, _buildCatchUpBlock, _buildTop30HuddleBlock, resolveTvrbTier, avgVolRatioOf, formatAvgVolRatio, buildCashAlert, _dragonCandidates, _buildBlock, _buildNewDragonBlock, _withAuctionLegPct, _buildRange10BackupBlock, _applyAbnormalTopicBan, _applyEbbTopicBan } from './tvrb-blocks.js';
+import { _applyPrevEbbSecondNoBuy, _applyLeaderLimitDownNoBuy, _applySecondTopicVolWeakNoBuy, _applyBigSecondR10NoBuy, _applyBigSecondR10SellNote, _applyEbbSellRules, _buildEbbPicksBlock, _applyEbbBuyRules, _applyCashAlertBuyRules, _applyDivergeNoBuyRules, _applyAbnormalNoBuyRules, _buildDivergeBuyBlock, _buildDivergeCashAlert, _buildWeakHuddleBlock, _buildLeaderLimitDownHuddleBlock, _buildCatchUpBlock, _buildTop30HuddleBlock, resolveTvrbTier, avgVolRatioOf, formatAvgVolRatio, buildCashAlert, _dragonCandidates, _buildBlock, _buildNewDragonBlock, _withAuctionLegPct, _buildRange10BackupBlock, _applyAbnormalTopicBan, _applyEbbTopicBan, _applyLeaderNearTopicBan } from './tvrb-blocks.js';
 // ★★ [NEXT-DAY-BUY 2026-11-27 用户口径 · 规则手册八修] 第二十八条「次日买」与「次日承接块」
 //    独立成一个模块（⛔ 不并进 tvrb-blocks 的当天买通道）：本文件的职责只是**接线**。
 import { markNextDayBuy, finalizeNextDayBuy } from './nextday-buy.js';
@@ -2752,6 +2752,14 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
   //     · 之前 ⇒ 剔出 buyNames 要赶在卖点段判「今天又进买点 ⇒ 持有」之前，
   //       否则卖点侧会把「今天不给买点」的票标成【持有】（与 [EBB-D1] / 三十四·b 同一条不变式）。
   _applyDeviationNearRule(out, { devAuto: _devAuto, basis: _devBasis });
+
+  // ★★ [LEADER-NEAR-TOPIC 2026-11-29 用户口径] 第三十七条：市龙一（30日涨幅第1·主板）**当天**
+  //   9:25 竞价口径已逼近红线 ⇒ 它所属任一题材有交集的其它买点票也【不买】（灰化 + 标签）。
+  //   用户原话：「哈药股份作为30日涨幅竞价口径，市龙一，当天逼近红线不买，这个会影响到同题材的
+  //   百花医药也不能买」「10日窗口和30日窗口看哪个先逼近了，就可以判断连带关系」。
+  //   ⚠️ 必须紧跟第三十六条（龙一的【逼近红线不买】标签已经挂好）且排在卖点段之前：
+  //     剔出 buyNames 要赶在卖点判「今天又进买点 ⇒ 持有」之前（与 [ABN-TB] / [DEV-RULE] 同一不变式）。
+  _applyLeaderNearTopicBan(out, o.stockTopicsOf);
 
   // ★★ [EBB-TOPIC-MEMBER 2026-11-27 用户口径] 第二十条买点侧分流 · 二次确认退潮 ⇒ 退潮题材【票级】收口。
   //   常规扫描已在候选层剔除（不占名额、块内顺延）；这里兜住【不经过块候选序列】的通道

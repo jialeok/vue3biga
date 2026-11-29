@@ -28,6 +28,8 @@ function read(rel) {
 }
 
 const PLAN = read('src/logic/topicvolratio/tvrb-plan.js');
+// ★★ [LEADER-NEAR-TOPIC 2026-11-29 用户口径] 第三十七条：必须紧跟第三十六条调用，且在卖点段之前
+const BLOCKS_SRC = read('src/logic/topicvolratio/tvrb-blocks.js');
 const BLOCKS = read('src/logic/topicvolratio/tvrb-blocks.js');
 const COLLECT = read('src/logic/decision/decision-collect.js');
 const COMPOSABLE = read('src/composables/useTopicVolRatioBoard.js');
@@ -241,5 +243,19 @@ describe('第三十五条 · 渲染通道五件套（判定 / 槽位 / 渲染 / 
     expect(QUIESCE).toContain("'top30Huddle'");
     expect(QUIESCE).toContain("top30Huddle: 't30'");
     expect(YIZI).toContain("'top30Huddle'");
+  });
+
+  // ★★ [LEADER-NEAR-TOPIC 2026-11-29 用户口径] 第三十七条 接线锁
+  it('第三十七条：紧跟第三十六条调用、剔 buyNames、标签进「不买」清单', () => {
+    const iDev = PLAN.indexOf('_applyDeviationNearRule(out,');
+    const iNear = PLAN.indexOf('_applyLeaderNearTopicBan(out, o.stockTopicsOf);');
+    expect(iDev).toBeGreaterThan(-1);
+    expect(iNear).toBeGreaterThan(iDev);              // 必须在第三十六条之后
+    expect(PLAN).toContain('_applyLeaderNearTopicBan(out, o.stockTopicsOf);');
+
+    expect(BLOCKS_SRC).toContain('export function _applyLeaderNearTopicBan(out, topicsOf) {');
+    expect(BLOCKS_SRC).toContain('out.buyNames.delete(nm);');
+    expect(BLOCKS_SRC).toContain('p.buyActionTag = LEADER_NEAR_TOPIC_NO_BUY_TAG;');
+    expect(BLOCKS_SRC).toContain('if (out.abnormal.show) return res;');   // 全场空仓让位
   });
 });

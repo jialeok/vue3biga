@@ -4,7 +4,7 @@
 // ⛔ 文案里的数字必须用 tvrb-constants.js 的常量拼接，不许写死 ——
 //   否则用户点开规则看到的条文与实际选股不一致（那比没有说明更坏）。
 
-import { TVRB_MIN_COUNT, TVRB_MID_MAX, TVRB_PICK_MID, TVRB_PICK_BIG, TVRB_TOPIC_LIMIT, TVRB_SMALL_TOPIC_MAX, TVRB_CASH_ALERT_AVG_VR, EBB_PICK_TAG, EBB_NO_BUY_TAG, EBB_SECOND_BUY_TAG, EBB_TOPIC_BAN_TAG, CASH_NO_BUY_TAG, WEAK_HUDDLE_TAG, WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG, CATCH_UP_TAG, CATCH_UP_RANK_FROM, CATCH_UP_RANK_TO, CATCH_UP_MIN_COUNT, CATCH_UP_MAX_COUNT, CATCH_UP_MIN_STREAK, TOPIC_LEADER_LIMITDOWN_TAG, TOPIC_LEADER_LIMITDOWN_NO_BUY_TAG, NEW_DRAGON_TAG, RANGE10_BACKUP_TAG, ABNORMAL_RULE_NO, ABNORMAL_NO_BUY_TAG, ABNORMAL_TOPIC_BAN_TAG, ABNORMAL_TOPIC_BAN_DAY_OFFSET, TOP30_HUDDLE_RULE_NO, TOP30_HUDDLE_TAG, TOP30_HUDDLE_TOP_N, TOP30_HUDDLE_PICK_COUNT, NEW_DRAGON_LIFE_RULE_NO, NEW_DRAGON_LIFE_TAG } from './tvrb-constants.js';
+import { TVRB_MIN_COUNT, TVRB_MID_MAX, TVRB_PICK_MID, TVRB_PICK_BIG, TVRB_TOPIC_LIMIT, TVRB_SMALL_TOPIC_MAX, TVRB_CASH_ALERT_AVG_VR, EBB_PICK_TAG, EBB_NO_BUY_TAG, EBB_SECOND_BUY_TAG, EBB_TOPIC_BAN_TAG, CASH_NO_BUY_TAG, WEAK_HUDDLE_TAG, WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG, LEADER_NEAR_TOPIC_NO_BUY_TAG, LEADER_NEAR_TOPIC_RULE_NO, CATCH_UP_TAG, CATCH_UP_RANK_FROM, CATCH_UP_RANK_TO, CATCH_UP_MIN_COUNT, CATCH_UP_MAX_COUNT, CATCH_UP_MIN_STREAK, TOPIC_LEADER_LIMITDOWN_TAG, TOPIC_LEADER_LIMITDOWN_NO_BUY_TAG, NEW_DRAGON_TAG, RANGE10_BACKUP_TAG, ABNORMAL_RULE_NO, ABNORMAL_NO_BUY_TAG, ABNORMAL_TOPIC_BAN_TAG, ABNORMAL_TOPIC_BAN_DAY_OFFSET, TOP30_HUDDLE_RULE_NO, TOP30_HUDDLE_TAG, TOP30_HUDDLE_TOP_N, TOP30_HUDDLE_PICK_COUNT, NEW_DRAGON_LIFE_RULE_NO, NEW_DRAGON_LIFE_TAG } from './tvrb-constants.js';
 // ★★ [DEV-RULE 2026-11-25] 手册第三十四条换官方口径 / 新增三十六、三十六·b ——
 //   阈值与标签一律取自 deviation-rule-facts（⛔ 手册里不许写死 100 / 200 / 0.9 这些数字）。
 import {
@@ -733,6 +733,23 @@ export function buildTvrbRulesLines() {
       '★ 停牌不选；竞价一字涨停照常选进并挂【' + AUCTION_YIZI_WAIT_TAG + '】。' +
       '★ 买点 / 卖点两侧说明同步：买点行写「昨日买过、今日仍是龙一 ⇒ 续命持有」，' +
       '卖点侧对应票标【' + HOLD_TAG + '】并写明同一原因（⛔ 不许一侧说续命、另一侧说清仓）。',
+    // ── ★★ [LEADER-NEAR-TOPIC 2026-11-29 用户口径] 新增第三十八条：市龙一逼近红线 ⇒ 同题材不买
+    '三十八、【' + LEADER_NEAR_TOPIC_NO_BUY_TAG + '】（第' + LEADER_NEAR_TOPIC_RULE_NO + '条 · 只灰同题材票，不空仓）' +
+      '★ 用户原话（逐字）：「8月17日，哈药股份作为30日涨幅竞价口径，市龙一，当天逼近红线不买，' +
+      '这个会影响到同题材的百花医药也不能买」「我是按照当天竞价口径算的，10日窗口和30日窗口看哪个' +
+      '先逼近了，就可以判断连带关系。一般市龙一是30日的窗口」「同题材判定：任一题材有交集就算」' +
+      '「变灰色 + 标签」「不替补」「只约束30日涨幅市龙一」。' +
+      '★ 触发：市龙一（30日涨幅第1·主板）**当天** 9:25 竞价口径的官方偏离已【逼近红线】' +
+      '（10日 ≥ +' + (DEV_OFFICIAL_RED_LINE_10D * DEV_NEAR_RATIO) + '% 或 30日 ≥ +' +
+      (DEV_OFFICIAL_RED_LINE_30D * DEV_NEAR_RATIO) + '%，哪个先到都算）。' +
+      '　· 只看【当天】，不看昨天（用户：「我是按照当天竞价口径算的」；昨天逼近、今天回落的按当天不算）。' +
+      '　· 只看【30日涨幅第1】这个市龙一，⛔ 不牵连 20 日总龙一（用户：「只约束30日涨幅市龙一」）。' +
+      '★ 后果：与它【任一题材】有交集的其它买点票 ⇒ 灰化 + 【' + LEADER_NEAR_TOPIC_NO_BUY_TAG + '】、' +
+      '不计入「选出 N 只」、从买点名单剔除、⛔ 不替补（不换成别的票）。' +
+      '　· 市龙一自己仍归第三十六条【' + DEV_NEAR_RULE_TAG + '】，⛔ 不改它的标签。' +
+      '　· 已经是「不买」的票不重复改写；块内全命中 ⇒ 整块灰化。' +
+      '　· 第三十四条全场空仓（abnormal.show）时本条让位（空仓更严）。' +
+      '⚠️ §10：读不到市龙一 / 读不到题材 / 偏离判不出 ⇒ 不施加限制，但说明区写「判不出」，⛔ 不猜。',
     '三十三、【历史案例对照 · 用户口径复盘】' +
       '★ 用法：每次口径调整都对应下面某一天的真实数据。复核时先看是哪一天的哪一条，再看判定是否一致。' +
       '★（本节由用户要求长期维护：以后每次讨论到的实盘案例都追加在这里。）',
