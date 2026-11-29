@@ -1055,8 +1055,8 @@ export function _buildWeakHuddleBlock(pool, cashAlert, list, fOpts, coreRes) {
   //   「其中【没有】大消费 的股票 ⇒ 今天仍然空仓」（用户原话）。同一文件里 classifyMainTopic /
   //   detectEbbDay / _applyPrevEbbSecondNoBuy 早就走 coreRes 归一 ⇒ 这里是【第二把尺子】（违反 §6）。
   const hits = (Array.isArray(pool) ? pool.slice(0, WEAK_HUDDLE_TOP_N) : []).filter(function(t) {
-    // ★★ [R20-MARKET-TOP 2026-11-29] 全市场前五只决定【名次】；没有 9:25 竞价数据的票
-    //   （当日不在名单 / auc_pct_chg 缺失）⛔ 不能当买入票 —— 只占名次，不选它。
+    // ★★ [R20-DISPLAY-TOP 2026-11-29] 与「20日涨幅」toggle 同一份前五只决定【名次】；没有 9:25 竞价数据的票
+    //   （当日不在名单 / 补位票）⛔ 不能当买入票 —— 只占名次，不选它。
     return t && t.name && t.buyable !== false && _sameTopicLoose(t.topic, topic, coreRes);
   });
   if (hits.length === 0) return null;

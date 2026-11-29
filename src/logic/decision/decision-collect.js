@@ -940,15 +940,15 @@ export function _cleanTopicText(raw) {
   return s;
 }
 
-function _ebbCtxOf(rows, topics, dragonMap, date, prevRangeMap, rangeMap, prevDate, range20Top, range20Wide, range20Top10, range30Top, range20MarketTop) {
+function _ebbCtxOf(rows, topics, dragonMap, date, prevRangeMap, rangeMap, prevDate, range20Top, range20Wide, range20Top10, range30Top, range20DisplayTop) {
   const none = {
     ready: false, leader: null, second: null,
     leaderSuspended: false, leaderShare: null, leaderAucPct: null,
     siblingDragons: [], secondInfo: null,
     prevLeader: null, buyPicks: [], buyTrail: [],
     top5: [],        // [DIVERGE 2026-10-20] 缺省空数组（前五没就绪 ⇒ 分歧规则同样不生效）
-    marketTop5: [],  // [R20-MARKET-TOP 2026-11-29] 全市场主板前五（第三十条排名参照；空 = 判不出）
-    marketTopReady: false,
+    displayTop5: [],  // [R20-DISPLAY-TOP 2026-11-29] 与 toggle 同源的主板前五（第三十条排名参照；空 = 判不出）
+    displayTopReady: false,
     newDragonPool: [], // [NEW-DRAGON-08 2026-10-22] 前八候选（切换日新龙判定用）
     topicPool: [],     // [EBB-MAIN-TOPIC 2026-10-25] 前十（主线题材成组计数用）
     top30: [],         // [RULE-35 2026-11-18] 30日涨幅榜（第三十五条候选池；空 = 判不出，§10）
@@ -1063,9 +1063,10 @@ function _ebbCtxOf(rows, topics, dragonMap, date, prevRangeMap, rangeMap, prevDa
       name: name, pct: pct, days: Number(t.days) || 0,
       code: code,
       mainBoard: isMainBoardOnly(code),
-      // ★★ [R20-MARKET-TOP 2026-11-29] 这只票今天有没有 9:25 竞价数据（严格 = 当日名单内且 auc_pct_chg 有值）。
-      //   用途 = 第三十条：全市场前五【参与名次】，但「没有竞价数据」的票 ⛔ 不能当买入票。
-      //   `row` 来自当日题材成员行；不在名单 / 缺 auc_pct_chg ⇒ false（§10：缺数据 ≠ 可买）。
+      // ★★ [R20-DISPLAY-TOP 2026-11-29] 这只票今天有没有 9:25 竞价数据（严格 = 当日名单内且 auc_pct_chg 有值）。
+      //   用途 = 第三十条：参照池前五里【补位票也参与名次】，但「没有竞价数据」的票 ⛔ 不能当买入票。
+      //   `t.buyable` 由 assemble 侧按来源直接给定（名单 = true / 补位 = false）；
+      //   没给时回落「当日题材成员行里有 aucPct ⇒ true」（§10：缺数据 ≠ 可买）。
       buyable: (t.buyable === false) ? false
         : !!(row && typeof row.aucPct === 'number' && isFinite(row.aucPct)),
       topic: _topicOf(name),
@@ -1091,13 +1092,14 @@ function _ebbCtxOf(rows, topics, dragonMap, date, prevRangeMap, rangeMap, prevDa
     return arr;
   };
   const top = _buildPool(range20Top, 5);
-  // ★★ [R20-MARKET-TOP 2026-11-29 用户报障 · 8/18 天洋新材] 第三十条的【市场总龙前三】参照池：
-  //   `range20MarketTop` = 全市场 9:26 竞价口径主板前五（与「20日涨幅」toggle 总龙一~五同源）。
+  // ★★ [R20-DISPLAY-TOP 2026-11-29 用户报障 · 8/18 天洋新材] 第三十条的【20日涨幅主板前三】参照池：
+  //   `range20DisplayTop` = 与「20日涨幅」toggle 同一份渲染行集（名单 + 20日/30日补位）的主板前五，
+  //   逐只与用户屏幕上的总龙一~五一致（组装见 auction/range20-display-top.js）。
   //   传 undefined ⇒ 老调用方/单测：沿用 top5（向后兼容）；
-  //   传 null / [] ⇒ 名次还没读回来 ⇒ marketTopReady=false（规则层写「判不出」，⛔ 不回落成名单内名次）。
-  const _marketProvided = range20MarketTop !== undefined;
-  const marketTop5 = _marketProvided ? _buildPool(range20MarketTop || [], 5) : top;
-  const marketTopReady = _marketProvided ? marketTop5.length > 0 : true;
+  //   传 null / [] ⇒ 名次判不出 ⇒ displayTopReady=false（规则层写「判不出」，⛔ 不回落成名单内名次）。
+  const _displayProvided = range20DisplayTop !== undefined;
+  const displayTop5 = _displayProvided ? _buildPool(range20DisplayTop || [], 5) : top;
+  const displayTopReady = _displayProvided ? displayTop5.length > 0 : true;
   // 前八候选（同一份富化；rank20 = 20日涨幅名次，⛔ 与截断后的下标无关）
   //   cap=0 ⇒ 不截断：条数由上游 range20-leaders 的 RANGE20_LEADER_WIDE_N 决定（= 8），
   //   ⛔ 不在这里再写一个「8」，否则两处数字会各自漂移（§6 单一真相）。
@@ -1334,10 +1336,10 @@ function _ebbCtxOf(rows, topics, dragonMap, date, prevRangeMap, rangeMap, prevDa
     //   「市场总龙一首次分歧」买点规则要用它挑【不同题材的主板高标】（20日涨幅前五）——
     //   题材解析（今日行 → 昨日 topics 退路）只有这一份实现（§6），⛔ 规则层绝不自己再解析一遍题材。
     top5: top,
-    // ★★ [R20-MARKET-TOP 2026-11-29] 第三十条「市场总龙前三」专用参照池（全市场主板前五）。
-    //   `marketTopReady=false` = 名次未就绪（规则层判不出，⛔ 不用 top5 顶替）。
-    marketTop5: marketTop5,
-    marketTopReady: marketTopReady,
+    // ★★ [R20-DISPLAY-TOP 2026-11-29] 第三十条「20日涨幅主板前三」专用参照池（与 toggle 同一份名次）。
+    //   `displayTopReady=false` = 名次判不出（规则层判不出，⛔ 不用 top5 顶替）。
+    displayTop5: displayTop5,
+    displayTopReady: displayTopReady,
     // ★★ [NEW-DRAGON-08 2026-10-22 用户口径] 20日涨幅【前八】富化结果 —— 第二十八条切换日
     //   「挑新龙」的候选池（用户「如果前五找不到，你就找前八的」）。
     //   ⚠️ 与 top5 同一份富化（题材/龙位/一字/停牌/是否主板），只是多 3 只；⛔ 分歧买点仍只认 top5。
@@ -1658,7 +1660,7 @@ export function collectDecisionData(date, opts) {
       out.ebbCtx = _ebbCtxOf(rows, topics, dragonMap, date,
         opts && opts.prevRangeMap, rangeMap, prevDate, opts && opts.range20Top,
         opts && opts.range20Wide, opts && opts.range20Top10, opts && opts.range30Top,
-        opts && opts.range20MarketTop);
+        opts && opts.range20DisplayTop);
     }
     // ★★ [SUSPEND-NOBUY 2026-10-14 用户口径] 买点侧「买不进名单」= 连续停牌第 2 天及以上的票。
     //   放在本出口的【公共段】（⛔ 不在上面 topicActionContext 分支里）：这份名单只依赖
@@ -1977,11 +1979,11 @@ export function collectDecisionTopics(date, opts) {
     //   ⛔ 以后往 `collectDecisionData` 加任何新入参，必须【同时】在这个字面量里加一份
     //      （单测 decision-collect-forward.test.js 静态守着这一条）。
     range30Top: (opts && opts.range30Top) || null,
-    // ★★ [R20-MARKET-TOP 2026-11-29] 第三十条【市场总龙前三】的全市场主板前五（与 20日涨幅 toggle 同源）。
+    // ★★ [R20-DISPLAY-TOP 2026-11-29] 第三十条【20日涨幅主板前三】的参照池（与 toggle 同一份渲染行集）。
     //   ⚠️ 必须保留 undefined / null 的区别：
     //     · 老调用方不传（undefined）⇒ `_ebbCtxOf` 回落 top5（向后兼容）；
-    //     · 组合式明确传 null（名次还没读回来）⇒ marketTopReady=false ⇒ 规则层判不出。
-    range20MarketTop: (opts && opts.range20MarketTop !== undefined) ? opts.range20MarketTop : undefined,
+    //     · 组合式明确传 null（名次判不出）⇒ displayTopReady=false ⇒ 规则层判不出。
+    range20DisplayTop: (opts && opts.range20DisplayTop !== undefined) ? opts.range20DisplayTop : undefined,
     // ★★ [SELL-AUTO 2026-11-12 用户口径] 前一交易日【买点侧】的股票名（`collectBuyNames(昨日 plan)` 产出）——
     //   卖点侧成员的主力来源：用户早上按买点侧买进去，次日自动进卖点侧，不用逐只补打「买入」标签。
     //   ⚠️ 由调用方按 prevDate 从 `tvrb_plan_snapshot` 读回后注入（§4：拿数据的只管拿，本文件不读云）。

@@ -119,6 +119,12 @@ import { buildTvrbAuctionBoard30 } from '../logic/topicvolratio/tvrb-auction-boa
 //     ⛔ 但 `getRange20Leaders` 的发布结果本身不改（20日涨幅 toggle / 决策看板仍用收盘口径），
 //        本看板只是不再把它当规则输入；只在竞价榜判不出时回落并如实标注（§10）。
 import { readAuctionLegRange20Rank } from '../logic/auction/range20-auction-leg.js';
+// ★★ [R20-DISPLAY-TOP 2026-11-29 用户报障 · 8/18 天洋新材] 第三十条的排名参照池（纯函数）：
+//   = 「20日涨幅」toggle 的渲染行集（当日 9:25 名单 + 20日补位 + 30日补位）按 20 日涨幅降序取主板前五。
+//   ⛔ 不要再用全市场名次（会把当天没显示的票算进去），也⛔ 不要只用名单（会漏掉显示的补位票）。
+import { buildRange20DisplayTop } from '../logic/auction/range20-display-top.js';
+// 30日补位名册（同步读会话缓存）：它的行同样显示在「20日涨幅」toggle 里 ⇒ 也参与名次。
+import { getRange30Leaders } from '../logic/auction/range30-leaders.js';
 import {
   ensureTvrbAuctionBoard,
   getTvrbAuctionBoard,
@@ -147,6 +153,10 @@ import {
   // ★★ [EBB-MAIN-TOPIC 2026-10-25 用户口径] 前十（20日涨幅前 10）—— 只给退潮判定的
   //   「主线题材 ≥3 只同题材」计数；⛔ 不上屏、不参与展示。
   getRange20LeadersTop10,
+  // ★★ [R20-DISPLAY-TOP 2026-11-29 用户报障 · 8/18 天洋新材] 「20日补位」名册（恒竞价口径）——
+  //   第三十条排名参照必须把它算进去：toggle 的渲染行集 = 当日名单 + 20日补位 + 30日补位，
+  //   少了补位票名次就会把它压小（8/18 天洋新材第 5 被写成第 3）。⛔ 只用于排名参照，不放宽候选资格。
+  getRange20LeadersForAuctionBoard,
   getRange20LeadersFingerprintToken,
   // ★★ [BUY-SETTLE-2 2026-10-31] 该日「20 日涨幅前五」的【结论到了没有】（按日期记，日期维度稳定）——
   //   买点侧门控的输入之一：前五没到 ⇒ 退潮判定不生效 ⇒ 选股结果稍后必变（用户看到的换票）。
@@ -2125,27 +2135,32 @@ export function useTopicVolRatioBoard() {
       const _aucBoard = getTvrbAuctionBoard(d);
       const _aucReady = !!(_aucBoard && _aucBoard.ready && _aucBoard.top5.length > 0);
       const _r20Top = _aucReady ? _aucBoard.top5 : (getRange20Leaders(d) || null);
-      // ★★ [R20-MARKET-TOP 2026-11-29 用户报障 · 8/18 天洋新材] 「20日涨幅主板前三」必须与
-      //   「20日涨幅」toggle 看到的名次同一把尺子：
-      //     · 上面的 `_aucBoard.top5` 只收【当日 9:25 名单】内的票（11-10 为防止补位票进候选池），
-      //       但 toggle 的总龙一~五 还包含 `stock_range20_pct` 里、当天不在名单的高涨幅票；
-      //     · 8/18 实测：toggle 主板前五 = 爱丽/一鸣/传智/高争/天洋（天洋第 5），
-      //       而 `_aucBoard.top5` 缺了爱丽/传智 ⇒ 天洋被写成「第 3」⇒ 用户看到的第 5 与说明第 3 打架。
-      //   ⇒ 第三十条的【排名参照】改用 `readAuctionLegRange20Rank` 的全市场主板名次（与 toggle 同源）；
-      //     候选是否【可买】仍由 9:25 名单决定（marketTop5[].buyable，见 decision-collect）。
-      //   ⚠️ 两份池子各司其职：`range20Top` 继续喂第三十一/三十二/二十八/二十九等候选池（⛔ 不放宽）；
-      //      只有第三十条的「市场总龙前三」读 `range20MarketTop`。
-      const _r20MarketTop = (function() {
-        const m = r20AucMap.value;
-        if (!m || typeof m.forEach !== 'function' || m.size === 0) return null;
-        const arr = [];
-        m.forEach(function(v, name) {
-          if (!v || !isFinite(Number(v.rank))) return;
-          arr.push({ stock: name, pct: v.pct, days: v.days, code: getStockCode(name) || '', _rank: Number(v.rank) });
-        });
-        arr.sort(function(a, b) { return a._rank - b._rank; });
-        return arr.slice(0, 5).map(function(x) {
-          return { stock: x.stock, pct: x.pct, days: x.days, code: x.code };
+      // ★★ [R20-DISPLAY-TOP 2026-11-29 用户报障 · 8/18 天洋新材] 「20日涨幅主板前三」必须与
+      //   「20日涨幅」toggle 看到的名次【逐只相同】。toggle 的名次 = `assignTotalDragonRanks(items)`，
+      //   items = 当前渲染行集 = 当日 9:25 名单 + 20日补位 + 30日补位（见 auction/view-helpers.js）。
+      //   ⇒ 这里按同一个并集排名（纯函数 buildRange20DisplayTop，§6 同一把尺子）。
+      //
+      //   🔴 两种错法都踩过（别再回去）：
+      //     · 只用 `_aucBoard.top5`（名单）⇒ 漏掉 8/18 显示在列表里的爱丽家居/传智教育，
+      //       天洋新材（111.27%，全市场第 5、屏幕第 5）被压成「第 3」；
+      //     · 用 `readAuctionLegRange20Rank`（全市场名次）⇒ 反过来把当天根本没显示的票算进名次，
+      //       说明写第 5、屏幕却是第 3，用户照样对不上。
+      //   ✅ 并集 = 屏幕。补位票也占名次，但 `buyable=false`（当天不在 9:25 名单、没有竞价数据）
+      //      ⇒ 第三十条只让它占位、⛔ 绝不当买入票（过滤在 tvrb-blocks#_buildWeakHuddleBlock）。
+      //   §10：名单榜判不出（`_aucReady=false`）⇒ 传 null ⇒ 规则层写「判不出」，
+      //        ⛔ 绝不回落成「名单内第 N 名」冒充市场名次。
+      const _r20DisplayTop = (function() {
+        if (!_aucReady) return null;
+        const _listed = (Array.isArray(_aucBoard.rank) && _aucBoard.rank.length > 0)
+          ? _aucBoard.rank
+          : ((Array.isArray(_aucBoard.top10) ? _aucBoard.top10 : []));
+        const _fill20 = getRange20LeadersForAuctionBoard(d);
+        const _fill30 = getRange30Leaders(d);
+        return buildRange20DisplayTop({
+          listed: _listed,
+          fill20: Array.isArray(_fill20) ? _fill20 : [],
+          fill30: Array.isArray(_fill30) ? _fill30 : [],
+          topN: 5
         });
       })();
       const _r20Wide = _aucReady ? _aucBoard.wide : (getRange20LeadersWide(d) || null);
@@ -2221,10 +2236,10 @@ export function useTopicVolRatioBoard() {
         //   买点侧替补的【唯一】来源。恒 9:25 竞价口径榜；判不出才回落收盘口径发布榜（§10）。
         //   null = 该日还没发布结论 ⇒ 退潮规则本次不生效（§10，不猜）。
         range20Top: _r20Top,
-        // ★★ [R20-MARKET-TOP 2026-11-29] 第三十条「市场总龙前三」的排名参照 =
-        //   全市场 9:26 竞价口径主板前五（与「20日涨幅」toggle 的总龙一~五同一份名次）；
-        //   null = 名次还没读回来（§10：规则层先写「判不出」，⛔ 不回落成名单内第 N 名）。
-        range20MarketTop: _r20MarketTop,
+        // ★★ [R20-DISPLAY-TOP 2026-11-29] 第三十条「20日涨幅主板前三」的排名参照 =
+        //   与「20日涨幅」toggle 同一份渲染行集（名单 + 20日/30日补位）按 20 日涨幅降序取主板前五；
+        //   null = 名单榜判不出（§10：规则层写「判不出」，⛔ 不回落成名单内第 N 名）。
+        range20DisplayTop: _r20DisplayTop,
         // ★★ [NEW-DRAGON-08 2026-10-22 用户口径] 20日涨幅【前八】—— 第二十八条挑新龙候选池。
         range20Wide: _r20Wide,
         // ★★ [EBB-MAIN-TOPIC 2026-10-25 用户口径] 20日涨幅【前十】—— 退潮判定

@@ -329,7 +329,8 @@ describe('tvrb · [RULES-BUMP-ALL] 规则升级后历史日也重算', () => {
     //   ⇒ 选股结论变 ⇒ 36 → 37 → 38 → 39。
     // ★★ [NEW-DRAGON-LIFE 2026-11-28] 新增第三十七条【新龙续命】⇒ 存档多一个 newDragonLife 块 ⇒ 47 → 48
     // ★★ [RULE-4D 2026-11-29] 第四·d 大题材第二只十日涨幅卡（第二只可能被灰掉、不进 buyNames）⇒ 48 → 49
-    expect(TVRB_RULES_VERSION).toBe(50);
+    // ★★ [R20-DISPLAY-TOP 2026-11-29] 第三十条排名参照改为与 toggle 同一份渲染行集（名单 + 补位）⇒ 50 → 51
+    expect(TVRB_RULES_VERSION).toBe(51);
   });
 
   // ★★ [ABN-MAINBOARD-GUARD 2026-11-14] 第三十四条「全场十日涨幅最高票」只认主板。
@@ -467,8 +468,9 @@ describe('tvrb · [RULES-BUMP-ALL] 规则升级后历史日也重算', () => {
     //   ★★ [NEXT-DAY-BUY 2026-11-27] 第二十八条买点顺延到次日 + 存档多一个 newDragon.nextDayBuy ⇒ 45 → 46
     //   ★★ [NEW-DRAGON-LIFE 2026-11-28] 第三十七条新龙续命（存档多一个 newDragonLife 块）⇒ 47 → 48
     //   ★★ [RULE-4D 2026-11-29] 第四·d 大题材第二只十日涨幅卡（买点结论变）⇒ 48 → 49
-    //   ★★ [R20-MARKET-TOP 2026-11-29] 第三十条排名参照改全市场主板前五（8/18 天洋新材第 5 不再写成第 3）⇒ 49 → 50
-    expect(TVRB_RULES_VERSION).toBe(50);
+    //   ★★ [R20-DISPLAY-TOP 2026-11-29] 第三十条排名参照改为【与「20日涨幅」toggle 同一份渲染行集】
+    //      （上一版误改成全市场主板前五，8/18 用户屏幕是第 3 名而说明写第 5）⇒ 50 → 51
+    expect(TVRB_RULES_VERSION).toBe(51);
     expect(_swCacheNo(readFileSync('public/sw.js', 'utf8'))).toBeGreaterThanOrEqual(67);
   });
 
