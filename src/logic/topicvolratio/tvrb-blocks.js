@@ -10,7 +10,8 @@
 //
 // 外部依赖的口径说明（原 topic-vol-ratio-rules.js 头部的 import 注释，逐条搬过来）：
 
-import { TVRB_MIN_COUNT, TVRB_MID_MAX, TVRB_PICK_MID, TVRB_PICK_BIG, TVRB_SMALL_TOPIC_MAX, TVRB_CASH_ALERT_AVG_VR, EBB_PICK_TAG, EBB_PICK_TONE, EBB_NO_BUY_TAG, EBB_NO_BUY_TONE, EBB_SECOND_BUY_TAG, EBB_SECOND_BUY_TONE, EBB_SECOND_RULE_NO, CASH_NO_BUY_TAG, CASH_NO_BUY_TONE, WEAK_HUDDLE_RULE_NO, WEAK_HUDDLE_TAG, WEAK_HUDDLE_BLOCK_TOPIC, WEAK_HUDDLE_TOP_N, WEAK_HUDDLE_TONE, WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG, WEAK_HUDDLE_LIMITDOWN_NO_BUY_TONE, CATCH_UP_RULE_NO, CATCH_UP_TAG, CATCH_UP_BLOCK_TOPIC, CATCH_UP_RANK_FROM, CATCH_UP_RANK_TO, CATCH_UP_MIN_COUNT, CATCH_UP_MAX_COUNT, CATCH_UP_MIN_STREAK, CATCH_UP_TONE, TOPIC_LEADER_LIMITDOWN_RULE_NO, TOPIC_LEADER_LIMITDOWN_TAG, TOPIC_LEADER_LIMITDOWN_BLOCK_TOPIC, TOPIC_LEADER_LIMITDOWN_NO_BUY_TAG, TOPIC_LEADER_LIMITDOWN_NO_BUY_TONE, SECOND_TOPIC_VOLWEAK_NO_BUY_TAG, SECOND_TOPIC_VOLWEAK_NO_BUY_TONE, BIG_SECOND_R10_NO_BUY_TAG, BIG_SECOND_R10_NO_BUY_TONE, DIVERGE_DIP_TAG, DIVERGE_FOLLOW_TAG, DIVERGE_NO_BUY_TAG, DIVERGE_BUY_TONE, DIVERGE_NO_BUY_TONE, DIVERGE_RULE_NO, TVRB_CASH_ALERT_NONE, SWITCH_RULE_NO, NEW_DRAGON_TAG, NEW_DRAGON_TONE, RANGE10_BACKUP_TONE, RANGE10_BACKUP_TAG, ABNORMAL_RULE_NO, ABNORMAL_NO_BUY_TAG, ABNORMAL_NO_BUY_TONE, ABNORMAL_KIND_NEXT_DAY, ABNORMAL_TOPIC_BAN_TAG, ABNORMAL_TOPIC_BAN_TONE, EBB_TOPIC_BAN_TAG, EBB_TOPIC_BAN_TONE, TOP30_HUDDLE_RULE_NO, TOP30_HUDDLE_TAG, TOP30_HUDDLE_BLOCK_TOPIC, TOP30_HUDDLE_TONE, TOP30_HUDDLE_TOP_N, LEADER_NEAR_TOPIC_RULE_NO, LEADER_NEAR_TOPIC_NO_BUY_TAG, LEADER_NEAR_TOPIC_TONE } from './tvrb-constants.js';
+import { TVRB_MIN_COUNT, TVRB_MID_MAX, TVRB_PICK_MID, TVRB_PICK_BIG, TVRB_SMALL_TOPIC_MAX, TVRB_CASH_ALERT_AVG_VR, EBB_PICK_TAG, EBB_PICK_TONE, EBB_NO_BUY_TAG, EBB_NO_BUY_TONE, EBB_SECOND_BUY_TAG, EBB_SECOND_BUY_TONE, EBB_SECOND_RULE_NO, CASH_NO_BUY_TAG, CASH_NO_BUY_TONE, WEAK_HUDDLE_RULE_NO, WEAK_HUDDLE_TAG, WEAK_HUDDLE_BLOCK_TOPIC, WEAK_HUDDLE_TOP_N, WEAK_HUDDLE_TONE, WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG, WEAK_HUDDLE_LIMITDOWN_NO_BUY_TONE, CATCH_UP_RULE_NO, CATCH_UP_TAG, CATCH_UP_BLOCK_TOPIC, CATCH_UP_RANK_FROM, CATCH_UP_RANK_TO, CATCH_UP_MIN_COUNT, CATCH_UP_MAX_COUNT, CATCH_UP_MIN_STREAK, CATCH_UP_TONE, TOPIC_LEADER_LIMITDOWN_RULE_NO, TOPIC_LEADER_LIMITDOWN_TAG, TOPIC_LEADER_LIMITDOWN_BLOCK_TOPIC, TOPIC_LEADER_LIMITDOWN_NO_BUY_TAG, TOPIC_LEADER_LIMITDOWN_NO_BUY_TONE, SECOND_TOPIC_VOLWEAK_NO_BUY_TAG, SECOND_TOPIC_VOLWEAK_NO_BUY_TONE, BIG_SECOND_R10_NO_BUY_TAG, BIG_SECOND_R10_NO_BUY_TONE, DIVERGE_DIP_TAG, DIVERGE_FOLLOW_TAG, DIVERGE_NO_BUY_TAG, DIVERGE_BUY_TONE, DIVERGE_NO_BUY_TONE, DIVERGE_RULE_NO, TVRB_CASH_ALERT_NONE, SWITCH_RULE_NO, NEW_DRAGON_TAG, NEW_DRAGON_TONE, RANGE10_BACKUP_TONE, RANGE10_BACKUP_TAG, ABNORMAL_RULE_NO, ABNORMAL_NO_BUY_TAG, ABNORMAL_NO_BUY_TONE, ABNORMAL_KIND_NEXT_DAY, ABNORMAL_TOPIC_BAN_TAG, ABNORMAL_TOPIC_BAN_TONE, EBB_TOPIC_BAN_TAG, EBB_TOPIC_BAN_TONE, TOP30_HUDDLE_RULE_NO, TOP30_HUDDLE_TAG, TOP30_HUDDLE_BLOCK_TOPIC, TOP30_HUDDLE_TONE, TOP30_HUDDLE_TOP_N, LEADER_NEAR_TOPIC_RULE_NO, LEADER_NEAR_TOPIC_NO_BUY_TAG, LEADER_NEAR_TOPIC_TONE,
+R29_TOPIC_GATE_MIN_COUNT, R29_TOPIC_GATE_NO_BUY_TAG, R29_TOPIC_GATE_TONE } from './tvrb-constants.js';
 // ★★ [RULE-35 2026-11-18 用户口径] 第三十五条【30日涨幅抱团】的判定纯函数（§6 唯一实现：
 //   「30日涨幅前三里与本灰色题材块同大类的、名次最靠前的那 1 只」只在这里算一次）。
 import { pickTop30Huddle } from './top30-huddle.js';
@@ -3068,6 +3069,17 @@ export function _buildRange10BackupBlock(bk, list, fOpts, info) {
     position: ''
   }];
 
+  // ★★ [R29-TOPIC-GATE 2026-11-29 用户口径] 第二十九条追加闸门：候选所在题材
+  //   【只数 < 4 **且** 平均竞价量比 < 25】⇒ 灰化不选；§10 特例（用户明确要求）：判不出 ⇒ 同样灰化。
+  //   只数 ≥4 或 量比 ≥25 任一达标 ⇒ 照常选（是「两个都不达标才剔」，不是「两个都达标才买」）。
+  const gateCnt = _num(inf.topicCnt);
+  const gateAvg = _num(inf.topicAvgVr);
+  let gateJudge = 'pass';
+  if (gateCnt !== null && gateCnt >= R29_TOPIC_GATE_MIN_COUNT) gateJudge = 'pass';
+  else if (gateAvg !== null && gateAvg >= TVRB_CASH_ALERT_AVG_VR) gateJudge = 'pass';
+  else if (gateCnt !== null && gateAvg !== null) gateJudge = 'fail';
+  else gateJudge = 'unknown';
+
   const weakText = (inf.weakTopics || []).map(function(w) {
     return '【' + w.topic + '】平均竞价量比 ' + w.avgText + ' ＜ ' + TVRB_CASH_ALERT_AVG_VR +
       '（' + (w.reasonText || '题材量比太小') + '）';
@@ -3184,6 +3196,13 @@ export function _buildRange10BackupBlock(bk, list, fOpts, info) {
   (block.picks || []).forEach(function(row) {
     const rawTag = row.buyActionTag || '';
     const rawNote = row.actionNote || '';
+    // ★★ [R29-TOPIC-GATE 2026-11-29 用户口径] 双不达标 / 判不出 ⇒ 已在上方灰化，⛔ 不能再覆盖成
+    //   【十日涨幅候补买】（那就是「灰化着还买」的矛盾）。保留灰化标签与逐条原因，只清掉持有/仓位。
+    if (row.range10TopicGate) {
+      row.holdTag = '';
+      row.position = '';
+      return;
+    }
     row.buyActionTag = RANGE10_BACKUP_TAG;
     row.buyActionTone = RANGE10_BACKUP_TONE;
     row.holdTag = '';       // 与「今天要买」互斥
@@ -3215,5 +3234,28 @@ export function _buildRange10BackupBlock(bk, list, fOpts, info) {
   block.rangeText = '';
   block.skippedNames = [];
   block.isRange10Backup = true;
+
+  // ★★ [R29-TOPIC-GATE 2026-11-29 用户口径] 必须【最后】落标签：
+  //   `finishBuyBlock` 与上面的「候补买」覆盖都会重置它不认识的标签（否则灰化着还挂「候补买」）。
+  //   只数 <4 且 量比 <25 ⇒ 灰化不选；§10 特例（用户明确要求）：判不出 ⇒ 同样灰化。
+  if (gateJudge !== 'pass') {
+    (block.picks || []).forEach(function(gp) {
+      if (!gp || !gp.name) return;
+      gp.buyActionTag = R29_TOPIC_GATE_NO_BUY_TAG;
+      gp.buyActionTone = R29_TOPIC_GATE_TONE;
+      gp.noBuyRowGray = true;
+      gp.holdTag = '';
+      gp.position = '';
+      gp.range10TopicGate = gateJudge;
+      gp.actionNote = '【第' + RANGE10_BACKUP_RULE_NO + '条 · 十日涨幅候补】候选【' + name + '】所在题材【' +
+        (topic || '—') + '】' + (gateCnt === null ? '只数判不出' : (gateCnt + ' 只')) +
+        '、平均竞价量比 ' + (gateAvg === null ? '判不出' : gateAvg.toFixed(2)) + ' ⇒ ' +
+        (gateJudge === 'fail'
+          ? ('只数 ＜ ' + R29_TOPIC_GATE_MIN_COUNT + ' 且 量比 ＜ ' + TVRB_CASH_ALERT_AVG_VR +
+             '，两个常规阈值都不达标')
+          : '数据判不出（§10：不知道达不达标，按用户要求灰化）') +
+        ' ⇒ 本日【灰化不选】（⛔ 不替补、⛔ 不顺延）。';
+    });
+  }
   return block;
 }

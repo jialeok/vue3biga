@@ -117,6 +117,8 @@ export {
   TVRB_ABNORMAL_NONE,
   // ★★ [TOPIC-INNER-SELECT 2026-11-17 用户口径] 第二十九条【灰块】的覆盖式标签 / 配色
   SECOND_TOPIC_VOLWEAK_NO_BUY_TAG, SECOND_TOPIC_VOLWEAK_NO_BUY_TONE,
+  // ★★ [R29-TOPIC-GATE 2026-11-29 用户口径] 第二十九条【题材只数 / 均量比双不达标】灰化不选
+  R29_TOPIC_GATE_MIN_COUNT, R29_TOPIC_GATE_NO_BUY_TAG, R29_TOPIC_GATE_TONE,
 } from './tvrb-constants.js';
 
 // ★★ [DEV-RULE 2026-11-25 口径整体替换] 第三十四条 / 第三十六条的【唯一判定实现】（纯函数，可单测）：

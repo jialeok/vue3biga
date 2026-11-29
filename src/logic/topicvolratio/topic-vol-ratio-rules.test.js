@@ -101,6 +101,8 @@ import {
   RANGE10_BACKUP_TAG,
   RANGE10_BACKUP_TONE,
   RANGE10_BACKUP_RULE_NO,
+  // ★★ [R29-TOPIC-GATE 2026-11-29 用户口径] 候选题材只数 / 均量比 双不达标 ⇒ 灰化不选
+  R29_TOPIC_GATE_NO_BUY_TAG,
   // ★★ [WEAK-HUDDLE 2026-10-27 用户口径] 第三十条【弱势切抱团】
   WEAK_HUDDLE_RULE_NO,
   WEAK_HUDDLE_TAG,
@@ -3936,8 +3938,13 @@ describe('tvrb · 第二十九条 十日涨幅 · 题材内选票（2026-11-17 �
     // ③ 旧的全局十日涨幅候补【照旧产出】= 海洋王（第 7 名 · 首次在列 · ≠ 总龙一题材）
     expect(plan.range10Backup).toBeTruthy();
     expect(plan.range10Backup.picks.map(function(p) { return p.name; })).toEqual(['海洋王']);
-    expect(plan.range10Backup.picks[0].buyActionTag).toBe(RANGE10_BACKUP_TAG);
-    expect(plan.buyNames.has('海洋王')).toBe(true);
+    // ★★ [R29-TOPIC-GATE 2026-11-29 用户口径] 海洋王所在题材【LED】不在这批入选题材块里
+    //   ⇒ 只数 / 平均量比【判不出】⇒ 用户口径「不知道达不达标，灰化处理就行」：
+    //   块【照常出】、这一行灰化 + 标签、不选、不进买点名单（⛔ 不是删块、也不是照买）。
+    expect(plan.range10Backup.picks[0].buyActionTag).toBe(R29_TOPIC_GATE_NO_BUY_TAG);
+    expect(plan.range10Backup.picks[0].noBuyRowGray).toBe(true);
+    expect(plan.range10Backup.picks[0].range10TopicGate).toBe('unknown');
+    expect(plan.buyNames.has('海洋王')).toBe(false);
     // ④ 说明区点名「灰块」+ 原因
     const notes = plan.notes.join('\n');
     expect(notes).toContain('灰色块');

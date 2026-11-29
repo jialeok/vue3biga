@@ -4,7 +4,7 @@
 // ⛔ 文案里的数字必须用 tvrb-constants.js 的常量拼接，不许写死 ——
 //   否则用户点开规则看到的条文与实际选股不一致（那比没有说明更坏）。
 
-import { TVRB_MIN_COUNT, TVRB_MID_MAX, TVRB_PICK_MID, TVRB_PICK_BIG, TVRB_TOPIC_LIMIT, TVRB_SMALL_TOPIC_MAX, TVRB_CASH_ALERT_AVG_VR, EBB_PICK_TAG, EBB_NO_BUY_TAG, EBB_SECOND_BUY_TAG, EBB_TOPIC_BAN_TAG, CASH_NO_BUY_TAG, WEAK_HUDDLE_TAG, WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG, LEADER_NEAR_TOPIC_NO_BUY_TAG, LEADER_NEAR_TOPIC_RULE_NO, CATCH_UP_TAG, CATCH_UP_RANK_FROM, CATCH_UP_RANK_TO, CATCH_UP_MIN_COUNT, CATCH_UP_MAX_COUNT, CATCH_UP_MIN_STREAK, TOPIC_LEADER_LIMITDOWN_TAG, TOPIC_LEADER_LIMITDOWN_NO_BUY_TAG, NEW_DRAGON_TAG, RANGE10_BACKUP_TAG, ABNORMAL_RULE_NO, ABNORMAL_NO_BUY_TAG, ABNORMAL_TOPIC_BAN_TAG, ABNORMAL_TOPIC_BAN_DAY_OFFSET, TOP30_HUDDLE_RULE_NO, TOP30_HUDDLE_TAG, TOP30_HUDDLE_TOP_N, TOP30_HUDDLE_PICK_COUNT, NEW_DRAGON_LIFE_RULE_NO, NEW_DRAGON_LIFE_TAG } from './tvrb-constants.js';
+import { TVRB_MIN_COUNT, TVRB_MID_MAX, TVRB_PICK_MID, TVRB_PICK_BIG, TVRB_TOPIC_LIMIT, TVRB_SMALL_TOPIC_MAX, TVRB_CASH_ALERT_AVG_VR, EBB_PICK_TAG, EBB_NO_BUY_TAG, EBB_SECOND_BUY_TAG, EBB_TOPIC_BAN_TAG, CASH_NO_BUY_TAG, WEAK_HUDDLE_TAG, WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG, LEADER_NEAR_TOPIC_NO_BUY_TAG, LEADER_NEAR_TOPIC_RULE_NO, CATCH_UP_TAG, CATCH_UP_RANK_FROM, CATCH_UP_RANK_TO, CATCH_UP_MIN_COUNT, CATCH_UP_MAX_COUNT, CATCH_UP_MIN_STREAK, TOPIC_LEADER_LIMITDOWN_TAG, TOPIC_LEADER_LIMITDOWN_NO_BUY_TAG, NEW_DRAGON_TAG, RANGE10_BACKUP_TAG, ABNORMAL_RULE_NO, ABNORMAL_NO_BUY_TAG, ABNORMAL_TOPIC_BAN_TAG, ABNORMAL_TOPIC_BAN_DAY_OFFSET, TOP30_HUDDLE_RULE_NO, TOP30_HUDDLE_TAG, TOP30_HUDDLE_TOP_N, TOP30_HUDDLE_PICK_COUNT, NEW_DRAGON_LIFE_RULE_NO, NEW_DRAGON_LIFE_TAG, R29_TOPIC_GATE_MIN_COUNT, R29_TOPIC_GATE_NO_BUY_TAG } from './tvrb-constants.js';
 // ★★ [DEV-RULE 2026-11-25] 手册第三十四条换官方口径 / 新增三十六、三十六·b ——
 //   阈值与标签一律取自 deviation-rule-facts（⛔ 手册里不许写死 100 / 200 / 0.9 这些数字）。
 import {
@@ -470,6 +470,25 @@ export function buildTvrbRulesLines() {
       '★ 表现方式：题材内选出的票就在【本题材块】里，走常规买点标签（⛔ 不另打候补标签）；' +
       '灰块时候补那一行才标【' + RANGE10_BACKUP_TAG + '】，独立渲染在灰化容器【之外】' +
       '（今天真要买的票不能被灰掉），行上带「十日涨幅第 N 名 · 首次在列」徽标。' +
+      // ── ★★ [R29-TOPIC-GATE 2026-11-29 用户口径 · 原话] 候选题材「只数 / 量比」双不达标 ⇒ 灰化不选 ──
+      '★【2026-11-29 追加闸门 · 题材只数 / 平均量比 双不达标 ⇒ 灰化不选】' +
+      '用户原话：「必须是两个都不达标，29条要灰化不选」「不知道达不达标，灰化处理就行」' +
+      '「剔除后……要写进说明。是的」。' +
+      '★ 判据（两个【同时】不达标才剔，⛔ 不是「两个都达标才买」）：' +
+      '① 候选票所在题材只数 < ' + R29_TOPIC_GATE_MIN_COUNT + '（常规阈值：4 只以上 = 已是主线）；' +
+      '② 且该题材平均竞价量比 < ' + TVRB_CASH_ALERT_AVG_VR + '；' +
+      '⇒ 两个都成立才【灰化不选】；只数 ≥ ' + R29_TOPIC_GATE_MIN_COUNT +
+      ' 或 量比 ≥ ' + TVRB_CASH_ALERT_AVG_VR + '【任一达标】⇒ 照常选。' +
+      '★ 表现方式（用户「照常出块、但这一行灰化 + 标签」）：候补那一行【照常出现】，' +
+      '挂【' + R29_TOPIC_GATE_NO_BUY_TAG + '】、整行灰化、仓位 / 持有清空；' +
+      '⛔ 不删行、⛔ 不替补、⛔ 不顺延 —— 用户必须能看见它、并看到被排除的原因。' +
+      '★ 数据判不出（题材只数 / 平均量比读不到）⇒ 也【灰化】' +
+      '（用户特例：不知道达不达标就不买；⛔ 此处不套用 §10「判不出不限制」的默认方向）。' +
+      '★ 剔除原因【必须写进说明区】：如「候选【和顺石油】所在题材【半导体】3 只、平均竞价量比 11.07 ⇒ ' +
+      '只数 ＜ ' + R29_TOPIC_GATE_MIN_COUNT + ' 且 量比 ＜ ' + TVRB_CASH_ALERT_AVG_VR +
+      '，两个常规阈值都不达标 ⇒ 本日【灰化不选】」。' +
+      '★ 本条【只追加这一道闸门】：原有门槛（十日涨幅主板前十 / 与总龙一不同题材 / 偏离未逼近·未越线）' +
+      '一概不变（2026-11-29 用户确认）。' +
       '⚠️ 与其它规则的优先级（⛔ 不许两条同时输出买点）：' +
       '【退潮兜底（首次退潮 / 二次确认但常规选不出）】> 【切换日 第二十八条】> 【总龙首次分歧 第二十五条】' +
       '> 本规则。也就是说这三种场景里本规则一律不生效。' +

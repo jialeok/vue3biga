@@ -2413,6 +2413,18 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
       //   · overlap（今天【确实要买】的买点）：两条通道叠加确认 = 确定性（10-20 海洋王 = 商业航天买点）。
       const r10Grayed = r10NoBuyInfo.get(String(r10Res.pick.name).trim()) || null;
       const r10Overlap = r10RealPickInfo.get(String(r10Res.pick.name).trim()) || null;
+      // ★★ [R29-TOPIC-GATE 2026-11-29 用户口径] 候选所在题材的【只数 / 平均竞价量比】——
+      //   取自当日题材表（`list`），交给 `_buildRange10BackupBlock` 判定
+      //   「只数<4 且 量比<25 ⇒ 灰化不选」。⛔ 不在这里判（§21 判定与渲染同源）。
+      const _r10TopicName = String(r10Res.pick.topic || '').trim();
+      const _r10TopicBlk = (list || []).filter(function(b) {
+        const bt = (b && (b.topic || (b.block && b.block.topic))) || '';
+        return String(bt).trim() === _r10TopicName;
+      })[0] || null;
+      const _r10TopicCnt = _r10TopicBlk
+        ? ((_r10TopicBlk.members || (_r10TopicBlk.block && _r10TopicBlk.block.members) || []).length)
+        : null;
+      const _r10TopicAvg = _r10TopicBlk ? avgVolRatioOf(_r10TopicBlk) : null;
       const r10Blk = _buildRange10BackupBlock(r10Res, list, fOpts, {
         weakTopics: r10WeakTopics,
         top1Topic: r10Top1Topic,
@@ -2422,14 +2434,20 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
         // ★★ [R10-926 2026-10-24] 本次名次是按哪套口径算的（只影响文案的「口径时间」标注，§21）
         baseText: r10BaseText,
         // ★★ [DUAL-RANK 2026-10-24 用户口径] 收盘口径名次表（复盘对照用，⛔ 不改选股）
-        closeRankMap: r10RankClose
+        closeRankMap: r10RankClose,
+        // ★★ [R29-TOPIC-GATE 2026-11-29] 题材只数 / 平均竞价量比（判「两个都不达标」）
+        topicCnt: _r10TopicCnt,
+        topicAvgVr: _r10TopicAvg
       });
       if (r10Blk) {
         out.range10Backup = r10Blk;
         out.buy.range10Backup = r10Blk;
         const r10Grayed = r10NoBuyInfo.get(String(r10Res.pick.name).trim()) || null;
         const r10Overlap = r10RealPickInfo.get(String(r10Res.pick.name).trim()) || null;
-        out.notes.push('⚠️【第' + RANGE10_BACKUP_RULE_NO + '条 · 十日涨幅候补】买点侧追加这一只：' +
+        const _r10GateJudge = (r10Blk.picks && r10Blk.picks[0] && r10Blk.picks[0].range10TopicGate) || '';
+        out.notes.push((_r10GateJudge
+          ? '⚠️【第' + RANGE10_BACKUP_RULE_NO + '条 · 十日涨幅候补】候选题材只数 / 平均竞价量比未达常规阈值 ⇒ 【灰化不选】：'
+          : '⚠️【第' + RANGE10_BACKUP_RULE_NO + '条 · 十日涨幅候补】买点侧追加这一只：') +
           r10Res.pick.name + '（' + (r10Res.pick.topic || '—') + '，〔' + r10BaseText + '〕十日涨幅 ' +
           _pct2(r10Res.pick.pct) + ' 第 ' + r10Res.pick.rank +
           ' 名，' + (r10Res.pick.label || '') + '，与 20日涨幅总龙一' +
@@ -2648,7 +2666,9 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
   // ★★ [R10-BACKUP 2026-10-24] 第二十九条的【十日涨幅候补】同样是「今天进买点」⇒ 进名单（同一不变式）：
   //   它若昨天已在卖点侧候选里，卖点侧要标【持有】而不是「竞价清仓」（同一天不可能既买又清）。
   if (out.range10Backup) {
-    (out.range10Backup.picks || []).forEach(function(p) { if (p && p.name) out.buyNames.add(p.name); });
+    // ★★ [R29-TOPIC-GATE 2026-11-29 用户口径] 只把【真的能买】的候补算进 buyNames：
+    //   被「题材只数<4 且 量比<25 / 判不出」灰化掉的那一只，⛔ 不能算买点（否则卖点侧会标成【持有】）。
+    (out.range10Backup.picks || []).forEach(function(p) { if (p && p.name && _isBuyablePick(p)) out.buyNames.add(p.name); });
   }
   // ★★ [EBB-D1 2026-10-21 用户口径] 第二十六条：禁入题材的票【不进买点名单】——
   //   它们今天不买（「不用去掉」只针对【展示】，不针对【买点名单】）：

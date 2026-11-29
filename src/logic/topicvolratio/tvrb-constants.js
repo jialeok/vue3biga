@@ -829,6 +829,22 @@ export const LEADER_NEAR_TOPIC_RULE_NO = 38;
 export const LEADER_NEAR_TOPIC_NO_BUY_TAG = '同题材不买 · 龙一逼近红线';
 /** 深墨灰化档（与逼近红线不买 / 异动不买同一档，⛔ 不新造 CSS） */
 export const LEADER_NEAR_TOPIC_TONE = EBB_NO_BUY_TONE;
+
+/**
+ * ★★ [R29-TOPIC-GATE 2026-11-29 用户口径，逐字] ★★
+ *   「9月21日，29条候补选出了和顺石油，它所在题材3只，平均竞价量比11.6，都不符合」
+ *   「阈值就是按照常规的阈值啊，只数小于4，平均竞价量比小于25」「必须是两个都不达标，29条要灰化不选」
+ *   「不知道达不达标，灰化处理就行」「剔除后……要写进说明」
+ *
+ * ⇒ 第二十九条（十日涨幅候补）追加闸门：候选票所在题材【只数 < 4 **且** 平均竞价量比 < 25】
+ *   ⇒ 这一只【灰化不选】（标签如下），照常出块让人看见原因、⛔ 不替补、⛔ 不顺延。
+ *   §10 特例（用户明确要求）：只数 / 量比【判不出】⇒ 同样灰化（不知道达不达标就不买）。
+ *   只数 ≥4 或 量比 ≥25 任一达标 ⇒ 照常选（不是「两个都达标」，是「两个都不达标才剔」）。
+ */
+export const R29_TOPIC_GATE_MIN_COUNT = 4;      // 常规阈值：题材只数 ≥4
+export const R29_TOPIC_GATE_NO_BUY_TAG = '29条不选 · 题材只数·量比不达标';
+/** 深墨灰化档（与其它不买标签同一档，⛔ 不新造 CSS） */
+export const R29_TOPIC_GATE_TONE = EBB_NO_BUY_TONE;
 // ⛔ [2026-11-26 用户口径：旧自定义阈值彻底退役]
 //   原先这里的 `TVRB_RANGE10_CAP`（95 → 97）与 `TVRB_RANGE10_ABNORMAL`（100 分级）
 //   两个常量【已删除】—— 它们只被文案引用、早已不是判据，但在用户可见的说明里反复出现
@@ -1008,5 +1024,7 @@ export const NO_BUY_ACTION_TAGS = [
     //   ⇒ 抱团不成立、不及预期 ⇒ 这一只不买（只灰这一行，不空仓、不替补）
     WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG,
     // ★ [LEADER-NEAR-TOPIC 2026-11-29 用户口径] 第三十七条：市龙一当天逼近红线 ⇒ 同题材不买
-    LEADER_NEAR_TOPIC_NO_BUY_TAG
+    LEADER_NEAR_TOPIC_NO_BUY_TAG,
+    // ★ [R29-TOPIC-GATE 2026-11-29 用户口径] 第二十九条：题材只数<4 且 均量比<25（含判不出）⇒ 灰化不选
+    R29_TOPIC_GATE_NO_BUY_TAG
 ];

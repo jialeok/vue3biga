@@ -332,7 +332,7 @@ describe('tvrb · [RULES-BUMP-ALL] 规则升级后历史日也重算', () => {
     // ★★ [R20-DISPLAY-TOP 2026-11-29] 第三十条排名参照改为与 toggle 同一份渲染行集（名单 + 补位）⇒ 50 → 51
     // ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29] 第三十条新增硬条件：抱团票自己竞价跌停 ⇒ 不成立、灰化、不买 ⇒ 51 → 52
     // ★★ [WEAK-HUDDLE-LIMITDOWN · 二修] 竞价涨幅改读「全日 Map」（9/16 国芳 / 11/2 新华 不在名单里）⇒ 52 → 53
-    expect(TVRB_RULES_VERSION).toBe(54);
+    expect(TVRB_RULES_VERSION).toBe(55);
   });
 
   // ★★ [ABN-MAINBOARD-GUARD 2026-11-14] 第三十四条「全场十日涨幅最高票」只认主板。
@@ -474,7 +474,7 @@ describe('tvrb · [RULES-BUMP-ALL] 规则升级后历史日也重算', () => {
     //      （上一版误改成全市场主板前五，8/18 用户屏幕是第 3 名而说明写第 5）⇒ 50 → 51
     //   ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29] 第三十条新增「抱团票自己竞价跌停 ⇒ 不成立」⇒ 51 → 52
     //   ★★ [WEAK-HUDDLE-LIMITDOWN · 二修] 竞价涨幅改读全日 Map（不在名单的抱团票）⇒ 52 → 53
-    expect(TVRB_RULES_VERSION).toBe(54);
+    expect(TVRB_RULES_VERSION).toBe(55);
     expect(_swCacheNo(readFileSync('public/sw.js', 'utf8'))).toBeGreaterThanOrEqual(67);
   });
 
