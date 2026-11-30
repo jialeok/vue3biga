@@ -653,9 +653,11 @@ function _actionContext(p) {
  *    各写一遍必然在「今天不在任何池里的票（row 缺失）该回落什么」这件小事上分叉。
  *
  * §10：row 缺失（今天不在任何池里，典型 = 继承过来的观察组票）⇒ 各字段回落
- *      getStockCode / getVolRatioDir / getVolRatioTimes / getAuctionShare 现场取一次，
- *      仍取不到就是 null / ''（缺数据），⛔ 绝不补 0、绝不猜方向 —— 用户手上还拿着这只票，
+ *      getStockCode / getVolRatioDir / getVolRatioTimes / getAuctionShare / getStockHistoryValue
+ *      现场取一次，仍取不到就是 null / ''（缺数据），⛔ 绝不补 0、绝不猜方向 —— 用户手上还拿着这只票，
  *      给一个「看着很像真的」的假方向比不给更坏。
+ *      ⚠️ [OFFLIST-REAL-DATA 2026-11-30] `aucPct` 原来【不在】这份回落名单里（写死 null），
+ *      结果「不在名单的票」在卖点侧显示成「竞价涨幅 、」——空值 + 悬空顿号，而库里明明有数据。
  *
  * @param {Array<{name:string,source:string}>|Set<string>} prevBought 卖点侧成员
  *        （`_sellMembersOf` 产出的带来源列表；为了兼容老调用方 / 单测，也接受纯名字集合）
@@ -663,7 +665,7 @@ function _actionContext(p) {
  * @param {string} date 展示日
  * @returns {Array<object>} buildSellPlan 的 rows 入参
  */
-function _buildSellRows(prevBought, byName, date) {
+export function _buildSellRows(prevBought, byName, date) {
   const out = [];
   // ★ [SELL-AUTO 2026-11-12] 归一成 [{name, source}]：数组（新口径）原样用；
   //   Set / 其它可 forEach 的（老调用方、单测直接传名字集合）→ 包成无来源的成员。
@@ -696,9 +698,16 @@ function _buildSellRows(prevBought, byName, date) {
       //     ⇒ 规则层按「代码缺失」处理，⛔ 不凭股票名猜板块（§10）。
       code: row ? String(row.code || '') : (getStockCode(nm) || ''),
       // [SELL-OPEN 2026-09-29] 今日竞价涨幅：卖点【细分提示】的唯一依据
-      //   （深低开盯盘 / 小低开立刻出 / 小幅高开看分时）。row 不存在（今天不在任何池里）→ null，
-      //   规则层按「缺数据」处理，回落原题材排名时点（§10 不猜方向）。
-      aucPct: row ? row.aucPct : null,
+      //   （深低开盯盘 / 小低开立刻出 / 小幅高开看分时）。row 不存在（今天不在任何池里）→ 现场取一次；
+      //   取不到 ⇒ null，规则层按「缺数据」处理，回落原题材排名时点（§10 不猜方向）。
+      // ★★ [OFFLIST-REAL-DATA 2026-11-30 整类根因] 这一格原来【是 null 硬兜底】——
+      //   与隔壁 aucShare / volRatioDir / volRatioTimes 三格「row 缺失就现场取一次」的写法不一致，
+      //   是同一类 bug 漏掉的那一格：07-23 星网锐捷不在当日 9:25 名单（row 缺失），
+      //   卖点侧于是显示「辅助验证：竞价涨幅 、…」—— **空值 + 悬空顿号**，
+      //   而 market_metrics(scope='auction') 当天明明写着 +1.94%（买点侧 / 早盘竞价看板都读得到）。
+      //   ⇒ 补上同款现场取数（`getStockHistoryValue → parseAucPct`：与成员行同一份数据、同一个解析器），
+      //   取不到仍是 null（§10 不补 0）。
+      aucPct: row ? row.aucPct : parseAucPct(getStockHistoryValue(date, nm, 'aucPctChg')),
       // [VR-COMPARE 2026-10-02 用户口径] 今日 vs 上交易日的竞价量比方向（up / flat / down / ''）；
       //   卖点新档位（低开+量比下降 → 立刻出；高开+量比平 → 尾盘卖）的唯一依据。
       //   ⛔ 与行内量比徽标同一个口径函数（vol-ratio-trend#compareVolRatioDirection，§6 单一真相）。

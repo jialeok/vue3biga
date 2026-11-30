@@ -17,9 +17,20 @@
 //   ② 说明文字【逐项如实】：有的写数值，没的才说「确实没抓到」，⛔ 不再一句「这几列都没有数据」；
 //   ③ 真缺数据 ⇒ 三项 null（§10 不补 0、不拿 20日涨幅冒充十日涨幅）；
 //   ④ `date` 缺省（老调用方 / 单测）⇒ 三项 null，逐字零行为变化（§11）。
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+// 卖点行构造里 `getVolRatioDir / getVolRatioTimes` 会经 getPreviousTradingDay → loadAllData 读
+// localStorage（node 环境没有，且那是浏览器内存真相）。本文件只验 aucPct 那一格 ⇒ 把这两个
+// 「同一行的隔壁字段」按 §11 零影响打桩（⛔ 不修改被测逻辑）。
+vi.mock('../decision/vol-ratio-trend.js', async (orig) => {
+  const actual = await orig();
+  return Object.assign({}, actual, {
+    getVolRatioDir: () => '',
+    getVolRatioTimes: () => null
+  });
+});
 import { _buildBlock, resolveTvrbTier } from './tvrb-blocks.js';
 import { finishBuyBlock } from '../decision/decision-rules.js';
+import { _buildSellRows } from '../decision/decision-collect.js';
 import { makeCoreTopicResolver } from '../topic/core-category.js';
 import { state } from '../app-state.js';
 
@@ -241,5 +252,37 @@ describe('下游装饰链：off-list 实读值不能被 members 反查抹掉（m
     expect(p0.aucShare).toBe(null);
     expect(p0.actionNote).toContain('缺数据');
     expect(p0.buyActionTag).toBe('');             // 量比方向也判不出 ⇒ 不给动作标签（⛔ 不猜）
+  });
+});
+
+// ══════════════════════════════════════════════════════════════════════════════════════════════
+// ★★ 卖点侧：同一类「整类根因」的另一格（07-23 线上实证）
+// ══════════════════════════════════════════════════════════════════════════════════════════════
+//   线上验收时看到卖点侧同一只票写着「辅助验证：竞价涨幅 、竞价量比…下降」——**空值 + 悬空顿号**。
+//   原因：`_buildSellRows` 里 aucShare / volRatioDir / volRatioTimes 三格都是
+//   「row 缺失就现场取一次」，只有 `aucPct` 写死 null（同一类 bug 漏掉的那一格）。
+//   买点侧读得到、卖点侧读不到 ⇒ 又回到铁律 4 的反面（同一天同一票两套说法）。
+describe('卖点侧卖点候选行：row 缺失时 aucPct 也要现场取（⛔ 不再写死 null）', () => {
+  function sellRow(name, byName) {
+    return _buildSellRows([{ name: name, source: '' }], byName || new Map(), DATE)[0];
+  }
+
+  it('metrics 有当日行 ⇒ 卖点行 aucPct 读出来（+1.94%），与买点侧 / 看板同一份数据', () => {
+    state._auctionMemCache[DATE] = [metricsRow('星网锐捷', { code: '002396' })];
+    const r = sellRow('星网锐捷');
+    expect(r.aucPct).toBeCloseTo(1.94, 5);
+    expect(typeof r.aucPct).toBe('number');
+  });
+
+  it('row 存在（今天在名单里）⇒ 仍然【以成员行为准】，不重复取数', () => {
+    state._auctionMemCache[DATE] = [metricsRow('星网锐捷', { auc_pct_chg: '-9.99%' })];
+    const byName = new Map([['星网锐捷', { name: '星网锐捷', aucPct: 3.33, aucShare: 5, topic: '通信' }]]);
+    const r = sellRow('星网锐捷', byName);
+    expect(r.aucPct).toBeCloseTo(3.33, 5);
+  });
+
+  it('§10：库里确实没有这一行 ⇒ null（⛔ 不补 0、不拿别的字段顶替）', () => {
+    state._auctionMemCache[DATE] = [];
+    expect(sellRow('星网锐捷').aucPct).toBe(null);
   });
 });

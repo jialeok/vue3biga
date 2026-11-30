@@ -339,7 +339,9 @@ describe('tvrb · [RULES-BUMP-ALL] 规则升级后历史日也重算', () => {
     //   竞价涨幅 / 竞价量比 / 竞价占比 不再硬编码 null，改为读 `market_metrics(scope='auction')`
     //   ⇒ 买点时机判定变（占比从「未知 ⇒ 回落旧量比方向口径」变成「真有值 ⇒ 按占比门槛判」，
     //   07-23 星网锐捷 1.80% < 2% ⇒ 尾盘买）⇒ 选股 / 买点结论变 ⇒ 56 → 57
-    expect(TVRB_RULES_VERSION).toBe(57);
+    // ★★ [OFFLIST-REAL-DATA · 卖点侧同一格 2026-11-30] `_buildSellRows` 的 aucPct 也补上现场取
+    //   ⇒ 卖点细分提示的分档（深低开 / 小低开 / 小幅高开）用的是它 ⇒ 卖点文案变 ⇒ 57 → 58
+    expect(TVRB_RULES_VERSION).toBe(58);
   });
 
   // ★★ [ABN-MAINBOARD-GUARD 2026-11-14] 第三十四条「全场十日涨幅最高票」只认主板。
@@ -484,7 +486,8 @@ describe('tvrb · [RULES-BUMP-ALL] 规则升级后历史日也重算', () => {
     //   ★★ [ROUNDABOUT 2026-11-29] 新增第三十九条【绕异动成功】（灰化 + 独立块）⇒ 55 → 56
     //   ★★ [OFFLIST-REAL-DATA 2026-11-30] off-list 候选的竞价三项改为实读 metrics
     //      （买点时机从「缺数据 ⇒ 回落量比方向」变成「按占比门槛判」）⇒ 56 → 57
-    expect(TVRB_RULES_VERSION).toBe(57);
+    //   ★★ [OFFLIST-REAL-DATA · 卖点侧] `_buildSellRows.aucPct` 同款现场取（卖点细分提示分档要用它）⇒ 57 → 58
+    expect(TVRB_RULES_VERSION).toBe(58);
     expect(_swCacheNo(readFileSync('public/sw.js', 'utf8'))).toBeGreaterThanOrEqual(67);
   });
 

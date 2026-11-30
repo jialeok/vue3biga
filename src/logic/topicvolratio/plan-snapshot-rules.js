@@ -462,7 +462,14 @@
 //   竞价涨幅 / 竞价量比 / 竞价占比 不再硬编码 null，改为读 `market_metrics(scope='auction')` 同源数据。
 //   · 买点时机判定会变（占比从「未知 ⇒ 回落旧量比方向口径」变成「真有值 ⇒ 按占比门槛判」）
 //     ⇒ bump，让历史日按新规则重算（否则回看 07-23 仍是「缺数据」）。
-export const TVRB_RULES_VERSION = 57;
+// ★ v58（2026-11-30 · 同一类根因的另一格，线上验收时发现）：
+//   卖点候选行 `decision-collect#_buildSellRows` 的 `aucPct` 原来【写死 null】——
+//   隔壁 aucShare / volRatioDir / volRatioTimes 三格都是「row 缺失就现场取一次」，只漏了这一格。
+//   ⇒ 不在当日名单的票（07-23 星网锐捷）在卖点侧显示「辅助验证：竞价涨幅 、…」（空值 + 悬空顿号），
+//   而库里明明有 +1.94%。现改为 `getStockHistoryValue → parseAucPct` 现场取（与买点侧同一份数据）。
+//   · 卖点【细分提示】的分档要用 aucPct（深低开盯盘 / 小低开立刻出 / 小幅高开看分时）
+//     ⇒ 卖点文案会变 ⇒ bump，让历史日重算（否则存档里仍是旧的「缺数据」文案）。
+export const TVRB_RULES_VERSION = 58;
 
 /**
  * 输入完整性指纹版本。新增 / 删除「完整性判据」时 +1 ⇒ 所有存档按新判据重算一次。
