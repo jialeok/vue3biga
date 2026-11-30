@@ -2890,7 +2890,16 @@ export function useTopicVolRatioBoard() {
         hotDerivedTopicsReady: isHotDerivedTopicsReady(),
         // ★★ [ROUNDABOUT 2026-11-30 定稿铁律] 第⑲项：本条事实「读过」没有（成功/失败/8s 超时都算）。
         //   ⛔ 不许先定稿再补：定稿后任何改动都会打乱用户竞价时间的下单计划。
-        roundaboutTried: (roundaboutTried.value === d)
+        roundaboutTried: (roundaboutTried.value === d),
+        // ⑳ ★★ [FREEZE-REPRO 2026-11-30 用户报障「先显示九阳+华胜天成+北纬(灰)，再看变成九阳+常山北明」]
+        //   今日存档还没读完就定稿 ⇒ 那一份结论**不入库**（`_persistPlanSnapshot` 见 status='loading'
+        //   直接跳过）⇒ 用户刷新 / 切回本日时拿「更完整的输入」重算 ⇒ A 变 B，且库里没有 A 的留痕。
+        //   ⇒ 必须等存档读完：要么命中存档直接冻结，要么写 rev1 落库后再显示。
+        snapshotLoaded: planSnapshotReady.value,
+        // ㉑ 规则指纹就绪（核心词 + 临时词都读过）：`currentRulesSig` 为空时
+        //   `_persistPlanSnapshot` 同样拒绝写库（§10 不拿默认词表覆盖），而且题材归类会变。
+        //   ⇒ 与 ⑳ 同一个病：首屏那份不入库 ⇒ 再看就变。必须等。
+        rulesReady: !!currentRulesSig.value
       });
       if (!_settle.settled) {
         plan.buyPending = true;

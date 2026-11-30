@@ -86,6 +86,12 @@
  *                        🔴 为什么必须有它：用户 2026-11-30 明确「第一次出结果就是最终答案，
  *                        定稿后盘中不许再变」。事实若晚于定稿到达就只能放弃（⛔ 不许事后解冻改板），
  *                        所以必须在**定稿前**等它一次（上限 8s，见组合式 ROUNDABOUT_WAIT_MS）。
+ *   snapshotLoaded      ★ [FREEZE-REPRO 2026-11-30] 今日存档（`tvrb_plan_snapshot`）读完了没有。
+ *                        false ⇒ 不许定稿：定稿时 status 仍是 loading ⇒ `_persistPlanSnapshot` 跳过
+ *                        ⇒ 屏幕上那份 A **不入库**，刷新 / 切回本日会按更完整输入重算成 B。
+ *   rulesReady          ★ [FREEZE-REPRO 2026-11-30] 规则指纹（核心词 + 临时词）就绪没有。
+ *                        false ⇒ `currentRulesSig === ''` ⇒ 存档同样拒写（§10 不拿默认词表覆盖），
+ *                        且题材归类未定 ⇒ 首屏那份不可复现。
  * @returns {{settled:boolean, missing:string[], text:string}} missing = 中文项名（给用户看）
  */
 /**
@@ -266,6 +272,14 @@ export function resolveBuySettle(ctx) {
   //   （成功 / 失败 / 超时都算「读过」）。⛔ 不许事后解冻改板 —— 第一次出结果就是最终答案。
   if (o.roundaboutTried === false) {
     missing.push('绕异动成功判定');
+  }
+  // ⑳ ★★ [FREEZE-REPRO 2026-11-30] 存档没读完 ⇒ 定稿不入库 ⇒ 刷新后 A 变 B（当天 11-30 事故）。
+  if (o.snapshotLoaded === false) {
+    missing.push('今日存档');
+  }
+  // ㉑ 规则指纹未就绪 ⇒ 存档拒写 + 题材归类未定 ⇒ 首屏那份不可复现。
+  if (o.rulesReady === false) {
+    missing.push('规则词表');
   }
 
   if (missing.length === 0) return { settled: true, missing: [], text: '' };

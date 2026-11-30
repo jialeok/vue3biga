@@ -39,6 +39,15 @@ describe('resolveBuySettle · 买点侧选股输入门控', function() {
     expect(r.text).toBe('');
   });
 
+  it('①·b [FREEZE-REPRO 2026-11-30] 存档没读完 / 规则指纹没就绪 ⇒ 不许定稿（否则那份 A 不入库，再看变 B）', function() {
+    const r1 = resolveBuySettle(full({ snapshotLoaded: false }));
+    expect(r1.settled).toBe(false);
+    expect(r1.missing).toContain('今日存档');
+    const r2 = resolveBuySettle(full({ rulesReady: false }));
+    expect(r2.settled).toBe(false);
+    expect(r2.missing).toContain('规则词表');
+  });
+
   it('② 缺任何一项都不放行，且 missing 点名（用户要看「还差什么」）', function() {
     const cases = [
       ['coreTopicsLoaded', false, '核心题材大类'],
