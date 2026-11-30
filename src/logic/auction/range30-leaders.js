@@ -55,6 +55,8 @@ import { _dbgLog } from '../../data/debug-log.js';
 import { readDailyPctRowsFor } from '../../data/stock-daily-pct.js';
 import { readRange30Rows } from '../../data/stock-range30-cache.js';
 import { _getAuctionFormalRowsForDate, _isAuctionWatchlistIndexReady } from '../../data/watchlist-and-metrics.js';
+// ★ [POOL-WINDOW-LOAD 2026-11-30] 候选池窗口的按日补拉入口（与 20日补位共用同一份实现，§6）
+import { ensureAuctionDatesLoaded } from './auction-pull-window.js';
 import { isTradingDay } from '../date/trading-day-helpers.js';
 import { _getLocalTodayStr } from '../tagTitles/rules.js';
 // ── 复用 range20-leaders 的**纯工具**（见文件头「刻意不共用实现」的说明：共用的不是业务口径）
@@ -283,6 +285,19 @@ export async function ensureRange30Leaders(date, opts) {
   //   ⇒ 候选范围直接取**涨幅窗口那 30 个交易日**（`win.dates`，同一份日历、同一个窗口，§6 不分叉）；
   //     `probeDates`（60）保留给取腿 / 粗筛用。
   const poolDates = win.dates;
+
+  // ★★ [POOL-WINDOW-LOAD 2026-11-30] 与 range20-leaders 同一根因、同一修法：
+  //   候选池只从内存读（`_getAuctionFormalRowsForDate`），而首屏只拉近 30 个自然日 +
+  //   一次更早历史；复盘窗口外历史日时，这 30 个交易日的名单从来没被拉过 ⇒ pool 恒为空
+  //   ⇒ 「30天补位」整块不产出。⇒ 建池前把不在内存的窗口日期按需补拉（幂等 / 单飞 / 每日期只试一次）。
+  const _needLoad = poolDates.filter(function(d) { return !_isAuctionWatchlistIndexReady(d); });
+  if (_needLoad.length > 0) {
+    try {
+      await ensureAuctionDatesLoaded(_needLoad, { label: '[RANGE30-TOP5] ' + d });
+    } catch (e) {
+      _dbgLog('[RANGE30-TOP5] ' + d + ' 窗口名单补拉异常（按现有内存继续，§10 不伪造成空池）: ' + (e && e.message || e));
+    }
+  }
 
   const rowsByDate = _formalRowsByDate(poolDates);
   const pool = unionPoolFromDates(rowsByDate);

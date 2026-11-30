@@ -334,7 +334,12 @@ describe('tvrb · [RULES-BUMP-ALL] 规则升级后历史日也重算', () => {
     // ★★ [WEAK-HUDDLE-LIMITDOWN · 二修] 竞价涨幅改读「全日 Map」（9/16 国芳 / 11/2 新华 不在名单里）⇒ 52 → 53
     // ★★ [ROUNDABOUT 2026-11-29] 新增第三十九条【绕异动成功】：命中日常规题材块其它票灰化 +
     //   多一个 roundaboutBuy 独立块、buyNames 只多命中股 ⇒ 选股结论变 ⇒ 55 → 56
-    expect(TVRB_RULES_VERSION).toBe(56);
+    // ★★ [OFFLIST-REAL-DATA 2026-11-30 用户口径「根因2一起改，彻底改掉，我只要正确数据」]
+    //   第四·b / 四·c 的 off-list 候选（同题材 20日涨幅前十、当天不在 9:25 名单）——
+    //   竞价涨幅 / 竞价量比 / 竞价占比 不再硬编码 null，改为读 `market_metrics(scope='auction')`
+    //   ⇒ 买点时机判定变（占比从「未知 ⇒ 回落旧量比方向口径」变成「真有值 ⇒ 按占比门槛判」，
+    //   07-23 星网锐捷 1.80% < 2% ⇒ 尾盘买）⇒ 选股 / 买点结论变 ⇒ 56 → 57
+    expect(TVRB_RULES_VERSION).toBe(57);
   });
 
   // ★★ [ABN-MAINBOARD-GUARD 2026-11-14] 第三十四条「全场十日涨幅最高票」只认主板。
@@ -477,7 +482,9 @@ describe('tvrb · [RULES-BUMP-ALL] 规则升级后历史日也重算', () => {
     //   ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29] 第三十条新增「抱团票自己竞价跌停 ⇒ 不成立」⇒ 51 → 52
     //   ★★ [WEAK-HUDDLE-LIMITDOWN · 二修] 竞价涨幅改读全日 Map（不在名单的抱团票）⇒ 52 → 53
     //   ★★ [ROUNDABOUT 2026-11-29] 新增第三十九条【绕异动成功】（灰化 + 独立块）⇒ 55 → 56
-    expect(TVRB_RULES_VERSION).toBe(56);
+    //   ★★ [OFFLIST-REAL-DATA 2026-11-30] off-list 候选的竞价三项改为实读 metrics
+    //      （买点时机从「缺数据 ⇒ 回落量比方向」变成「按占比门槛判」）⇒ 56 → 57
+    expect(TVRB_RULES_VERSION).toBe(57);
     expect(_swCacheNo(readFileSync('public/sw.js', 'utf8'))).toBeGreaterThanOrEqual(67);
   });
 

@@ -57,6 +57,10 @@ export function getAuctionRecentSinceDate() {
 // ===== 老日期按天补拉（用户切到窗口外日期时的兜底）=====
 const _inflightDates = new Set();
 const _loadedOnce = new Set();
+/** [POOL-WINDOW-LOAD] 候选池窗口里「已经尝试补拉过」的日期（⛔ 失败也记账，避免重复请求） */
+const _poolTried = new Set();
+/** [POOL-WINDOW-LOAD] 正在补拉的日期 -> Promise（并发调用共享同一次请求，§32） */
+const _poolInflight = new Map();
 
 /**
  * 确保某个日期的竞价数据已在内存；没在就单独拉这一天。
@@ -85,6 +89,95 @@ export async function ensureAuctionDateDataLoaded(date) {
     } finally {
         _inflightDates.delete(date);
     }
+}
+
+/**
+ * ★★ [POOL-WINDOW-LOAD 2026-11-30 用户报障「选股侧和早盘竞价看板的股票列表不同步」]
+ * 按需把【一串历史日期】的名单补进内存 —— 「20日 / 30日涨幅补位」的候选池唯一入口。
+ *
+ * ── 为什么必须有它（7-23 星网锐捷实证）─────────────────────────────────────────────
+ *   `20日涨幅前五补位`（range20-leaders.js）与 `30日补位`（range30-leaders.js）的候选池
+ *   = 「近 20 / 30 个交易日【每天的正式名单】并集」，而它们只从内存读
+ *   （`_getAuctionFormalRowsForDate` → `state._auctionMemCache[date]`）。
+ *   内存里有什么？首屏只拉最近 AUCTION_RECENT_WINDOW_DAYS(30) 个自然日 + 一次「更早历史」
+ *   后台补齐（OLDER_EXTRA_DAYS）；**切到窗口外的历史日时，`ensureAuctionDateDataLoaded` 只补那一天**。
+ *   ⇒ 复盘 07-23 时，它的 20 日窗口（06-26~07-23）一天都不在内存
+ *   ⇒ `pool.length === 0` ⇒ 补位区块「本次不产出」（连空结论都不发布）
+ *   ⇒ 星网锐捷（07-23 20日涨幅 81.42%、**全池第 4 / 主板第 3**、窗口内真名单 10 天）
+ *      永远不会被补进看板，而题材量比买点侧走云端 `stock_range20_pct`（929 行全市场）照样能选到它
+ *   ⇒ 用户看到「买点侧有、看板没有」，直觉判断「数据层是对的，但是显示不出」——**判断完全正确**。
+ *
+ * ── 语义（三条都别动）──────────────────────────────────────────────────────────────
+ *   · 幂等：已在内存的日期一个请求都不发（判据 = 内存里有该日数组，与 ensureAuctionDateDataLoaded 同源）；
+ *   · 会话内每个日期【只尝试一次】：拉失败也记账（⛔ 不重试，避免每次渲染重打一轮 REST，§32）；
+ *   · 只补【候选池窗口】那些日期，⛔ 不顺手补探测期：腿原料走云端结果表（stock_range20_pct /
+ *     stock_daily_pct），不需要那 45 / 60 天的名单。
+ *
+ * @param {Iterable<string>} dates 需要就绪的日期（YYYY-MM-DD）
+ * @param {{concurrency?:number, label?:string}} [opts]
+ * @returns {Promise<{asked:number, loaded:number, notLoaded:number}>} notLoaded = 试过但没进内存（失败 / 云端确实没行）
+ */
+export async function ensureAuctionDatesLoaded(dates, opts) {
+    const o = opts || {};
+    const uniq = [];
+    const seen = new Set();
+    for (const d of (dates || [])) {
+        if (!d || seen.has(d)) continue;
+        seen.add(d);
+        uniq.push(d);
+    }
+    // 已在内存的日期直接跳过（0 请求）；_loadedOnce 只对「内存里确实没有数组」的日期记账
+    const miss = uniq.filter(function (d) {
+        return !(state._auctionMemCache && Array.isArray(state._auctionMemCache[d]));
+    });
+    if (miss.length === 0) return { asked: 0, loaded: 0, notLoaded: 0 };
+    const conc = Math.max(1, Math.min(6, Number(o.concurrency) || 4));
+    let loaded = 0;
+    let cursor = 0;
+    async function worker() {
+        for (;;) {
+            const i = cursor++;
+            if (i >= miss.length) return;
+            const d = miss[i];
+            // 另一个并发调用已经在拉这一天 ⇒ 共享同一个 Promise，⛔ 不再打第二次（§32）
+            const flying = _poolInflight.get(d);
+            if (flying) { await flying; continue; }
+            if (_poolTried.has(d)) continue;          // 本会话已试过 ⇒ 不再打第二轮
+            _poolTried.add(d);
+            const job = (async function () {
+                try {
+                    if (await ensureAuctionDateDataLoaded(d)) loaded++;
+                } catch (e) {
+                    // ensureAuctionDateDataLoaded 自己已按 §10 吞掉异常并返回 false，这里只兜极端情况
+                    _dbgLog('[POOL-WINDOW-LOAD] ' + d + ' 补拉异常: ' + (e && e.message || e));
+                } finally {
+                    _poolInflight.delete(d);
+                }
+            })();
+            _poolInflight.set(d, job);
+            await job;
+        }
+    }
+    const runners = [];
+    for (let k = 0; k < Math.min(conc, miss.length); k++) runners.push(worker());
+    await Promise.all(runners);
+    // 复算「最终真的进了内存」的天数：并发调用共享同一个 Promise 时，非发起方的本地计数会是 0，
+    // 按内存实际状态复算才对称（也才诚实 —— §10 不把「没进内存」报成「已加载」）。
+    const loadedNow = miss.filter(function (d) {
+        return state._auctionMemCache && Array.isArray(state._auctionMemCache[d]);
+    }).length;
+    const notLoaded = miss.length - loadedNow;
+    if (loadedNow > 0 || notLoaded > 0) {
+        _dbgLog('[POOL-WINDOW-LOAD] ' + (o.label || '') + ' 缺 ' + miss.length + ' 天 ⇒ 补进内存 ' + loadedNow +
+            ' 天' + (notLoaded > 0 ? '，未进内存 ' + notLoaded + ' 天' : '') + '（' + miss[0] + '~' + miss[miss.length - 1] + '）');
+    }
+    return { asked: miss.length, loaded: loadedNow, notLoaded: notLoaded };
+}
+
+/** 供测试/诊断清空「候选池窗口已尝试」记忆（正常业务流程不需要调用） */
+export function _resetPoolWindowLoadMemo() {
+    _poolTried.clear();
+    _poolInflight.clear();
 }
 
 /**

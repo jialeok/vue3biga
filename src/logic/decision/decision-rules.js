@@ -1758,7 +1758,16 @@ function _decorateAucBadge(blockObj) {
   });
   blockObj.picks.forEach(function(p) {
     const m = aucOf.get(p.name);
-    const n = _num(m ? m.aucPct : null);
+    // ★★ [OFFLIST-REAL-DATA 2026-11-30 用户口径「根因2一起改，彻底改掉，我只要正确数据」]
+    //   off-list 票（同题材 20日涨幅前十、但【当天不在 9:25 名单】）**不在 block.members 里** ⇒
+    //   上面那张反查表必然落空。这类行的竞价事实已由买点层
+    //   （tvrb-blocks#_readOffListFacts，读 `market_metrics(scope='auction')`）实读后【预置在 pick 上】
+    //   ⇒ 这里【回落到 pick 自带值】。
+    //   ⛔ 旧实现无条件 `_num(m ? m.x : null)`：member 查不到就把已经有值的字段抹成 null，
+    //      §10 反向违反（把「有数据」说成「没抓到」），买点侧与早盘竞价看板 / 卖点侧同一天同一票
+    //      给出相反说法（铁律 4）。07-23 星网锐捷报「缺当日竞价量 / 缺昨日成交量」就是这么来的。
+    //   ⚠️ 顺序仍是【members 优先】：成员行才是当日名册的唯一真相（§6），pick 只是补位通道。
+    const n = _num(m ? m.aucPct : p.aucPct);
     p.aucPctText = formatAucPct(n);
     p.aucTone = getAucOpenKind(n) || '';
     // [VR-ACTION 2026-10-02] 顺手把【数值】也落到 pick 上：买点「弱票 → 尾盘买 / 先卖后买」的判据
@@ -1766,22 +1775,24 @@ function _decorateAucBadge(blockObj) {
     p.aucPct = n;
     // [SHARE-RULE 2026-10-03] 同一次反查里把【占比】与【量比方向】也落到 pick 上：
     //   前者是买卖时机的新主判据，后者是它缺数据时的退路。⛔ 都只从 members 取一次（§6 单一真相）。
-    p.aucShare = _num(m ? m.aucShare : null);
-    p.volRatioDir = (m && m.volRatioDir) ? m.volRatioDir : '';
+    p.aucShare = _num(m ? m.aucShare : p.aucShare);
+    p.volRatioDir = (m && m.volRatioDir) ? m.volRatioDir : (p.volRatioDir || '');
     // [DIVE-BUY 2026-10-07 用户口径 · 爱仕达 9/7] 同一次反查里再落两个字段，供【下杀买（竞价异常）】判定：
     //   · volRatioDelta = 今日 vs 上交易日的量比【整数差】——「比上个交易日多 30」这条硬指标要用它；
     //   · aucLimitUp    = 9:25 竞价是不是已经【涨停】（用户口径「超过 7%【没有涨停】」——
     //                     已经涨停了就没有「下杀后再涨停」的空间，本档不成立）。
     //   ⛔ 涨停判定走 limit-up.js 的唯一实现（按代码分板块 10% / 20% / 30%、ST 5%），不另写阈值。
     //   §10：缺数据（含缺代码 ⇒ 按主板兜底）→ false / null ⇒ 本档自然不成立，⛔ 不猜。
-    p.volRatioDelta = _num(m ? m.volRatioDelta : null);
-    p.aucLimitUp = (getAuctionLimitState(n, m ? m.code : '', p.name) === 'up');
+    p.volRatioDelta = _num(m ? m.volRatioDelta : p.volRatioDelta);
     // [BOARD-RISK 2026-10-07 用户口径] 【创业板 / 科创板风险提示】—— 挂在这一次反查里，
     //   ⛔ 不另建一份 members 索引（§6：那只反查表本函数只建一次）。
     //   · 板块走 getBoardKind 的唯一实现（代码前缀表只此一份，§6）；
     //   · 代码缺失 ⇒ BOARD_UNKNOWN ⇒ 空串 ⇒ UI 不渲染（§10 绝不凭股票名猜板块）；
     //   · ⛔ 本字段纯展示，不参与任何选票 / 仓位 / 买卖时机的判断（用户口径「选票逻辑不变」）。
-    p.riskTag = boardRiskTagOf(getBoardKind(m ? m.code : ''));
+    //   ★ off-list 行的 code 不在 members 上 ⇒ 回落到 pick 自带的 code（同一条数据的上游，§6 不外猜）。
+    const codeOf = (m && m.code) ? m.code : (p.code || '');
+    p.aucLimitUp = (getAuctionLimitState(n, codeOf, p.name) === 'up');
+    p.riskTag = boardRiskTagOf(getBoardKind(codeOf));
     p.riskTone = p.riskTag ? BOARD_RISK_TONE : '';
   });
   return blockObj;

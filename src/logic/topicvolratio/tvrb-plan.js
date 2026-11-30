@@ -1515,7 +1515,12 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
       //   （9:26 竞价口径，与第二十九条候补 / 第二题材龙一闸门同一份 `r10Rank926`，§6 不另排一次）。
       //   ⚠️ 只注入 bigOpt ⇒ 第二十九条题材内选票 / 小题材收紧不套本条（各自有既有取票口径）。
       r10Rank926: r10Rank926,
-      r10TopText: r10BaseText
+      r10TopText: r10BaseText,
+      // ★★ [OFFLIST-REAL-DATA 2026-11-30 用户口径「根因2一起改」] 展示日 ——
+      //   供 `_buildBlock` 读「不在当日名单」的 20日涨幅前十候选的【当天竞价事实】
+      //   （竞价涨幅 / 量比 / 占比，与看板、卖点侧同源：market_metrics(scope='auction')）。
+      //   ⛔ 不传 ⇒ 那三项恒为 null（老调用方 / 单测行为不变，§11）。
+      date: String(o.date || '')
     } : null;
     // ★★ [CASE-1123-HAILI 2026-11-26] 记下「本块是不是走第二十九条题材内选票」——
     //   龙位说明的措辞由它决定：该通道按「十日涨幅前十 + 首次/二次在列」选票，⛔ 不是按龙位，

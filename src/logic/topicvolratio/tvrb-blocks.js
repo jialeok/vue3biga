@@ -33,6 +33,18 @@ import { totalDragonLabel } from '../auction/range20-top5-label.js';
 //   与「涨跌停」看板 / 第三十二条龙一跌停同一份 `getAuctionLimitState`（主板 10% / 创业·科创 20% /
 //   北交所 30% / ST 5%，容差 0.15）。⛔ 不在这里手写 -9.9 / -10 之类的阈值。
 import { getAuctionLimitState } from '../auction/limit-up.js';
+// ★★ [OFFLIST-REAL-DATA 2026-11-30 用户口径「根因2一起改，彻底改掉，我只要正确数据」]
+//   「同题材 20日涨幅前十」里【不在当日 9:25 名单】的候选（`inMembers === false`），原来把
+//   竞价涨幅 / 竞价量比 / 竞价占比 硬编码成 null（依据是「不在名单 ⇒ 没有客观数据」）。
+//   该假设是错的：`market_metrics(scope='auction')` 覆盖整个竞价池（07-23 实测 417 行、worker 逐日采集），
+//   不在名单 ≠ 没参与竞价。实证：07-23 星网锐捷（20日涨幅 81.42%、主板第 3）买点侧报「缺当日竞价量」，
+//   而同一份数据在早盘竞价看板同一行的 30天补位行上写着「竞价量 394 / 昨量 21882 / 占比 2%」。
+//   ⇒ 三项改读【与成员行 / 卖点侧 / 看板完全同源】的内存真相（§6 一份数据、铁律 4 两侧同源）：
+//     · 卖点侧 decision-collect#_mkRow 的 `aucShare: getAuctionShare(date, nm)`；
+//     · 成员行 `_dragonCandidates` 的 aucPct/aucVolRatio/aucShare 都是 `_num(...)` 后的数值形态。
+//   ⛔ 十日涨幅〔9:26 口径〕与龙位【仍然没有】：那是「当日名册」的属性，⛔ 绝不拿 20日涨幅冒充。
+import { getAuctionShare } from '../decision/auction-share-read.js';
+import { getStockHistoryValue } from '../../data/watchlist-helpers.js';
 import { pickDivergeFollowers } from '../auction/leader-divergence.js';
 import { RANGE10_BACKUP_RULE_NO } from './range10-backup.js';
 // ★ [AUCTION-YIZI-WAIT 2026-11-12] 竞价一字那只进买点侧时的专用标签
@@ -2407,6 +2419,54 @@ function _judgeBigSecondR10(name, rankMap) {
  * @param {object} [opt]   {order, smallTopic, baseText}（SMALL-TOPIC）+ {topicPool, coreRes, top20Text, topicOwner}（AUTO-PICK-TOP20）
  * @returns {object} 决策看板形状的买点块（+ 本看板自己的几个平铺别名，见返回值末尾）
  */
+/** 三项客观数据的「全缺」常量（每次返回新对象，⛔ 不共享可变引用） */
+function _noOffListFacts() {
+  return { aucPct: null, aucVolRatio: null, aucShare: null };
+}
+
+/**
+ * ★★ [OFFLIST-REAL-DATA 2026-11-30 用户口径「根因2一起改，彻底改掉，没有隐患，我只要正确数据」]
+ *
+ * 读一只【不在当日 9:25 名单】的 20日涨幅前十候选的**当天竞价事实**（竞价涨幅 / 竞价量比 / 竞价占比）。
+ *
+ * ── 为什么必须读，而不是像旧实现那样写死 null ─────────────────────────────────────
+ *   旧实现把两件事混成一件：「量比 / 占比 / 竞价涨幅都没有成员行 ⇒ null」。真实区别是：
+ *     · 「名册属性」= 龙位、十日涨幅〔9:26 口径〕—— 只有当日名单成员才有，**确实没有**；
+ *     · 「当天竞价事实」= 竞价涨幅 / 竞价量比 / 竞价占比 —— 来自 `market_metrics(scope='auction')`，
+ *       它覆盖【整个竞价池】，不在名单 ≠ 没参与竞价。
+ *   07-23 实证：星网锐捷不在当日名单（60 只里没有它），但 metrics 当天有
+ *   竞价量 394 / 昨量 21882 / 量比 4.65 / 竞价涨幅 +1.94%，早盘竞价看板的补位行也照样显示这些数。
+ *   ⇒ 买点侧写「缺当日竞价量 / 缺昨日成交量」= 把有数据说成没抓到（§10 反向违反），
+ *     且与卖点侧 `decision-collect#_mkRow` 的 `getAuctionShare(date, nm)` **不同源**（违反铁律 4：
+ *     买点说缺数据、卖点同一个函数给出 1.8% —— 用户两边都看，只会更困惑）。
+ *
+ * ── 形态与成员行一致（§6 同一份数据、同一种形状）──────────────────────────────────
+ *   成员行走 `_dragonCandidates`：`aucPct/aucVolRatio/aucShare = _num(...)` 后的**数值**。
+ *   这里同样用 `_num` / `getAuctionShare`（后者本身返回数值或 null），⛔ 不返回原始字符串。
+ *
+ * ── §10 红线 ─────────────────────────────────────────────────────────────────────
+ *   缺行 / 空串 / 非数字 ⇒ null（⛔ 绝不 0）；读抛异常 ⇒ 三项全 null 且不外抛（渲染层不受影响）。
+ *   `date` 缺省（老调用方 / 单测）⇒ 三项全 null，与旧实现逐字一致（§11 零行为变化）。
+ *
+ * @param {string} date 展示日 YYYY-MM-DD
+ * @param {string} stockName
+ * @returns {{aucPct:number|null, aucVolRatio:number|null, aucShare:number|null}}
+ */
+function _readOffListFacts(date, stockName) {
+  const d = String(date || '').trim();
+  const nm = String(stockName || '').trim();
+  if (!d || !nm) return _noOffListFacts();
+  try {
+    return {
+      aucPct: _num(getStockHistoryValue(d, nm, 'aucPctChg')),
+      aucVolRatio: _num(getStockHistoryValue(d, nm, 'aucVolRatio')),
+      aucShare: getAuctionShare(d, nm)
+    };
+  } catch (e) {
+    return _noOffListFacts();
+  }
+}
+
 export function _buildBlock(block, dragonMap, tier, pctMap, skipBuyNames, opt) {
   const o = opt || {};
   const avg = avgVolRatioOf(block);
@@ -2456,10 +2516,15 @@ export function _buildBlock(block, dragonMap, tier, pctMap, skipBuyNames, opt) {
       // ⛔ 不在今日题材成员里（不在 9:25 名单，10-30 的九阳股份就是这种）：
       //   · 十日涨幅【只从 9:26 口径那份读】，读不到 ⇒ null（⛔ 绝不拿 20日涨幅去冒充十日涨幅）；
       //   · 龙位同理留空（买点侧名册里没有它）⇒ 行上不显示龙标，改用 20日涨幅名次徽标标识；
-      //   · 量比 / 占比 / 竞价涨幅都没有成员行 ⇒ null（§10 交给视图显示为空，不补 0）。
+      //   · ★★ [OFFLIST-REAL-DATA 2026-11-30] 量比 / 占比 / 竞价涨幅【改为照实读】——
+      //     它们不是「名册属性」而是「当天竞价事实」，`market_metrics(scope='auction')` 覆盖整个
+      //     竞价池（不在名单 ≠ 没参与竞价）。⛔ 旧实现无条件写 null，等于把「有数据」说成「没抓到」
+      //     （§10 反向违反），并导致买点侧与看板 / 卖点侧同一天同一票给出相反说法（铁律 4）。
+      //     `o.date` 缺省（老调用方 / 单测）⇒ 三项仍为 null，逐字零行为变化（§11）。
+      const _offFacts = _readOffListFacts(o.date, h.name);
       return {
         name: h.name, isYizi: h.isYizi, pct: readRangePct(pctMap, h.name),
-        aucPct: null, aucVolRatio: null, aucShare: null,
+        aucPct: _offFacts.aucPct, aucVolRatio: _offFacts.aucVolRatio, aucShare: _offFacts.aucShare,
         code: h.code, rank: null,
         rank20: h.rank20, poolPct: h.pct, inMembers: false,
         suspended: h.suspended
@@ -2557,9 +2622,18 @@ export function _buildBlock(block, dragonMap, tier, pctMap, skipBuyNames, opt) {
       code: c.code || '',
       // 十日涨幅文案：与决策看板同一份格式化函数（§6），模板零计算（§21）
       pctText: formatRangePct(c.pct),
-      // ⚠️ 必须【预置】：decision-rules#_markHold 跑在 _decorateAucBadge 之前，
+      // ★★ [OFFLIST-REAL-DATA 2026-11-30 用户口径「根因2一起改，彻底改掉，我只要正确数据」]
+      //   竞价事实三项必须【同时】透到行上，⛔ 不能只透 aucShare：
+      //     · 成员行走 _decorateAucBadge 回 block.members 反查，透不透都拿得到；
+      //     · off-list 行（同题材 20日涨幅前十、当天不在 9:25 名单）**不在 members 里** ⇒
+      //       反查必然落空 ⇒ 如果这里不透，明明读到的真数据也会在装饰阶段被抹成 null
+      //       （§10 反向违反：把「有数据」说成「没抓到」）。
+      //   ⛔ 缺值统一为 null（不是 undefined）：模板 / 单测 / §10 判据一律按 null 认「没抓到」。
+      // ⚠️ aucShare 还必须【预置】：decision-rules#_markHold 跑在 _decorateAucBadge 之前，
       //   它要靠 p.aucShare 判「先卖后买档」（与决策看板 _buyCandidates → _toPick 同一口径，§6）。
-      aucShare: c.aucShare,
+      aucPct: (c.aucPct === undefined) ? null : c.aucPct,
+      aucVolRatio: (c.aucVolRatio === undefined) ? null : c.aucVolRatio,
+      aucShare: (c.aucShare === undefined) ? null : c.aucShare,
       // ⛔ 见函数头：本看板无仓位口径，留空；昨天买过的会被 _markPrevBought 改写为【持有】
       position: ''
     };
@@ -2568,6 +2642,10 @@ export function _buildBlock(block, dragonMap, tier, pctMap, skipBuyNames, opt) {
     //   ⛔ 它【不是】十日涨幅：别塞进 pctText（那只认 9:26 口径的十日涨幅，口径混用 = 最难查的一类错）。
     if (useTop20) {
       p.rank20 = c.rank20;
+      // ★ [OFFLIST-REAL-DATA 2026-11-30] 这只票【当天在不在 9:25 名单】—— 行上靠它区分
+      //   「名册属性缺失（正常，off-list 本来就没有龙位 / 十日涨幅）」与「竞价事实缺失（异常）」。
+      //   ⛔ 纯标记，不参与任何选票 / 仓位 / 买卖时机判定。缺省（成员 / o.order 通道）⇒ true。
+      p.inMembers = (c.inMembers !== false);
       p.range20Pct = (c.poolPct === null || c.poolPct === undefined) ? null : c.poolPct;
       p.range20Label = c.rank20
         ? ('20日涨幅第 ' + c.rank20 + ' 名' + (p.range20Pct === null ? '' : ' ' + formatRangePct(p.range20Pct)))
@@ -2744,11 +2822,31 @@ export function _buildBlock(block, dragonMap, tier, pctMap, skipBuyNames, opt) {
     // §10：从 20日涨幅榜取来的票如果【不在今日早盘竞价名单】里，它就没有十日涨幅 / 竞价涨幅 /
     //   量比 / 占比 / 龙位这五样（本看板的一切客观数据都来自成员行）。⛔ 不补 0、不拿 20日涨幅顶替，
     //   但必须【说清为什么这一行是空的】，否则用户会以为「数据丢了」。
-    const offList = picked.filter(function(c) { return useTop20 && c.inMembers === false; })
-      .map(function(c) { return c.name; });
-    if (offList.length > 0) {
-      notes.push('ℹ️ ' + offList.join('、') + ' 当日【不在早盘竞价名单】里（它只在 20日涨幅榜内）⇒ ' +
-        '十日涨幅 / 竞价涨幅 / 竞价量比 / 竞价占比 / 龙位 这几列【都没有数据】（§10 不补 0、不拿 20日涨幅冒充）；' +
+    // ★★ [OFFLIST-REAL-DATA 2026-11-30] 说明必须【逐项如实】：
+    //   名册类（龙位 / 十日涨幅〔9:26 口径〕）确实没有；竞价事实（涨幅 / 量比 / 占比）照 metrics 实读，
+    //   有值就把数值写出来，没值才说没抓到。⛔ 旧文案一句「这几列都没有数据」在 07-23 是假话
+    //   （看板同一行明明写着量 394 / 昨量 21882 / 占比 2%），用户当场就发现「提示和我看到的不一样」。
+    const offListCands = picked.filter(function(c) { return useTop20 && c.inMembers === false; });
+    if (offListCands.length > 0) {
+      const _factText = offListCands.map(function(c) {
+        const got = [];
+        const miss = [];
+        if (c.aucPct === null || c.aucPct === undefined) miss.push('竞价涨幅');
+        else got.push('竞价涨幅 ' + _pct2(c.aucPct));
+        if (c.aucVolRatio === null || c.aucVolRatio === undefined) miss.push('竞价量比');
+        else got.push('竞价量比 ' + (Number(c.aucVolRatio)).toFixed(2));
+        if (c.aucShare === null || c.aucShare === undefined) miss.push('竞价占比');
+        else got.push('竞价占比 ' + (Number(c.aucShare)).toFixed(1) + '%');
+        return String(c.name || '').trim() +
+          (got.length > 0 ? '：' + got.join('、') : '') +
+          (miss.length > 0
+            ? (got.length > 0 ? '；' : '：') + miss.join('、') + '【当日确实没抓到】（§10 不补 0）'
+            : '');
+      }).join('；');
+      notes.push('ℹ️ ' + offListCands.map(function(c) { return c.name; }).join('、') +
+        ' 当日【不在早盘竞价名单】里（它只在 20日涨幅榜内）⇒ 龙位、十日涨幅〔9:26 口径〕这两列【本来就没有】' +
+        '（那是「当日名册」的属性，§10 不拿 20日涨幅冒充）；' +
+        '竞价事实照 market_metrics(scope=auction) 实读（与早盘竞价看板、卖点侧同一份数据）——' + _factText + '。' +
         '它进买点侧的唯一依据 = ' + top20Expr + '的名次。');
     }
   } else if (topicTop20 && topicTop20.judge === 'none') {

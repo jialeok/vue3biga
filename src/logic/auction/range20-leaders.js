@@ -42,6 +42,8 @@
 import { ref } from 'vue';
 import { getStockCode } from '../../data/stock-code-map.js';
 import { _getAuctionFormalRowsForDate, _isAuctionWatchlistIndexReady } from '../../data/watchlist-and-metrics.js';
+// ★ [POOL-WINDOW-LOAD 2026-11-30] 候选池窗口的按日补拉入口（复盘窗口外历史日时池恒为空的根因修复）
+import { ensureAuctionDatesLoaded } from './auction-pull-window.js';
 import { fetchDailyPctRange } from '../../data/daily-pct-range.js';
 // [R20-CLOUD 2026-10-20] 与主 toggle 共用同一张结果表（stock_range20_pct）⇒ 谁先算谁落库、另一方 0 请求复用
 import { readRange20Rows, pickUsableRows, upsertRange20Rows } from '../../data/stock-range20-cache.js';
@@ -906,6 +908,24 @@ export async function ensureRange20Leaders(date, opts) {
   //   并写进 `_cache`；此后真·第一（10-19 新华传媒 210.98%）永远进不了池 ⇒ 区块显示的是
   //   「残缺池里的第一」。E2E 实测：同一日期两次会话，一次 候选池=175（正确）、一次 43（错）。
   //   判据：池变大 ⇒ 作废缓存重算。池只会单调增长（索引只加不减）⇒ 必然收敛，不会反复重算。
+  //
+  // ★★ [POOL-WINDOW-LOAD 2026-11-30 用户报障「选股侧和看板股票列表不同步」· 7-23 星网锐捷]
+  //   上面那条只解释了「首屏刚加载时池是残缺的」，还有一种**永久残缺**：
+  //   复盘**窗口外的历史日**时，它的 20 日窗口从来没被拉过（首屏只拉近 30 个自然日 +
+  //   一次更早历史；切老日期只补那一天）⇒ `pool` 恒为空 ⇒ 补位区块「本次不产出」。
+  //   实测 7-23：窗口 06-26~07-23 一天都不在内存，候选池 0；
+  //   星网锐捷 20日涨幅 81.42%（全池第 4、主板第 3、窗口内真名单 10 天）本该被补进看板却没有。
+  //   ⇒ 建池之前先把【候选池窗口】里不在内存的日期按需补拉（幂等 / 单飞 / 每日期只试一次）。
+  //   ⛔ 只补 poolDates，不补 probeDates：腿原料走云端结果表，不需要那 45 天的名单（省 25×2 请求）。
+  const _poolDatesArr = getRange20WindowDates(date, RANGE20_WINDOW_DAYS);
+  const _needLoad = _poolDatesArr.filter(function(d) { return !_isAuctionWatchlistIndexReady(d); });
+  if (_needLoad.length > 0) {
+    try {
+      await ensureAuctionDatesLoaded(_needLoad, { label: '[RANGE20-TOP5] ' + date });
+    } catch (e) {
+      _dbgLog('[RANGE20-TOP5] ' + date + ' 窗口名单补拉异常（按现有内存继续，§10 不伪造成空池）: ' + (e && e.message || e));
+    }
+  }
   const probeRowsByDate = _formalRowsByDate(probeDates);
   // ★★ [POOL-RANGE 2026-11-18 用户口径] 候选【范围】必须等于标签含义：20天补 = 近 20 个交易日名单并集。
   //   用户原话：「有30天补的标签是三十个交易日内的股票吧？不是像20日补的，范围只有20个交易日，这个你要区分？」
