@@ -341,7 +341,9 @@ describe('tvrb · [RULES-BUMP-ALL] 规则升级后历史日也重算', () => {
     //   07-23 星网锐捷 1.80% < 2% ⇒ 尾盘买）⇒ 选股 / 买点结论变 ⇒ 56 → 57
     // ★★ [OFFLIST-REAL-DATA · 卖点侧同一格 2026-11-30] `_buildSellRows` 的 aucPct 也补上现场取
     //   ⇒ 卖点细分提示的分档（深低开 / 小低开 / 小幅高开）用的是它 ⇒ 卖点文案变 ⇒ 57 → 58
-    expect(TVRB_RULES_VERSION).toBe(58);
+    // ★★ [HOLIDAY-CAL 2026-12-01] 补 13 个休市日（含 06-19 端午）⇒ 06-22 前一交易日回到 06-18，
+    //   连板状态从「读不到」变 streak=0（趋势非连板）⇒ 退潮结论变 ⇒ 58 → 59
+    expect(TVRB_RULES_VERSION).toBe(59);
   });
 
   // ★★ [ABN-MAINBOARD-GUARD 2026-11-14] 第三十四条「全场十日涨幅最高票」只认主板。
@@ -487,7 +489,9 @@ describe('tvrb · [RULES-BUMP-ALL] 规则升级后历史日也重算', () => {
     //   ★★ [OFFLIST-REAL-DATA 2026-11-30] off-list 候选的竞价三项改为实读 metrics
     //      （买点时机从「缺数据 ⇒ 回落量比方向」变成「按占比门槛判」）⇒ 56 → 57
     //   ★★ [OFFLIST-REAL-DATA · 卖点侧] `_buildSellRows.aucPct` 同款现场取（卖点细分提示分档要用它）⇒ 57 → 58
-    expect(TVRB_RULES_VERSION).toBe(58);
+    // ★★ [HOLIDAY-CAL 2026-12-01] 补 13 个休市日（含 06-19 端午）⇒ 06-22 前一交易日回到 06-18，
+    //   连板状态从「读不到」变 streak=0（趋势非连板）⇒ 退潮结论变 ⇒ 58 → 59
+    expect(TVRB_RULES_VERSION).toBe(59);
     expect(_swCacheNo(readFileSync('public/sw.js', 'utf8'))).toBeGreaterThanOrEqual(67);
   });
 
