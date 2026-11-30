@@ -49,8 +49,20 @@ import { CONFIG } from '../config.js';
 /** 拉日线时向前多留的自然日（要拿到 baseDate 那根 bar，长假也够） */
 const R30_BAR_BUFFER_DAYS = 20;
 
-/** 单趟最多补多少只（33 只 = 4 批；上限只是防止有人传进来几百只把配额打穿） */
-const R30_MAX_STOCKS = 80;
+/**
+ * 单趟最多补多少只。
+ *
+ * ★ [R30-CAP 2026-11-30 用户报障「30 日涨幅那一列全空」] 80 → 200。
+ *
+ *   🔴 旧值 80 是按「当天名单通常 33 只」估的，但名单实际早已过百：
+ *     11-30 实测 `auction_watchlist` **103 只** ⇒ `need.slice(0, 80)` 把后 23 只**静默丢掉**
+ *     （联域股份 / 荣联科技 / 襄阳轴承… 全都没值），而且被丢的那批永远轮不到下一趟 ——
+ *     下一趟算 `need` 时它们仍然缺，但依然排在 80 之后 ⇒ 天天缺同样那 23 只。
+ *   ⇒ 上限改 200（≈ 20 次同花顺批量请求，仍在单次 invocation 50 次配额内留足余量），
+ *     并且**真的触顶时必须往日志里写清楚丢了几只**（§10 禁止静默）。
+ *   ⚠️ 真要突破 200（名单规模翻倍）时，应该改成「按批分多次 invocation」，⛔ 不建议继续抬这个数。
+ */
+const R30_MAX_STOCKS = 200;
 
 // ⚠️ 单文件打包共作用域 ⇒ 顶层名必须全局唯一（_bundle.mjs 会体检拦截）
 function r30ShiftDays(dateStr, delta) {
@@ -148,7 +160,14 @@ export async function runRange30Fill(env, opts) {
   }
 
   // ④ 批量取日线（10 只/批）→ 逐只套用同一份纯函数
-  const limited = need.slice(0, Math.max(1, Number(o.maxStocks) || R30_MAX_STOCKS));
+  const cap = Math.max(1, Number(o.maxStocks) || R30_MAX_STOCKS);
+  const limited = need.slice(0, cap);
+  // ★ [R30-CAP 2026-11-30] 触顶必须留痕：静默丢票 = 「某些票永远没有 30 日涨幅」且查不出原因。
+  if (need.length > limited.length) {
+    logs.push('[r30-fill] ⚠️ 待补 ' + need.length + ' 只，超过单趟上限 ' + cap +
+      ' ⇒ 本次只补前 ' + limited.length + ' 只，剩 ' + (need.length - limited.length) +
+      ' 只留给下一趟（名单规模已超过上限，需分批）');
+  }
   const codes = [];
   const noCode = [];
   limited.forEach(function (s) {
