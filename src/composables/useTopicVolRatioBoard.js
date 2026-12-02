@@ -317,7 +317,10 @@ import { _isAuctionWatchlistIndexReady } from '../data/watchlist-and-metrics.js'
 //   getCoreTopics() = 核心管理里那张表（用户「我在核心管理里把文化传媒放到 AI应用 那个大类了」）；
 //   getCoreTopicsVersion() = 响应式版本号（云端加载完成 / 用户改完核心词 ⇒ computed 自动重算）。
 //   ⛔ 规则层拿到的永远是「数组」而不是「自己去读表」（§5 Data 层职责）。
-import { getCoreTopics, getCoreTopicsForDate, getCoreTopicsVersion, isCoreTopicsCloudLoaded, getHiddenTopicTokensForDate, getTempCoreWindowsForDate } from '../logic/topic/rules.js';
+import { getCoreTopics, getCoreTopicsForDate, getCoreTopicsVersion, isCoreTopicsCloudLoaded, getHiddenTopicTokensForDate, getTempCoreWindowsForDate, getTopicGroups } from '../logic/topic/rules.js';
+// ★★ [TOPIC-SOURCE 2026-12-03 用户报障] 「数量最多题材」的唯一真相 = 早盘竞价看板题材 toggle 的统计条：
+//   那个统计条就是对 `getTopicGroups(正式名单, 当日)` 的成员数 + 平均竞价量比 ⇒ 这里直接复用同一份分组。
+import { getTodayGroupList } from '../logic/auction/auction-helpers.js';
 // [TEMP-CORE-SCOPE 2026-11-27] 老题材取词后按展示日隔离临时词（题材库并集缓存没有日期维度）
 import { filterHiddenTopicText } from '../logic/topic/temp-core-topic.js';
 // [TEMP-CORE 2026-11-17] 临时核心词：只在输入侧按当日换一张词表（规则 〇·a）
@@ -2507,12 +2510,6 @@ export function useTopicVolRatioBoard() {
       // ★★ [AFTER-FIRST100 2026-12-03 用户口径] 第四十一条要判「昨天是不是【首日】破百」：
       //   需要 T-3（前一交易日的前二日）也 < 80 ⇒ 多取一天计数（同一份 recent_multi_data，⛔ 不新开请求口径）。
       const _ncPrevPrev2 = _ncPrevPrev ? (getPreviousTradingDay(_ncPrevPrev) || '') : '';
-      // ★★ [NEW-CYCLE-CONTINUE 2026-12-03 用户口径] 第四十二/四十三条的窗口阶段：
-      //   用【全表 recent_multi_data】按交易日链扫「最近一次首日破百 → D+2 起 → 某天 <80 结束」，
-      //   ⛔ 不用「今天往前数 3 天」硬猜（跨多次破百会算错）。今天计数没到 ⇒ ok:false（不定稿）。
-      const _ncCountsMap = new Map();
-      Object.keys(_ncRm || {}).forEach(function(k) { _ncCountsMap.set(k, _ncCountOf(k)); });
-      const _ncPhase = resolveNewCyclePhase(_ncCountsMap, d);
       const _ncRm = getRecentMultiData() || {};
       const _ncCountOf = function (dd) {
         const r = dd ? _ncRm[dd] : null;
@@ -2520,6 +2517,39 @@ export function useTopicVolRatioBoard() {
           ? Number(r.shuliang) : NaN;
         return isFinite(n) ? n : null;
       };
+      // ★★ [NEW-CYCLE-CONTINUE 2026-12-03 用户口径] 第四十二/四十三条的窗口阶段：
+      //   用【全表 recent_multi_data】按交易日链扫「最近一次首日破百 → D+2 起 → 某天 <80 结束」，
+      //   ⛔ 不用「今天往前数 3 天」硬猜（跨多次破百会算错）。今天计数没到 ⇒ ok:false（不定稿）。
+      //   🔴 [TDZ-FIX 2026-12-03 用户报障「Cannot access 'gk' before initialization」]
+      //      本段必须放在 `_ncRm` / `_ncCountOf` 的 const 声明【之后】——之前插在前面触发暂时性死区。
+      const _ncCountsMap = new Map();
+      Object.keys(_ncRm).forEach(function(k) { _ncCountsMap.set(k, _ncCountOf(k)); });
+      const _ncPhase = resolveNewCyclePhase(_ncCountsMap, d);
+      // ★★ [TOPIC-SOURCE 2026-12-03 用户报障「题材数量你计算不对吧」] ★★
+      //   第四十 / 四十二 / 四十三条的「数量最多题材」必须和【早盘竞价看板 · 题材 toggle 统计条】同源：
+      //   那个统计条 = `getTopicGroups(当日正式名单, 当日)` 的成员数（核心大类归一，如 12-02 电子/通信/算力 70），
+      //   ⛔ 不是细分题材块（半导体 53 / 通信 11 …）。
+      //   这里直接调同一个函数（§6 单一真相），把「大类 + 成员名」注入规则层。
+      //   取不到（数据没到 / 抛错）⇒ null ⇒ 规则层退回旧口径（§11 零行为变化）。
+      const _ncTopicGroups = (function() {
+        try {
+          const _rows = getTodayGroupList('auction', d) || [];
+          if (!Array.isArray(_rows) || _rows.length === 0) return null;
+          const _gs = getTopicGroups(_rows, d) || [];
+          const _out = [];
+          _gs.forEach(function(g, i) {
+            const tp = String((g && g.topic) || '').trim();
+            const members = (g && Array.isArray(g.stocks) ? g.stocks : [])
+              .map(function(s) { return String((s && s.stock) || '').trim(); })
+              .filter(function(n) { return !!n; });
+            if (!tp || tp === '其它' || members.length === 0) return;
+            _out.push({ topic: tp, count: members.length, order: i, members: members });
+          });
+          return _out.length ? _out : null;
+        } catch (e) {
+          return null;
+        }
+      })();
       const plan = buildTopicVolRatioPlan(rec.topics, rec.dragonMap, {
         date: d,
         // ★★ [TVRB-DATA-GATE] 数据缺失 ⇒ 规则层直接清空买点侧（见 _clearBuySideForDataGate）
@@ -2607,6 +2637,9 @@ export function useTopicVolRatioBoard() {
         //   ⛔ 规则层不自己读表（§5），这里注入；取不到 ⇒ 退化为恒等（§11 零行为变化）。
         // [TEMP-CORE] 规则层拿到的永远是【当日有效】那一份；临时词不生效时是同一个 base 引用（§11）
         coreTopics: getCoreTopicsForDate(d),
+        // ★★ [TOPIC-SOURCE 2026-12-03] 第40 / 42 / 43条的「数量最多题材」= 题材 toggle 统计条口径
+        //   （核心大类分组；12-02 = 电子/通信/算力 70）。null ⇒ 规则层退回细分题材块（§11）。
+        topicGroups: _ncTopicGroups,
         // ★★ [R10-BACKUP 2026-10-24 用户口径] 第二十九条「十日涨幅 · 在列次数候补」的输入：
         //   range10Rows     = 十日涨幅候选池（采集层出口）——**含「20天」补位行**。
         //                     🔴 10-23 事故：漏了补位行（屏幕第 3 行慈文传媒）⇒ 名次整体前移一位

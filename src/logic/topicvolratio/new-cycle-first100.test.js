@@ -271,6 +271,27 @@ describe('第40条 · _applyNewCycleFirst100 接线', function() {
     expect(out.newCycleBuy.picks[0].actionNote).toMatch(/候选 1 只|第 1 名/);
   });
 
+  it('题材数量按「题材 toggle 统计条」同源：核心大类 70 跨细分块取候选', function() {
+    const out = buildOut();
+    const list2 = [
+      topicBlock('半导体', 1, [mem('甲', { pct: 30 }), mem('丙', { pct: 40 })]),
+      topicBlock('通信', 2, [mem('丁', { pct: 50 })])
+    ];
+    const res = _applyNewCycleFirst100(out, {
+      counts: { todayCount: 103, prevCount: 60, prev2Count: 51 },
+      streakByName: new Map([['甲', { streak: 2 }], ['丙', { streak: 3 }], ['丁', { streak: 2 }]]),
+      pctMap: null,
+      topicGroups: [
+        { topic: '半导体', count: 53, order: 1, members: ['甲', '丙'] },
+        { topic: '电子/通信/算力', count: 70, order: 0, members: ['甲', '丙', '丁'] }
+      ]
+    }, list2, { dragonMap: new Map() });
+    // 细分块口径会选「半导体(53)」只剩甲/丙；toggle 口径选「电子/通信/算力(70)」⇒ 丁也进池
+    expect(res.topic).toBe('电子/通信/算力');
+    expect(res.count).toBe(70);
+    expect(out.newCycle.picks.map(function(p) { return p.name; })).toEqual(['丁', '丙']);
+  });
+
   it('不命中（06-16 的 89）⇒ 零改动', function() {
     const out = buildOut();
     const before = JSON.stringify(out.blocks[0].picks);

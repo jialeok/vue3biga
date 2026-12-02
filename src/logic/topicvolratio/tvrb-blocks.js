@@ -1168,6 +1168,79 @@ export function _buildNewCycleBuyBlock(rows, list, fOpts, meta) {
 }
 
 /**
+ * ★★ [TOPIC-SOURCE 2026-12-03 用户报障「题材数量你计算不对吧」] ★★
+ *   第四十 / 四十二 / 四十三条的「数量最多题材」必须与【早盘竞价看板 · 题材 toggle 统计条的数量】同源。
+ *
+ * 用户原话：「打开早盘竞价看板，单独打开题材 toggle，里面不是有很多题材分类吗？都是不重复的，
+ *   每个题材上面还有一栏统计条，上面写有题材平均量比，数量等，那个数量就是题材的总数量啊。
+ *   我是根据这个来判断题材数量的……12月2日，数量最多的是电子通信算力啊 70 只，
+ *   你那个最多的半导体 53 只，我不知道从哪里来的」。
+ *
+ * 🔴 旧实现读的是 `list`（= collectDecisionTopics 的细分题材块：半导体 53 / 通信 11 / …），
+ *   那是「题材库细分串」分组；而 toggle 统计条是【核心大类】分组（core_topics 归一：
+ *   半导体 + 通信 + 消费电子 … ⇒ 电子/通信/算力 70）⇒ 两个口径对不上，选出来的题材必然不同。
+ * ⇒ 组合式把 toggle 那一份分组（`getTopicGroups(getTodayGroupList(d), d)`，✅ 与屏幕同一函数）
+ *   作为 `opts.topicGroups` 注入；得分最高的大类即本条要买的题材。
+ * ⚠️ 没注入（旧调用方 / 单测夹具）⇒ 退回按 `list` 细分题材块，§11 零行为变化。
+ *
+ * @param {Array} list 细分题材块（成员含 name / isYizi / code / pct / aucPct …）
+ * @param {object} o 规则入参（读 o.topicGroups）
+ * @returns {{topic:string, count:number|null, members:Array}|null}
+ */
+function _pickTopicGroup(list, o) {
+  const tg = (o && Array.isArray(o.topicGroups)) ? o.topicGroups : null;
+  const blocks = (Array.isArray(list) ? list : []).filter(function(t) {
+    return t && t.topic && Array.isArray(t.members) && t.members.length > 0;
+  });
+  if (tg && tg.length > 0) {
+    // ① 与 toggle 同源：核心大类分组，数量 = 该组正式名单股票数
+    let best = null;
+    tg.forEach(function(g) {
+      if (!g || !g.topic || !Array.isArray(g.members) || g.members.length === 0) return;
+      const c = _num(g.count);
+      if (c === null) return;
+      if (!best) { best = g; return; }
+      const bc = _num(best.count);
+      if (c > bc) { best = g; return; }
+      if (c === bc) {
+        const oa = _num(g.order); const ob = _num(best.order);
+        if ((oa === null ? 9999 : oa) < (ob === null ? 9999 : ob)) best = g;
+      }
+    });
+    if (!best) return null;
+    // ② 大类成员名 → 细分题材块里的原始成员（保留 code / isYizi / pct 等判定字段）
+    const byName = new Map();
+    blocks.forEach(function(b) {
+      b.members.forEach(function(m) {
+        const nm = String((m && m.name) || '').trim();
+        if (nm && !byName.has(nm)) byName.set(nm, m);
+      });
+    });
+    const members = [];
+    best.members.forEach(function(n) {
+      const nm = String(n || '').trim();
+      const m = nm ? byName.get(nm) : null;
+      if (m) members.push(m);
+    });
+    if (members.length === 0) return null;
+    return { topic: String(best.topic || ''), count: _num(best.count), members: members };
+  }
+  // ③ 旧口径（未注入 topicGroups）：细分题材块里数量最多者
+  let block = null;
+  blocks.forEach(function(b) {
+    const c = _num(b.count);
+    if (c === null) return;
+    if (!block) { block = b; return; }
+    const cur = _num(block.count);
+    if (c > cur) { block = b; return; }
+    if (c === cur && _num(b.rank) !== null && _num(block.rank) !== null &&
+        _num(b.rank) < _num(block.rank)) block = b;
+  });
+  if (!block) return null;
+  return { topic: String(block.topic || ''), count: _num(block.count), members: block.members };
+}
+
+/**
  * ★★ [NEW-CYCLE 2026-12-02 用户口径，逐字] ★★
  *   第四十条【首日破百 · 新周期】· 买点侧收口（最高优先级）。
  *
@@ -1227,18 +1300,8 @@ export function _applyNewCycleFirst100(out, opts, list, fOpts) {
     return res;
   }
 
-  // ① 数量最多的题材（并列取 rank 靠前者）
-  let topicBlock = null;
-  (Array.isArray(list) ? list : []).forEach(function(b) {
-    if (!b || !b.topic || !Array.isArray(b.members) || b.members.length === 0) return;
-    const c = _num(b.count);
-    if (c === null) return;
-    if (!topicBlock) { topicBlock = b; return; }
-    const cur = _num(topicBlock.count);
-    if (c > cur) { topicBlock = b; return; }
-    if (c === cur && _num(b.rank) !== null && _num(topicBlock.rank) !== null &&
-        _num(b.rank) < _num(topicBlock.rank)) topicBlock = b;
-  });
+  // ① 数量最多的题材（★ 与题材 toggle 统计条同源：核心大类分组；未注入 ⇒ 细分题材块）
+  const topicBlock = _pickTopicGroup(list, o);
 
   res.hit = true;
   if (!topicBlock) {
@@ -1292,7 +1355,14 @@ export function _applyNewCycleFirst100(out, opts, list, fOpts) {
   const _pctTxt = function(v) { return isFinite(Number(v)) ? Number(v).toFixed(2) + '%' : '—'; };
   const _calcBasis = usedClose ? '收盘口径' : '9:26 竞价口径';
   const _calcBasisNote = usedClose ? '；竞价口径未就绪' : '';
-  const _rankTopics = (Array.isArray(list) ? list : []).filter(function(t) {
+  // ★ 说明区的「题材排名」必须与选票用同一份分组（toggle 统计条口径）：
+  //   注入了 topicGroups ⇒ 用核心大类；否则退回细分题材块（与旧文案一致，§11）。
+  const _rankSrc = (Array.isArray(o.topicGroups) && o.topicGroups.length > 0)
+    ? o.topicGroups.filter(function(t) {
+        return t && t.topic && Array.isArray(t.members) && t.members.length > 0 && _num(t.count) !== null;
+      }).map(function(t) { return { topic: t.topic, count: t.count, rank: t.order }; })
+    : list;
+  const _rankTopics = (Array.isArray(_rankSrc) ? _rankSrc : []).filter(function(t) {
     return t && t.topic && Array.isArray(t.members) && t.members.length > 0 && _num(t.count) !== null;
   }).slice().sort(function(a, b) {
     const d = _num(b.count) - _num(a.count);
@@ -1507,21 +1577,13 @@ export function _applyNewCycleContinue(out, opts, list, fOpts) {
   }
   if (ph.phase !== 'continue') return res;
 
-  // ① 数量最多的题材（并列按 rank）
-  const topics = (Array.isArray(list) ? list : []).filter(function(t) {
-    return t && t.topic && Array.isArray(t.members) && t.members.length > 0 && _num(t.count) !== null;
-  }).sort(function(a, b) {
-    const d = _num(b.count) - _num(a.count);
-    if (d !== 0) return d;
-    const ra = _num(a.rank); const rb = _num(b.rank);
-    return (ra === null ? 999 : ra) - (rb === null ? 999 : rb);
-  });
-  if (topics.length === 0) {
+  // ① 数量最多的题材（★ 与题材 toggle 统计条同源：核心大类分组；未注入 ⇒ 细分题材块）
+  const topicBlock = _pickTopicGroup(list, o);
+  if (!topicBlock) {
     out.notes.push('⚠️【第' + NEW_CYCLE_CONTINUE_RULE_NO + '/' + NEW_CYCLE_WINDOW_RULE_NO +
       '条】没有可用的题材块 ⇒ 判不出，今天不接管。');
     return res;
   }
-  const topicBlock = topics[0];
   res.topic = String(topicBlock.topic || '');
   res.count = _num(topicBlock.count);
   res.ruleNo = (ph.dayIndex === 2) ? NEW_CYCLE_CONTINUE_RULE_NO : NEW_CYCLE_WINDOW_RULE_NO;

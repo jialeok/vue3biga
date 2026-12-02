@@ -2921,7 +2921,10 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
     _applyNewCycleFirst100(out, {
       counts: _nc,
       streakByName: (o.streakByName instanceof Map) ? o.streakByName : null,
-      pctMap: buyPctMap
+      pctMap: buyPctMap,
+      // ★★ [TOPIC-SOURCE 2026-12-03 用户报障] 「数量最多题材」与题材 toggle 统计条同源
+      //   （核心大类：12-02 电子/通信/算力 70，而不是细分「半导体 53」）。缺省 ⇒ 旧口径（§11）。
+      topicGroups: Array.isArray(o.topicGroups) ? o.topicGroups : null
     }, list, fOpts);
 
     // ★★ [AFTER-FIRST100 2026-12-03 用户口径] 第四十一条【首日破百次日 · 全场空仓】：
@@ -2938,7 +2941,9 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
       phase: (o.newCyclePhase && typeof o.newCyclePhase === 'object') ? o.newCyclePhase : null,
       streakByName: (o.streakByName instanceof Map) ? o.streakByName : null,
       pctMap: buyPctMap,
-      range20Rank: (o.range20Rank instanceof Map) ? o.range20Rank : null
+      range20Rank: (o.range20Rank instanceof Map) ? o.range20Rank : null,
+      // ★★ [TOPIC-SOURCE 2026-12-03 用户报障] 同第四十条：按题材 toggle 的核心大类分组选题材
+      topicGroups: Array.isArray(o.topicGroups) ? o.topicGroups : null
     }, list, fOpts);
   }
 

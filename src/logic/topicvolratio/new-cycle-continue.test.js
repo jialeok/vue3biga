@@ -173,6 +173,36 @@ describe('第42/43条 · 接管与灰化', function() {
     expect(out.notes.join(' ')).toContain('新周期延续');
   });
 
+  it('题材数量按「题材 toggle 统计条」同源：核心大类 电子/通信/算力 70，而不是细分 半导体 53', function() {
+    const out = buildOut();
+    // 细分题材块（旧口径会选中的那份）：半导体 53
+    const list2 = [
+      { topic: '半导体', count: 53, rank: 1, members: [
+        { name: '盛剑科技', code: '603988' }, { name: '先导基电', code: '600641' },
+        { name: '华胜天成', code: '600410' }] },
+      { topic: '通信', count: 11, rank: 2, members: [{ name: '证通电子', code: '002197' }] }
+    ];
+    // toggle 统计条的核心大类分组：电子/通信/算力 = 70 只（成员可跨多个细分题材块）
+    const topicGroups = [
+      { topic: '半导体', count: 53, order: 1, members: ['盛剑科技', '先导基电', '华胜天成'] },
+      { topic: '电子/通信/算力', count: 70, order: 0, members: ['盛剑科技', '先导基电', '华胜天成', '证通电子'] }
+    ];
+    const r = _applyNewCycleContinue(out, Object.assign({}, opts, {
+      topicGroups: topicGroups,
+      streakByName: new Map([['证通电子', { streak: 5 }], ['先导基电', { streak: 3 }]]),
+      range20Rank: new Map([
+        ['华胜天成', { pct: 115.15, rank: 2 }],
+        ['盛剑科技', { pct: 101.21, rank: 4 }],
+        ['证通电子', { pct: 70.09, rank: 14 }],
+        ['先导基电', { pct: 35.08, rank: 46 }]
+      ])
+    }), list2, {});
+    expect(r.topic).toBe('电子/通信/算力');
+    expect(r.count).toBe(70);
+    // 总龙 = 华胜天成（20日第2）；连板最高 = 证通电子（5板）
+    expect(out.newCycleBuy.picks.map(function(p) { return p.name; })).toEqual(['华胜天成', '证通电子']);
+  });
+
   it('D+3 用第43条编号', function() {
     const out = buildOut();
     const r = _applyNewCycleContinue(out, Object.assign({}, opts, {
