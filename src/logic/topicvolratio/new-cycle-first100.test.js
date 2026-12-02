@@ -74,19 +74,22 @@ describe('第40条 · judgeNewCycleTrigger', function() {
 
 // ── 选票 ──────────────────────────────────────────────────────────────────────────────
 describe('第40条 · pickNewCycleStocks', function() {
+  // ★ 板数 = 昨天收盘口径的连板标签（题材 toggle 同源）：2 = 昨天二板，3 = 昨天三板
   const streaks = new Map([
-    ['甲', { streak: 1 }],   // 今天二板
-    ['乙', { streak: 1 }],   // 今天二板（一字，应剔除）
-    ['丙', { streak: 2 }],   // 今天三板
-    ['丁', { streak: 2 }],   // 今天三板（创业板，应剔除）
-    ['戊', { streak: 3 }]    // 四板，不在本档
+    ['甲', { streak: 2 }],   // 昨天二板
+    ['乙', { streak: 2 }],   // 昨天二板（一字，应剔除）
+    ['丙', { streak: 3 }],   // 昨天三板
+    ['丁', { streak: 3 }],   // 昨天三板（创业板，应剔除）
+    ['戊', { streak: 4 }],   // 昨天四板，不在本档
+    ['己', { streak: 1 }]    // 昨天首板，不在本档（不是「今天二板」）
   ]);
   const members = [
     mem('甲', { pct: 30 }),
     mem('乙', { pct: 50, isYizi: true }),
     mem('丙', { pct: 40 }),
     mem('丁', { pct: 60, code: '300001' }),
-    mem('戊', { pct: 80 })
+    mem('戊', { pct: 80 }),
+    mem('己', { pct: 90 })
   ];
   const opts = {
     members: members,
@@ -95,13 +98,28 @@ describe('第40条 · pickNewCycleStocks', function() {
     mainBoardOf: function(code) { return String(code).indexOf('300') !== 0; }
   };
 
-  it('二板 / 三板各一只：排除一字与非主板，取 10日涨幅最高', function() {
+  it('二板 / 三板按昨天收盘标签：排除一字与非主板，取 10日涨幅最高', function() {
     const r = pickNewCycleStocks(opts);
     expect(r.missing).toEqual([]);
-    expect(r.twoBoard.name).toBe('甲');     // 乙是一字被剔除
+    expect(r.twoBoard.name).toBe('甲');     // 昨天二板；乙是一字被剔除
     expect(r.twoBoard.board).toBe(2);
-    expect(r.threeBoard.name).toBe('丙');   // 丁是创业板被剔除
+    expect(r.threeBoard.name).toBe('丙');   // 昨天三板；丁是创业板被剔除
     expect(r.threeBoard.board).toBe(3);
+    // 昨天首板（己，pct 最高）和昨天四板（戊）都不进池
+    expect(r.twoBoard.name).not.toBe('己');
+    expect(r.threeBoard.name).not.toBe('戊');
+  });
+
+  it('11-30 熊案例：中电鑫龙=昨天二板、宏达高科=昨天三板 ⇒ 两只都选中', function() {
+    const r = pickNewCycleStocks({
+      members: [mem('中电鑫龙', { pct: 22.5 }), mem('宏达高科', { pct: 31.8 })],
+      streakOf: function(n) { return n === '中电鑫龙' ? 2 : (n === '宏达高科' ? 3 : null); },
+      pctOf: function(n, m) { return { pct: m.pct, basis: 'auction' }; },
+      mainBoardOf: function() { return true; }
+    });
+    expect(r.twoBoard.name).toBe('中电鑫龙');
+    expect(r.threeBoard.name).toBe('宏达高科');
+    expect(r.twoBoard.basis).toBe('auction');
   });
 
   it('缺二板 ⇒ missing = [二板]', function() {
@@ -181,7 +199,7 @@ describe('第40条 · _applyNewCycleFirst100 接线', function() {
     mem('甲', { pct: 30 }),
     mem('丙', { pct: 40 })
   ])];
-  const streakByName = new Map([['甲', { streak: 1 }], ['丙', { streak: 2 }]]);
+  const streakByName = new Map([['甲', { streak: 2 }], ['丙', { streak: 3 }]]);
 
   it('命中：只留 2 只 + 续命；其它全部灰化 / 让路；标语关闭', function() {
     const out = buildOut();
@@ -242,7 +260,7 @@ describe('第40条 · _applyNewCycleFirst100 接线', function() {
     const list2 = [topicBlock('工业4.0', 1, [mem('甲', { pct: 30 })])];
     const res = _applyNewCycleFirst100(out, {
       counts: { todayCount: 103, prevCount: 60, prev2Count: 51 },
-      streakByName: new Map([['甲', { streak: 1 }]])
+      streakByName: new Map([['甲', { streak: 2 }]])
     }, list2, { dragonMap: new Map() });
     expect(res.hit).toBe(true);
     expect(out.newCycleBuy).toBeNull();

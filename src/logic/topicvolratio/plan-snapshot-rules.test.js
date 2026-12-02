@@ -344,7 +344,8 @@ describe('tvrb · [RULES-BUMP-ALL] 规则升级后历史日也重算', () => {
     // ★★ [HOLIDAY-CAL 2026-12-01] 补 13 个休市日（含 06-19 端午）⇒ 06-22 前一交易日回到 06-18，
     //   连板状态从「读不到」变 streak=0（趋势非连板）⇒ 退潮结论变 ⇒ 58 → 59
     // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条【首日破百 · 新周期】⇒ 59 → 60
-    expect(TVRB_RULES_VERSION).toBe(60);
+    // ★★ [NEW-CYCLE-FIX 2026-12-02 用户纠正] 板数改为「昨天收盘口径的二板/三板」⇒ 60 → 61
+    expect(TVRB_RULES_VERSION).toBe(61);
   });
 
   // ★★ [ABN-MAINBOARD-GUARD 2026-11-14] 第三十四条「全场十日涨幅最高票」只认主板。
@@ -493,7 +494,8 @@ describe('tvrb · [RULES-BUMP-ALL] 规则升级后历史日也重算', () => {
     // ★★ [HOLIDAY-CAL 2026-12-01] 补 13 个休市日（含 06-19 端午）⇒ 06-22 前一交易日回到 06-18，
     //   连板状态从「读不到」变 streak=0（趋势非连板）⇒ 退潮结论变 ⇒ 58 → 59
     // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条【首日破百 · 新周期】⇒ 59 → 60
-    expect(TVRB_RULES_VERSION).toBe(60);
+    // ★★ [NEW-CYCLE-FIX 2026-12-02 用户纠正] 板数改为「昨天收盘口径的二板/三板」⇒ 60 → 61
+    expect(TVRB_RULES_VERSION).toBe(61);
     expect(_swCacheNo(readFileSync('public/sw.js', 'utf8'))).toBeGreaterThanOrEqual(67);
   });
 

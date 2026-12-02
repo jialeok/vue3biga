@@ -18,8 +18,15 @@
 // 选票（在数量最多的题材成员里）：
 //   · 只主板；
 //   · 排除竞价一字（一字买不进）；
-//   · 二板档 = 昨天收盘 1 连板（今天二板），三板档 = 昨天收盘 2 连板（今天三板）；
-//   · 每档按 10 日涨幅降序取第 1 只；
+//   · ★★ 板数 = 【昨天收盘口径的连板标签】（与题材 toggle 上标的「首板 / 二板 / 三板」同源）：
+//       昨天二板（T-1 收盘 2 连板）⇒ 二板档；昨天三板（T-1 收盘 3 连板）⇒ 三板档。
+//     ⛔ 不是「今天收盘后的板数」，也⛔ 不是「昨天首板 → 今天二板」的换算。
+//     ★ 用户 2026-12-02 纠正原话：「我都是按照昨天的收盘口径找连板……就是昨天的二板或者三板，
+//       不是当天11月30日的收盘口径。宏达高科……这个是当天的收盘口径……昨天的收盘口径宏达高科不是
+//       三板吗？中电鑫龙不是二板吗？……我都说在题材 toggle 那里，人家都标的很清楚了，
+//       就是标签上标有二板，三板趋势，首板等，是按昨天收盘口径标的。」
+//       例（11-30 选票）：中电鑫龙 = 昨天二板 ⇒ 二板档；宏达高科 = 昨天三板 ⇒ 三板档。
+//   · 每档按 10 日涨幅【选票当天的 9:26 竞价口径】降序取第 1 只（收盘了就不再选票）；
 //   · 两档任一凑不出 ⇒ 当天不出票（用户「没有二板或者三板就是当天不出票」）。
 //
 // ⛔ 本模块不取数、不写文案（取数在组合式，文案在 tvrb-blocks.js）。
@@ -65,7 +72,7 @@ export function judgeNewCycleTrigger(o) {
  *
  * @param {object} o
  * @param {Array<object>} o.members 题材成员（含 name / code / isYizi / pct）
- * @param {(name:string)=>number|null} o.streakOf 昨天收盘连板数（1 = 首板，2 = 二板…）
+ * @param {(name:string)=>number|null} o.streakOf 昨天收盘连板数（2 = 昨天二板，3 = 昨天三板…）
  * @param {(name:string, member:object)=>{pct:number|null, basis:string}} o.pctOf
  *        10 日涨幅；basis = 'auction'（9:26 竞价口径）/ 'close'（收盘口径，退路）
  * @param {(code:string, name:string)=>boolean} [o.mainBoardOf] 主板判据（缺省 ⇒ 全部视为主板）
@@ -91,19 +98,19 @@ export function pickNewCycleStocks(o) {
     if (!mainBoardOf(code, name)) return;                // 只主板
     const st = _num(streakOf(name));
     if (st === null) return;                             // 判不出连板 ⇒ 不猜
-    if (st !== 1 && st !== 2) return;                    // 只要今天二板 / 三板
+    if (st !== 2 && st !== 3) return;                    // 只要【昨天二板】/【昨天三板】（题材 toggle 标签口径）
     const p = pctOf(name, m) || {};
     const pct = _num(p.pct);
     if (pct === null) return;                            // 10 日涨幅缺失 ⇒ 排序无依据，不选
     const row = {
       name: name,
       code: code,
-      board: st + 1,                                     // 昨 1 板 → 今天二板；昨 2 板 → 今天三板
+      board: st,                                         // ★ 昨天收盘标签：2 = 二板档，3 = 三板档
       streak: st,
       pct: pct,
       basis: String(p.basis || 'close')
     };
-    (st === 1 ? pool2 : pool3).push(row);
+    (st === 2 ? pool2 : pool3).push(row);
   });
 
   const byPctDesc = function (a, b) {
