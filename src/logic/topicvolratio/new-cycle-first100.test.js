@@ -292,4 +292,55 @@ describe('第40条 · _applyNewCycleFirst100 接线', function() {
     expect(NO_BUY_ACTION_TAGS.indexOf(NEW_CYCLE_GRAY_TAG) >= 0).toBe(true);
     expect(NO_BUY_ACTION_TAGS.indexOf(NEW_CYCLE_BUY_TAG)).toBe(-1);
   });
+
+  // ★★ [NEW-CYCLE-KEY 2026-12-02 用户报障「11-30 还是老结果」] 🔴 接线契约回归：
+  //   组合式注入的是 `newCycleCounts: {today, prev, prev2}`，判定层契约是 `{todayCount...}`。
+  //   第一次上线时两处键名没对上 ⇒ 触发判定恒 undefined ⇒ 第四十条从未生效。
+  //   本用例用**组合式的原始键名**走完整 `buildTopicVolRatioPlan`，锁死这条接线。
+  it('★ 组合式原始键名 {today,prev,prev2} 必须能接管（11-30 真实数据回放）', async function() {
+    const { buildTopicVolRatioPlan } = await import('./topic-vol-ratio-rules.js');
+    const members = [
+      mem('中电鑫龙', { code: '002298', pct: 14.94 }),
+      mem('宏达高科', { code: '002144', pct: 31.85 }),
+      mem('普通票', { code: '600001', pct: 60 })
+    ];
+    const list = [
+      topicBlock('机器人', 1, members),
+      topicBlock('大消费', 2, [
+        mem('九阳股份', { code: '600002', pct: 20 }),
+        mem('杭州解百', { code: '600003', pct: 12 })
+      ])
+    ];
+    // 龙位表要覆盖两个题材的全部成员，否则没有龙位的灰化块会被规则层直接丢弃（不是本用例要测的）
+    const dm = new Map();
+    [['机器人', members], ['大消费', list[1].members]].forEach(function(pair) {
+      pair[1].forEach(function(m, i) {
+        dm.set(m.name, { rank: i + 1, topic: pair[0], groupSize: pair[1].length, pct: m.pct });
+      });
+    });
+    const plan = buildTopicVolRatioPlan(list, dm, {
+      date: '2026-11-30',
+      // ⛔ 就是组合式在 useTopicVolRatioBoard 里注入的那一份（键名一个字都不能改）
+      newCycleCounts: { today: 103, prev: 60, prev2: 51 },
+      streakByName: new Map([
+        ['中电鑫龙', { streak: 2, label: '二板' }],
+        ['宏达高科', { streak: 3, label: '三板' }],
+        // 昨天首板不占档（否则它会以更高的 10日涨幅抢走二板档，夹具就测不到目标了）
+        ['普通票', { streak: 1, label: '首板' }]
+      ])
+    });
+    expect(plan.newCycle && plan.newCycle.ok).toBe(true);
+    expect(plan.newCycle.hit).toBe(true);
+    expect(plan.newCycle.today).toBe(103);
+    expect(plan.newCycleBuy).toBeTruthy();
+    expect(plan.newCycleBuy.picks.map(function(p) { return p.name; })).toEqual(['中电鑫龙', '宏达高科']);
+    expect(Array.from(plan.buyNames).sort()).toEqual(['中电鑫龙', '宏达高科']);
+    // 旧规则（大消费）必须让路：要么不出块，要么块内动作已被灰化改写（⛔ 不许还是「可以买」）
+    (plan.blocks || []).forEach(function(b) {
+      (b.picks || []).forEach(function(p) {
+        if (p && p.name === '九阳股份') expect(p.buyActionTag).toBe(NEW_CYCLE_GRAY_TAG);
+      });
+    });
+    expect(plan.pickCount).toBe(2);
+  });
 });

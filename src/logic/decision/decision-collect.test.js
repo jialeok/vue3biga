@@ -6,6 +6,7 @@
 //   两种都不会报错，只会静默少一枚标签，所以必须钉死。
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { suspendEntriesOf, ebbCtxOf, nonFirstDaySuspendNames } from './decision-collect.js';
 import { ensureSuspendSet, suspendState } from '../auction/suspend.js';
 import { state } from '../app-state.js';
@@ -589,5 +590,16 @@ describe('decision-collect · ★★ SUSPEND-PENDING：今天判定未就绪时�
     state._auctionMemCache[HIST] = [{ stock: '新华传媒', volume: '0' }];
     // 历史日：新华传媒 昨天(=HIST 自己当 prevDate 时)在、今天(=HIST)量 0 ⇒ 两天都停 ⇒ 进名单（原路径）
     expect(nonFirstDaySuspendNames(rows, HIST, HIST).has('新华传媒')).toBe(true);
+  });
+});
+
+describe('★ NEW-CYCLE 接线：collectDecisionTopics 必须透出 streakMap', () => {
+  // 🔴 2026-12-02 事故：streakMap 只挂在 ebbCtx 里（20 日榜未就绪时整块缺失），
+  //    出口白名单又不带 ⇒ 第四十条选票恒「凑不出」。
+  //    单测很难造出完整云端夹具，故用静态契约钉死这两处（与 range30Top 那条事故同一类）。
+  it('白名单必须含 streakMap，且 dragonRankOnly 出口要独立给', () => {
+    const src = readFileSync(new URL('./decision-collect.js', import.meta.url), 'utf8');
+    expect(src).toContain('streakMap: rec.streakMap');
+    expect(src).toContain('out.streakMap =');
   });
 });

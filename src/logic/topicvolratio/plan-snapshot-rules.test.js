@@ -369,7 +369,8 @@ describe('tvrb · [RULES-BUMP-ALL] 规则升级后历史日也重算', () => {
     // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条【首日破百 · 新周期】⇒ 59 → 60
     // ★★ [NEW-CYCLE-FIX 2026-12-02 用户纠正] 板数改为「昨天收盘口径的二板/三板」⇒ 60 → 61
     // ★★ [NEW-CYCLE-PENDING 2026-12-02 用户报障] 加输入门控 + 存档完整性 ⇒ 61 → 62
-    expect(TVRB_RULES_VERSION).toBe(62);
+    // ★★ [NEW-CYCLE-KEY 2026-12-02] 修键名 / streakMap 透出 ⇒ 62 → 63
+    expect(TVRB_RULES_VERSION).toBe(63);
   });
 
   // ★★ [ABN-MAINBOARD-GUARD 2026-11-14] 第三十四条「全场十日涨幅最高票」只认主板。
@@ -520,7 +521,8 @@ describe('tvrb · [RULES-BUMP-ALL] 规则升级后历史日也重算', () => {
     // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条【首日破百 · 新周期】⇒ 59 → 60
     // ★★ [NEW-CYCLE-FIX 2026-12-02 用户纠正] 板数改为「昨天收盘口径的二板/三板」⇒ 60 → 61
     // ★★ [NEW-CYCLE-PENDING 2026-12-02 用户报障] 加输入门控 + 存档完整性 ⇒ 61 → 62
-    expect(TVRB_RULES_VERSION).toBe(62);
+    // ★★ [NEW-CYCLE-KEY 2026-12-02] 修键名 / streakMap 透出 ⇒ 62 → 63
+    expect(TVRB_RULES_VERSION).toBe(63);
     expect(_swCacheNo(readFileSync('public/sw.js', 'utf8'))).toBeGreaterThanOrEqual(67);
   });
 

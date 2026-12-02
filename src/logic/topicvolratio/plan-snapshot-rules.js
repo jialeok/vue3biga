@@ -486,7 +486,10 @@
 // ★★ [NEW-CYCLE-PENDING 2026-12-02 用户报障「11-30 还是老结果」] 第四十条输入未到齐时
 //   定稿/存档会把「判不出」冻死 ⇒ 加 pending 门控 + 存档完整性判据 + 不入库残缺结论。
 //   61 → 62：所有旧存档（没有 newCycle 事实）必须重算一次。
-export const TVRB_RULES_VERSION = 62;
+// ★★ [NEW-CYCLE-KEY 2026-12-02 用户报障「还是一样」] 键名不匹配（today vs todayCount）+
+//   连板事实没透出（streakMap 只在 ebbCtx / 白名单漏字段）⇒ 第四十条即使规则版本对了也出不了票。
+//   62 → 63：强制所有已按 62 算过的存档再重算一次。
+export const TVRB_RULES_VERSION = 63;
 
 /**
  * 输入完整性指纹版本。新增 / 删除「完整性判据」时 +1 ⇒ 所有存档按新判据重算一次。

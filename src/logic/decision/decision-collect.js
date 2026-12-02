@@ -1683,6 +1683,13 @@ export function collectDecisionData(date, opts) {
         opts && opts.prevRangeMap, rangeMap, prevDate, opts && opts.range20Top,
         opts && opts.range20Wide, opts && opts.range20Top10, opts && opts.range30Top,
         opts && opts.range20DisplayTop, opts && opts.aucPctByName);
+      // ★★ [NEW-CYCLE 2026-12-02 用户报障「11-30 新周期两只不出现」] 连板事实必须【独立于退潮上下文】：
+      //   `_ebbCtxOf` 在 20 日榜为空时会提前返回，那份对象里没有 `streakMap` ⇒
+      //   第四十条若从这里拿板数，就会在「20日榜还没就绪」的早晨永远选不出票。
+      //   ebbCtx 已带 ⇒ 直接复用（同一份，§6）；没带 ⇒ 用同一函数补算一次（仅这一种降级路径）。
+      out.streakMap = (out.ebbCtx && out.ebbCtx.streakMap) || (function() {
+        try { return buildLimitStreakMapForDate(date); } catch (e) { return null; }
+      })();
     }
     // ★★ [SUSPEND-NOBUY 2026-10-14 用户口径] 买点侧「买不进名单」= 连续停牌第 2 天及以上的票。
     //   放在本出口的【公共段】（⛔ 不在上面 topicActionContext 分支里）：这份名单只依赖
@@ -2023,7 +2030,14 @@ export function collectDecisionTopics(date, opts) {
       date: rec.date,
       prevDate: rec.prevDate,
       topics: rec.topics || [],
-      dragonMap: rec.dragonMap || null
+      dragonMap: rec.dragonMap || null,
+      // ★★ [NEW-CYCLE 2026-12-02 用户报障「11-30 新周期两只不出现」] 🔴 白名单漏字段：
+      //   `streakMap`（昨天收盘连板口径，与题材 toggle 同源）挂在 `ebbCtx` 上，
+      //   但本出口是**显式白名单**，组合式读 `rec.streakMap` 恒为 undefined ⇒
+      //   第四十条选票时「任何票都查不到板数」⇒ 当天凑不出二板 / 三板。
+      //   ⛔ 与 11-17 的 range30Top 是同一类事故（见上面那段告诫）：新增事实必须在这里透出。
+      //   ⚠️ 只有开了 `topicActionContext` 才会算它 ⇒ 没算时如实给 null（§10 不猜）。
+      streakMap: rec.streakMap || null
     };
     // 附加上下文只在真的采到时才挂（避免调用方读到 undefined 时误判成「已采到、但为空」）
     if (rec.sellRows) {

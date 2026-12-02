@@ -1182,7 +1182,17 @@ export function _applyNewCycleFirst100(out, opts, list, fOpts) {
   const res = { hit: false, topic: '', count: null, picks: [], note: '' };
   if (!out || typeof out !== 'object') return res;
   const o = opts || {};
-  const trig = judgeNewCycleTrigger(o.counts);
+  // ★★ [NEW-CYCLE-KEY 2026-12-02 用户报障「11-30 还是老结果」] 🔴 键名对不上：
+  //   组合式注入的是 `{today, prev, prev2}`，判定层契约是 `{todayCount, prevCount, prev2Count}` ⇒
+  //   judge 三个值全是 undefined ⇒ ok:false ⇒ 本条永远「判不出」、永远不接管（11-30 的现场）。
+  //   ⇒ 在边界做一次显式归一（两种键名都收），并保留 `today` 等原键不做就不覆盖。
+  const _c = o.counts || {};
+  const _counts = {
+    todayCount: (_c.todayCount !== undefined) ? _c.todayCount : _c.today,
+    prevCount: (_c.prevCount !== undefined) ? _c.prevCount : _c.prev,
+    prev2Count: (_c.prev2Count !== undefined) ? _c.prev2Count : _c.prev2
+  };
+  const trig = judgeNewCycleTrigger(_counts);
   if (!trig.ok) {
     // ★★ [NEW-CYCLE-PENDING 2026-12-02 用户报障「11-30 还是老结果」]
     //   事实没到齐时也**必须挂一份显式事实**（ok:false）：定稿门控 / 存档指纹靠它判
