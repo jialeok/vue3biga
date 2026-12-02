@@ -467,7 +467,7 @@
                 class="tvrb-newcycle-only-buy"
               >
                 <div class="tvrb-newcycle-only-label tvrb-selectable">
-                  首日破百 · 新周期买点（第四十条 · 只买这 2 只，旧规则全部让路）
+                  {{ newCycleBuy.title || '首日破百 · 新周期买点（第四十条 · 只买这 2 只，旧规则全部让路）' }}
                 </div>
                 <TvrbBuyBlock
                   :block="newCycleBuy"

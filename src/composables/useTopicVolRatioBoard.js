@@ -241,6 +241,8 @@ import { _dbgLog } from '../data/debug-log.js';
 import { _getLocalTodayStr } from '../logic/tagTitles/rules.js';
 // §6：题材组序口径的常量只有一处定义（decision-mode.js），⛔ 别在本文件写字面量 'volRatio'。
 import { MODE_VOL_RATIO } from '../logic/decision/decision-mode.js';
+// ★★ [NEW-CYCLE-CONTINUE 2026-12-03] 第四十二/四十三条的窗口阶段（纯函数，扫全表计数）
+import { resolveNewCyclePhase } from '../logic/topicvolratio/new-cycle-continue.js';
 import {
   buildTopicVolRatioPlan,
   buildTvrbRulesLines,
@@ -2505,6 +2507,12 @@ export function useTopicVolRatioBoard() {
       // ★★ [AFTER-FIRST100 2026-12-03 用户口径] 第四十一条要判「昨天是不是【首日】破百」：
       //   需要 T-3（前一交易日的前二日）也 < 80 ⇒ 多取一天计数（同一份 recent_multi_data，⛔ 不新开请求口径）。
       const _ncPrevPrev2 = _ncPrevPrev ? (getPreviousTradingDay(_ncPrevPrev) || '') : '';
+      // ★★ [NEW-CYCLE-CONTINUE 2026-12-03 用户口径] 第四十二/四十三条的窗口阶段：
+      //   用【全表 recent_multi_data】按交易日链扫「最近一次首日破百 → D+2 起 → 某天 <80 结束」，
+      //   ⛔ 不用「今天往前数 3 天」硬猜（跨多次破百会算错）。今天计数没到 ⇒ ok:false（不定稿）。
+      const _ncCountsMap = new Map();
+      Object.keys(_ncRm || {}).forEach(function(k) { _ncCountsMap.set(k, _ncCountOf(k)); });
+      const _ncPhase = resolveNewCyclePhase(_ncCountsMap, d);
       const _ncRm = getRecentMultiData() || {};
       const _ncCountOf = function (dd) {
         const r = dd ? _ncRm[dd] : null;
@@ -2665,7 +2673,15 @@ export function useTopicVolRatioBoard() {
           // ★ 第四十一条「首日破百次日」判定用（T-3 < 80 才能证明 T-1 是【首次】过百）
           prev3: _ncCountOf(_ncPrevPrev2)
         },
-        streakByName: rec.streakMap || null
+        streakByName: rec.streakMap || null,
+        // ★★ [NEW-CYCLE-CONTINUE 2026-12-03 用户口径] 第四十二/四十三条：
+        //   · newCyclePhase = 全表计数算出的窗口阶段（trigger / cash / continue / none）；
+        //   · range20Rank   = 【20日涨幅 · 9:26 竞价口径】主板名次 Map<name,{pct,rank}>；
+        //     竞价榜未就绪 ⇒ 回落当日已落库的竞价名次（日期对不上 ⇒ null ⇒ 简并「判不出」，§10）。
+        newCyclePhase: _ncPhase,
+        range20Rank: _aucReady && _aucBoard
+          ? _aucBoard.rankMap
+          : ((r20AucDate.value === d) ? r20AucMap.value : null)
       });
 
       // ★★ [NEW-CYCLE-PENDING 2026-12-02 用户报障] 第四十条的输入（recent_multi_data 全表）
@@ -3455,6 +3471,8 @@ export function useTopicVolRatioBoard() {
           requireNewCycle: true,
           // ★★ [AFTER-FIRST100 2026-12-03] 第四十一条事实同理（同一份四日计数）。
           requireAfterFirst100: true,
+          // ★★ [NEW-CYCLE-CONTINUE 2026-12-03] 第四十二/四十三条的窗口阶段同理。
+          requireNewCycleWindow: true,
           inputsSig: currentInputsSig.value,
           // 库里还没有 inputs_sig 列（已降级）⇒ ⛔ 不许把「缺字段」当过期，否则每次开页面都重算
           inputsSigSupported: isPlanSnapshotInputsSigSupported(),
@@ -3525,6 +3543,12 @@ export function useTopicVolRatioBoard() {
     //   否则「首日破百次日」的空仓结论永远判不出来，旧结论却已被冻结。
     if (!plan.afterFirst100 || plan.afterFirst100.ok !== true) {
       _dbgLog('[TVRB-SNAPSHOT] ' + key + ' 第四十一条事实未就绪（ok!==true）⇒ 本次不入库，等计数到货后重算');
+      return;
+    }
+    // ★★ [NEW-CYCLE-CONTINUE 2026-12-03] 第四十二/四十三条的窗口阶段同样依赖异步计数：
+    //   今天计数未到 ⇒ ok:false ⇒ 只展示、不落库（否则「延续 / 恢复」结论会被冻死）。
+    if (!plan.newCycleWindow || plan.newCycleWindow.ok !== true) {
+      _dbgLog('[TVRB-SNAPSHOT] ' + key + ' 新周期窗口未就绪（ok!==true）⇒ 本次不入库，等计数到货后重算');
       return;
     }
     // ★★ [NEXT-DAY-BUY-4 2026-11-28] 这里【不再】因为「上一日 nextDayBuy 还在读」而拒绝存档：
@@ -3705,6 +3729,8 @@ export function useTopicVolRatioBoard() {
       requireNewCycle: true,
       // ★★ [AFTER-FIRST100 2026-12-03] 同 `_loadPlanSnapshot`：缺第四十一条事实 ⇒ stale。
       requireAfterFirst100: true,
+      // ★★ [NEW-CYCLE-CONTINUE 2026-12-03] 同 `_loadPlanSnapshot`：缺窗口阶段 ⇒ stale。
+      requireNewCycleWindow: true,
       coreTopicsLoaded: isCoreTopicsCloudLoaded(),
       inputsSig: currentInputsSig.value,
       // 库里还没有 inputs_sig 列（已降级）⇒ ⛔ 不许把「缺字段」当过期，否则每次开页面都重算

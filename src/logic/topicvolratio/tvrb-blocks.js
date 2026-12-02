@@ -16,10 +16,15 @@ ROUNDABOUT_RULE_NO, ROUNDABOUT_BUY_TAG, ROUNDABOUT_BUY_TONE, ROUNDABOUT_BLOCK_TO
 ROUNDABOUT_GRAY_TAG, ROUNDABOUT_GRAY_TONE,
 NEW_CYCLE_RULE_NO, NEW_CYCLE_BUY_TAG, NEW_CYCLE_BUY_TONE, NEW_CYCLE_BLOCK_TOPIC,
 NEW_CYCLE_GRAY_TAG, NEW_CYCLE_GRAY_TONE, NEW_CYCLE_PREV_MAX, NEW_CYCLE_TODAY_MIN,
-AFTER_FIRST100_RULE_NO, AFTER_FIRST100_GRAY_TAG, AFTER_FIRST100_GRAY_TONE } from './tvrb-constants.js';
+AFTER_FIRST100_RULE_NO, AFTER_FIRST100_GRAY_TAG, AFTER_FIRST100_GRAY_TONE,
+NEW_CYCLE_CONTINUE_RULE_NO, NEW_CYCLE_WINDOW_RULE_NO, NEW_CYCLE_CONTINUE_BUY_TAG,
+NEW_CYCLE_CONTINUE_BUY_TONE, NEW_CYCLE_CONTINUE_GRAY_TAG, NEW_CYCLE_CONTINUE_GRAY_TONE,
+NEW_CYCLE_WINDOW_END_BELOW } from './tvrb-constants.js';
 // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条【首日破百 · 新周期】的唯一判定实现（纯函数）
 // ★★ [AFTER-FIRST100 2026-12-03 用户口径] 第四十一条【首日破百次日 · 全场空仓】的判定（同一份文件）
 import { judgeNewCycleTrigger, pickNewCycleStocks, judgeAfterFirst100 } from './new-cycle-first100.js';
+// ★★ [NEW-CYCLE-CONTINUE 2026-12-03 用户口径] 第四十二/四十三条：新周期延续（总龙 + 连板最高）
+import { pickNewCycleContinue } from './new-cycle-continue.js';
 // ★★ [RULE-35 2026-11-18 用户口径] 第三十五条【30日涨幅抱团】的判定纯函数（§6 唯一实现：
 //   「30日涨幅前三里与本灰色题材块同大类的、名次最靠前的那 1 只」只在这里算一次）。
 import { pickTop30Huddle } from './top30-huddle.js';
@@ -1454,6 +1459,281 @@ export function _applyNewCycleFirst100(out, opts, list, fOpts) {
     out.notes.push('第' + NEW_CYCLE_RULE_NO + '条 · ' + line);
   });
   return res;
+}
+
+/**
+ * 第四十二 / 四十三条【新周期延续】（2026-12-03 用户口径）。
+ *
+ * 窗口：D（第40条）→ D+1（第41条空仓）→ D+2（第42条）→ D+3…（第43条）→ 某天数量 < 80 恢复旧规则。
+ * 选票：数量最多的题材里
+ *   ① 20日涨幅竞价口径名次最靠前的那只 = 题材总龙；
+ *   ② 连板票最高的那只；
+ *   ③ 两只相同 ⇒ 只买 1 只。
+ * 只主板、排除竞价一字；连板并列 ⇒ 20日名次更靠前优先。
+ * 其它买点全部让路（保留第三十七条续命，与第40条一致）。
+ *
+ * ⚠️ 本函数只负责 D+2 及以后；D / D+1 由 40 / 41 负责（`phase` 不同 ⇒ 本节零行为）。
+ * ⚠️ `phase.ok === false`（今天计数未到）⇒ 不接管、说明区标注，等计数到货重算。
+ *
+ * @param {object} out buildTopicVolRatioPlan 的 out
+ * @param {{phase?:object, streakByName?:Map, pctMap?:Map, range20Rank?:Map}} opts
+ * @param {Array} list 题材块数组
+ * @param {object} [fOpts]
+ */
+export function _applyNewCycleContinue(out, opts, list, fOpts) {
+  const o = opts || {};
+  // ★ §11：旧调用方 / 单测夹具没注入 phase ⇒ 整节零行为（连 out.newCycleWindow 都不写，避免污染指纹）
+  if (!o.phase || typeof o.phase !== 'object') {
+    return { ok: false, phase: 'none', dayIndex: null, firstDay: null, todayCount: null, ruleNo: null, topic: '', count: null, picks: [], note: '' };
+  }
+  const ph = o.phase;
+  const res = {
+    ok: !!ph.ok,
+    phase: ph.phase || 'none',
+    dayIndex: (ph.dayIndex === undefined) ? null : ph.dayIndex,
+    firstDay: ph.firstDay || null,
+    todayCount: (ph.todayCount === undefined) ? null : ph.todayCount,
+    ruleNo: null,
+    topic: '',
+    count: null,
+    picks: [],
+    note: ''
+  };
+  if (!out) return res;
+  out.newCycleWindow = res;
+  if (!ph.ok) {
+    if (ph.note) out.notes.push('⚠️【第' + NEW_CYCLE_CONTINUE_RULE_NO + '/' + NEW_CYCLE_WINDOW_RULE_NO + '条】' + ph.note);
+    return res;
+  }
+  if (ph.phase !== 'continue') return res;
+
+  // ① 数量最多的题材（并列按 rank）
+  const topics = (Array.isArray(list) ? list : []).filter(function(t) {
+    return t && t.topic && Array.isArray(t.members) && t.members.length > 0 && _num(t.count) !== null;
+  }).sort(function(a, b) {
+    const d = _num(b.count) - _num(a.count);
+    if (d !== 0) return d;
+    const ra = _num(a.rank); const rb = _num(b.rank);
+    return (ra === null ? 999 : ra) - (rb === null ? 999 : rb);
+  });
+  if (topics.length === 0) {
+    out.notes.push('⚠️【第' + NEW_CYCLE_CONTINUE_RULE_NO + '/' + NEW_CYCLE_WINDOW_RULE_NO +
+      '条】没有可用的题材块 ⇒ 判不出，今天不接管。');
+    return res;
+  }
+  const topicBlock = topics[0];
+  res.topic = String(topicBlock.topic || '');
+  res.count = _num(topicBlock.count);
+  res.ruleNo = (ph.dayIndex === 2) ? NEW_CYCLE_CONTINUE_RULE_NO : NEW_CYCLE_WINDOW_RULE_NO;
+
+  // ② 选票（纯函数）
+  const streakMap = (o.streakByName instanceof Map) ? o.streakByName : null;
+  const pctMap = (o.pctMap instanceof Map) ? o.pctMap : null;
+  const r20Map = (o.range20Rank instanceof Map) ? o.range20Rank : null;
+  const picked = pickNewCycleContinue({
+    members: topicBlock.members,
+    streakOf: function(name) {
+      if (!streakMap) return null;
+      const r = streakMap.get(String(name || '').trim());
+      return r ? _num(r.streak) : null;
+    },
+    rank20Of: function(name) {
+      if (!r20Map) return null;
+      return r20Map.get(String(name || '').trim()) || null;
+    },
+    pctOf: function(name, member) {
+      if (pctMap) {
+        const v = pctMap.get(String(name || '').trim());
+        const p = _num(v && typeof v === 'object' ? v.pct : v);
+        if (p !== null) return { pct: p, basis: 'auction' };
+      }
+      return { pct: _num(member && member.pct), basis: 'close' };
+    },
+    mainBoardOf: function(code) { return isMainBoardRankEligible(code); }
+  });
+  res.picks = picked.picks.map(function(r) {
+    return { name: r.name, code: r.code, streak: r.streak, r20pct: r.r20pct, r20rank: r.r20rank, pct10: r.pct10 };
+  });
+  res.note = picked.note;
+  if (!picked.ok) {
+    out.notes.push('⚠️【第' + res.ruleNo + '条 · 新周期延续】' + picked.note + '（今天不接管，旧规则照常。）');
+    return res;
+  }
+
+  // ③ 其它买点全部让路（唯一保留第37条续命，与第40条一致）
+  out.abnormal = TVRB_ABNORMAL_NONE;
+  out.cashAlert = TVRB_CASH_ALERT_NONE;
+  ['roundaboutBuy', 'range10Backup', 'weakHuddle', 'catchUp', 'top30Huddle', 'newDragon',
+    'nextDayCarry', 'divergeBuy', 'ebbBuy', 'noYizi', 'smallTopic', 'bigTopic', 'ebbSecond',
+    'newCycleBuy'].forEach(function(k) {
+    out[k] = null;
+    if (out.buy && typeof out.buy === 'object') out.buy[k] = null;
+  });
+
+  const rows = picked.picks;
+  const keep = new Set(rows.map(function(r) { return r.name; }));
+  const lifePicks = (out.newDragonLife && Array.isArray(out.newDragonLife.picks)) ? out.newDragonLife.picks : [];
+  lifePicks.forEach(function(p) { if (p && p.name) keep.add(String(p.name).trim()); });
+  const found = new Set();
+
+  eachBuyBlock(out, function(b) {
+    if (!b || typeof b !== 'object') return;
+    const picks = Array.isArray(b.picks) ? b.picks : [];
+    let gray = 0;
+    picks.forEach(function(p) {
+      if (!p || !p.name) return;
+      const nm = String(p.name).trim();
+      if (keep.has(nm)) {
+        const r = rows.filter(function(x) { return x.name === nm; })[0] || null;
+        if (r) {
+          found.add(nm);
+          p.buyActionTag = NEW_CYCLE_CONTINUE_BUY_TAG;
+          p.buyActionTone = NEW_CYCLE_CONTINUE_BUY_TONE;
+          p.newCycleBuy = true;
+          p.noBuyRowGray = false;
+          p.actionNote = '【第' + res.ruleNo + '条 · 新周期延续】' + _continuePickReason(r, res.topic) + '；今天照常买。';
+          if (out.buyNames && typeof out.buyNames.add === 'function') out.buyNames.add(nm);
+        }
+        return;
+      }
+      const alreadyNoBuy = !_isBuyablePick(p);
+      gray++;
+      p.position = '';
+      p.holdTag = '';
+      p.noBuyRowGray = true;
+      p.newCycleGray = true;
+      if (alreadyNoBuy) {
+        p.actionNote = String(p.actionNote || '') +
+          '；【第' + res.ruleNo + '条】新周期延续只买【总龙 + 连板最高】⇒ 本股今天不买（灰化）。';
+      } else {
+        p.buyActionTag = NEW_CYCLE_CONTINUE_GRAY_TAG;
+        p.buyActionTone = NEW_CYCLE_CONTINUE_GRAY_TONE;
+        p.actionNote = '【第' + res.ruleNo + '条 · 新周期延续】今天只买题材【' + res.topic +
+          '】的总龙 + 连板最高 ⇒ 本股今天【不买】，其它旧买点一律让路。⛔ 不替补、不顺延。';
+      }
+      if (out.buyNames && typeof out.buyNames.delete === 'function') out.buyNames.delete(nm);
+    });
+    if (gray > 0) b.newCycleGray = true;
+  });
+
+  // ④ 不在题材块里的票 ⇒ 独立块
+  const remain = rows.filter(function(r) { return !found.has(r.name); });
+  if (remain.length > 0) {
+    const blk = _buildNewCycleContinueBlock(remain, list, fOpts, {
+      topic: res.topic,
+      count: res.count,
+      ruleNo: res.ruleNo,
+      firstDay: res.firstDay,
+      dayIndex: res.dayIndex,
+      todayCount: res.todayCount,
+      note: picked.note,
+      pools: picked.pools
+    });
+    if (blk) {
+      out.newCycleBuy = blk;
+      if (out.buy && typeof out.buy === 'object') out.buy.newCycleBuy = blk;
+    }
+  }
+
+  // ⑤ buyNames = 选中票 + 续命
+  if (out.buyNames && typeof out.buyNames.clear === 'function') {
+    out.buyNames.clear();
+    keep.forEach(function(nm) {
+      const r = rows.filter(function(x) { return x.name === nm; })[0];
+      if (r) out.buyNames.add(nm);
+    });
+    lifePicks.forEach(function(p) {
+      if (p && p.name && _isBuyablePick(p)) out.buyNames.add(String(p.name).trim());
+    });
+  }
+
+  // ⑥ 说明区
+  const pickText = rows.map(function(r) {
+    const tag = (r.name === (picked.dragon && picked.dragon.name) && r.name === (picked.streakTop && picked.streakTop.name))
+      ? '总龙 + 连板最高'
+      : (r.name === (picked.dragon && picked.dragon.name) ? '题材总龙' : '连板最高');
+    return '【' + r.name + '】' + tag + '（20日 ' +
+      (isFinite(Number(r.r20pct)) ? Number(r.r20pct).toFixed(2) + '%' : '—') +
+      ' 第 ' + (r.r20rank === null ? '—' : r.r20rank) + ' 名' +
+      (r.r20basis === 'close' ? '·收盘口径' : '·竞价口径') +
+      '；昨 ' + (r.streak === null ? '—' : r.streak) + ' 连板）';
+  }).join('、');
+  out.notes.push('⚠️【第' + res.ruleNo + '条 · 新周期延续】首日破百后第 ' + res.dayIndex +
+    ' 个交易日（D=' + (res.firstDay || '—') + '，今天数量 ' + (res.todayCount === null ? '—' : res.todayCount) +
+    ' ≥ ' + NEW_CYCLE_WINDOW_END_BELOW + '）⇒ 按新周期方法选：数量最多的题材【' + res.topic + '】' +
+    (res.count === null ? '' : '（' + res.count + ' 只）') + ' ⇒ ' + pickText + '。' +
+    '其它买点全部让路（保留第37条续命）。' + (picked.note ? picked.note : ''));
+  return res;
+}
+
+/** 新周期延续的行内说明（总龙 / 连板最高） */
+function _continuePickReason(r, topic) {
+  const parts = [];
+  parts.push('数量最多题材【' + String(topic || '') + '】');
+  if (r.r20rank !== null && r.r20rank !== undefined) {
+    parts.push('20日涨幅' + (r.r20basis === 'close' ? '（收盘口径）' : '（9:26 竞价口径）') +
+      ' ' + (isFinite(Number(r.r20pct)) ? Number(r.r20pct).toFixed(2) + '%' : '—') + ' 第 ' + r.r20rank + ' 名');
+  }
+  if (r.streak !== null && r.streak !== undefined) parts.push('昨天收盘 ' + r.streak + ' 连板');
+  parts.push('总龙 / 连板最高二选一命中');
+  return parts.join('、');
+}
+
+/** 新周期延续的独立买点块（灰化容器之外） */
+function _buildNewCycleContinueBlock(rows, list, fOpts, meta) {
+  const arr = (Array.isArray(rows) ? rows : []).filter(function(r) { return r && r.name; });
+  if (arr.length === 0) return null;
+  const m = meta || {};
+  const facts = arr.map(function(r, i) {
+    const member = _findMemberByName(list, r.name);
+    return {
+      seq: i + 1,
+      name: String(r.name).trim(),
+      dragonLabel: '',
+      dragonRank: null,
+      pct: _num(r.pct10),
+      code: String(r.code || (member && member.code) || '').trim(),
+      pctText: formatRangePct(r.pct10),
+      aucShare: member ? _num(member.aucShare) : null,
+      position: ''
+    };
+  });
+  const factLine = arr.map(function(r) { return '【' + r.name + '】' + _continuePickReason(r, m.topic); }).join('；');
+  const title = '首日破百 · 新周期延续买点（第' + m.ruleNo + '条 · 只买总龙 / 连板最高，旧规则全部让路）';
+  return {
+    block: {
+      topic: '新周期延续（第' + m.ruleNo + '条）',
+      rank: null,
+      count: m.count === undefined ? null : m.count,
+      yiziCount: null,
+      members: []
+    },
+    rankWord: '',
+    pickRank: null,
+    reason: '【第' + m.ruleNo + '条 · 新周期延续】首日破百（D=' + (m.firstDay || '—') + '）后第 ' +
+      m.dayIndex + ' 个交易日：从数量最多的题材【' + String(m.topic || '') + '】里，按 20日涨幅竞价口径取【题材总龙】' +
+      '+ 同题材【连板最高】那只（相同 ⇒ 只买 1 只）。' + factLine + '。',
+    mode: 'newCycleContinue',
+    ruleNo: m.ruleNo,
+    title: title,
+    isCandidate: false,
+    candidateTag: '',
+    qualified: true,
+    notQualifiedText: '',
+    picks: facts,
+    notes: [
+      '⚠️ 本行【不是】常规题材选股的结果：它按【首日破百后 D+2 起的新周期窗口】单独选出。',
+      '【窗口】D=首日破百（第40条）→ D+1 空仓（第41条）→ D+2 起用本方法（第42条 / D+3 以后第43条）⇒ ' +
+        '某天早盘竞价看板数量 < ' + NEW_CYCLE_WINDOW_END_BELOW + ' ⇒ 恢复原规则。',
+      '【选票】数量最多的题材里：① 20日涨幅（9:26 竞价口径）名次最靠前的那只 = 题材总龙；' +
+        '② 连板最高（昨天收盘连板数）的那只；③ 两只相同 ⇒ 只买 1 只。',
+      '【资格】只主板、排除竞价一字；连板并列 ⇒ 20日名次更靠前优先；竞价口径未就绪 ⇒ 退收盘口径并在行内标注。',
+      (m.note ? '⚠️ ' + m.note : ''),
+      '【让路】其它买点（异动 / 空仓日 / 抱团 / 补涨 / 候补 / 新龙 / 承接 / 绕异动）全部灰化；唯一保留第三十七条续命。'
+    ].filter(function(s) { return !!s; }),
+    topic: '新周期延续（第' + m.ruleNo + '条）',
+    titleText: title
+  };
 }
 
 /**

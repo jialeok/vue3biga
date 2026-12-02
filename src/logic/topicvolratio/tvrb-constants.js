@@ -922,6 +922,28 @@ export const AFTER_FIRST100_RULE_NO = 41;
 export const AFTER_FIRST100_GRAY_TAG = '首日破百次日 · 空仓不买';
 /** 深墨灰化档（与其它不买标签同一档，⛔ 不新造 CSS） */
 export const AFTER_FIRST100_GRAY_TONE = EBB_NO_BUY_TONE;
+
+/**
+ * 第四十二条【首日破百 D+2 · 新周期延续】& 第四十三条【延续至数量 <80 后恢复旧规则】（2026-12-03 用户口径）
+ *
+ * 用户原话：「首日破百次的次日（D+2），如12月2日，题材选股票数量最多的，从20日涨幅竞价口径中选题材总龙
+ *   也就是排名最靠前的那只 + 同题材连板票最高的那只，一共两只，如果题材总龙也是连板最高的票，
+ *   那么就选这只就可以了。之后的规则就是按照这个方法选股，直到早盘竞价看板股票数量小于80后，
+ *   恢复原来的规则选股（这个也可以作为一个新规）。」
+ *
+ * 窗口：D（第40条）→ D+1（第41条空仓）→ D+2（第42条）→ D+3…（第43条）→ 某天数量 < 80 恢复旧规则。
+ * 关系：40 / 41 / 42 / 43 互斥（同一天只会处于一个阶段）；42/43 覆盖其它所有买点（保留第37条续命，与40一致）。
+ */
+export const NEW_CYCLE_CONTINUE_RULE_NO = 42;
+export const NEW_CYCLE_WINDOW_RULE_NO = 43;
+/** 新周期延续选中的票（总龙 / 连板最高） */
+export const NEW_CYCLE_CONTINUE_BUY_TAG = '新周期延续 · 买';
+export const NEW_CYCLE_CONTINUE_BUY_TONE = NEW_DRAGON_LIFE_TONE;
+/** 命中日其它旧买点被灰化的标签（不买档，必须并入 `NO_BUY_ACTION_TAGS`） */
+export const NEW_CYCLE_CONTINUE_GRAY_TAG = '新周期延续 · 其它不买';
+export const NEW_CYCLE_CONTINUE_GRAY_TONE = EBB_NO_BUY_TONE;
+/** 恢复旧规则的阈值：早盘竞价看板数量 < 80 */
+export const NEW_CYCLE_WINDOW_END_BELOW = 80;
 // ⛔ [2026-11-26 用户口径：旧自定义阈值彻底退役]
 //   原先这里的 `TVRB_RANGE10_CAP`（95 → 97）与 `TVRB_RANGE10_ABNORMAL`（100 分级）
 //   两个常量【已删除】—— 它们只被文案引用、早已不是判据，但在用户可见的说明里反复出现
@@ -1109,5 +1131,7 @@ export const NO_BUY_ACTION_TAGS = [
     // ★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条：首次破百 ⇒ 只买 2 只，其它全部不买
     NEW_CYCLE_GRAY_TAG,
     // ★ [AFTER-FIRST100 2026-12-03 用户口径] 第四十一条：首日破百次日 ⇒ 全场空仓，其它全部不买
-    AFTER_FIRST100_GRAY_TAG
+    AFTER_FIRST100_GRAY_TAG,
+    // ★ [NEW-CYCLE-CONTINUE 2026-12-03 用户口径] 第四十二/四十三条：新周期延续 ⇒ 只买总龙/连板最高
+    NEW_CYCLE_CONTINUE_GRAY_TAG
 ];

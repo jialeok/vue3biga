@@ -14,7 +14,7 @@ import { detectEbbDay, secondEbbTopicOfPrevDay, buildEbbDayRecord } from './tvrb
 import { _applyPrevEbbSecondNoBuy, _applyLeaderLimitDownNoBuy, _applySecondTopicVolWeakNoBuy, _applyBigSecondR10NoBuy, _applyBigSecondR10SellNote, _applyEbbSellRules, _buildEbbPicksBlock, _applyEbbBuyRules, _applyCashAlertBuyRules, _applyDivergeNoBuyRules, _applyAbnormalNoBuyRules, _buildDivergeBuyBlock, _buildDivergeCashAlert, _buildWeakHuddleBlock, _buildLeaderLimitDownHuddleBlock, _buildCatchUpBlock, _buildTop30HuddleBlock, resolveTvrbTier, avgVolRatioOf, formatAvgVolRatio, buildCashAlert, _dragonCandidates, _buildBlock, _buildNewDragonBlock, _withAuctionLegPct, _buildRange10BackupBlock, _applyAbnormalTopicBan, _applyEbbTopicBan, _applyLeaderNearTopicBan, _applyRoundaboutSuccess,
   // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条【首日破百 · 新周期】（最高优先级收口）
   // ★★ [AFTER-FIRST100 2026-12-03 用户口径] 第四十一条【首日破百次日 · 全场空仓】
-  _applyNewCycleFirst100, _applyAfterFirst100Cash } from './tvrb-blocks.js';
+  _applyNewCycleFirst100, _applyAfterFirst100Cash, _applyNewCycleContinue } from './tvrb-blocks.js';
 // ★★ [NEXT-DAY-BUY 2026-11-27 用户口径 · 规则手册八修] 第二十八条「次日买」与「次日承接块」
 //    独立成一个模块（⛔ 不并进 tvrb-blocks 的当天买通道）：本文件的职责只是**接线**。
 import { markNextDayBuy, finalizeNextDayBuy } from './nextday-buy.js';
@@ -904,6 +904,9 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
     // ★★ [AFTER-FIRST100 2026-12-03] 第四十一条的事实留痕：{ok, hit, prev, prev2, prev3, note}
     //   ⚠️ 与 newCycle 一样参与「定稿完整度」：ok!==true 时不许存档（否则判不出会被冻成结论）。
     afterFirst100: null,
+    // ★★ [NEW-CYCLE-CONTINUE 2026-12-03] 第四十二/四十三条的窗口事实：{ok, phase, dayIndex, firstDay, ...}
+    //   与 newCycle / afterFirst100 一样参与「定稿完整度」：ok!==true 时不许存档。
+    newCycleWindow: null,
     // ★★ [LEADER-LIMITDOWN 2026-11-02 用户口径] 第三十二条【题材龙一竞价跌停 ⇒ 切抱团】的事实：
     //   `{topic, name, code, aucPct, aucPctText, count, avgText}` —— 由扫描循环在发现
     //   「排名第一的入选题材的龙一竞价跌停」时写下；没命中 ⇒ 恒为 null（§11 零行为变化）。
@@ -2927,6 +2930,16 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
     //     这里必须在 40 之后跑 —— 万一数据异常两条同时成立，41 的「空仓」覆盖级更高。
     //   ⚠️ 缺省（旧调用方没注入）⇒ 零行为（§11）。
     _applyAfterFirst100Cash(out, { counts: _nc });
+
+    // ★★ [NEW-CYCLE-CONTINUE 2026-12-03 用户口径] 第四十二/四十三条【新周期延续】：
+    //   D+2 起（12-02 那类日子）⇒ 总龙 + 连板最高；直到某天看板数量 < 80 恢复旧规则。
+    //   窗口阶段由组合式按【全表 recent_multi_data】算好传进来（本文件不猜历史）。
+    _applyNewCycleContinue(out, {
+      phase: (o.newCyclePhase && typeof o.newCyclePhase === 'object') ? o.newCyclePhase : null,
+      streakByName: (o.streakByName instanceof Map) ? o.streakByName : null,
+      pctMap: buyPctMap,
+      range20Rank: (o.range20Rank instanceof Map) ? o.range20Rank : null
+    }, list, fOpts);
   }
 
   // ★ 卖点段 —— decision-rules 的【同一份实现】；⛔ 候选池不依赖本看板选股（= 昨日打过买标签的票），
@@ -3418,6 +3431,8 @@ export function _clearBuySideForDataGate(out) {
   out.newCycle = null;
   // ★★ [AFTER-FIRST100 2026-12-03] 第四十一条的事实也清掉（数据缺失 ⇒ 判不出，⛔ 不拿旧事实顶替）
   out.afterFirst100 = null;
+  // ★★ [NEW-CYCLE-CONTINUE 2026-12-03] 第四十二/四十三条的窗口事实同理
+  out.newCycleWindow = null;
   // ★★ [NEW-DRAGON-LIFE] 空仓 / 数据缺失 ⇒ 续命槽位一起清空（fail-closed）。
   out.newDragonLife = null;
   out.ebbNodeNote = null;
