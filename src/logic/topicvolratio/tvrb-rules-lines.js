@@ -13,7 +13,8 @@ import {
 } from '../auction/deviation-rule-facts.js';
 // ★★ [ROUNDABOUT 2026-11-29 用户口径] 第三十九条手册文案（编号 / 标签唯一来源）
 import { ROUNDABOUT_RULE_NO, ROUNDABOUT_BUY_TAG, ROUNDABOUT_GRAY_TAG,
-  NEW_CYCLE_RULE_NO, NEW_CYCLE_BUY_TAG, NEW_CYCLE_GRAY_TAG, NEW_CYCLE_PREV_MAX, NEW_CYCLE_TODAY_MIN } from './tvrb-constants.js';
+  NEW_CYCLE_RULE_NO, NEW_CYCLE_BUY_TAG, NEW_CYCLE_GRAY_TAG, NEW_CYCLE_PREV_MAX, NEW_CYCLE_TODAY_MIN,
+  AFTER_FIRST100_RULE_NO, AFTER_FIRST100_GRAY_TAG } from './tvrb-constants.js';
 
 import { SELL_OUT_TAG, HOLD_TAG } from '../decision/decision-rules.js';
 import { PRESENCE_TOP_N } from '../auction/presence-label.js';
@@ -856,6 +857,24 @@ export function buildTvrbRulesLines() {
       '★ 卖点侧（铁律 4）：本条【只影响买点】，卖点侧不新增 / 不改写；那 2 只若昨天买过，' +
       '由卖点侧按原有「今天又进买点 ⇒ 持有」规则自然处理。' +
       '⚠️ §10：三日任一计数缺失 ⇒ 判不出、不施加限制，说明区写「判不出」，⛔ 不猜。',
+    '四十一条、【首日破百次日 · 全场空仓】（★ 2026-12-03 用户口径，编号 ' + AFTER_FIRST100_RULE_NO + '）' +
+      '★ 用户原话（逐字）：「首日破百次日也就是12月1日，题材量比看板选股侧是全场空仓，不能买票的，' +
+      '理由是这天专杀高标的票，老周期正式倒下，这天老龙（老高标）基本都死掉，老龙死掉又会带动整个市场坏情绪，' +
+      '整天行情都不好，所以选择空仓。全场让路，其它买点侧都灰掉。」' +
+      '★ 触发（与第四十条同一份「最近多板」计数，严格比较）：' +
+      '　① 前一交易日（T-1）> ' + NEW_CYCLE_TODAY_MIN + ' ⇒ 前一日已经破百；' +
+      '　② T-1 的前两个交易日（T-2 / T-3）都 < ' + NEW_CYCLE_PREV_MAX + ' ⇒ T-1 是【首次】破百；' +
+      '　③ 今天 T = 破百后的第一个交易日（次日）。' +
+      '　· 例：11-26 = 51、11-27 = 60、11-30 = 103（首日破百）⇒ 12-01 命中本条。' +
+      '　· 与第四十条【互斥】：40 = 破百当天（11-30）；41 = 破百次日（12-01）。' +
+      '★ 动作：选股侧【全场空仓】（覆盖级，高于其它所有买点）——' +
+      '　· 复用空仓大字标语（`cashAlert.show` ⇒ 买点侧整段灰化），标语写清触发计数与理由；' +
+      '　· 所有买点通道置空 / 灰化：题材块票改【' + AFTER_FIRST100_GRAY_TAG + '】、' +
+      '第三十七续命 / 第四十新周期 / 抱团 / 补涨 / 候补 / 新龙 / 次日承接 / 绕异动等一律让路；' +
+      '　· `buyNames` 清空 ⇒ 卖点侧不会把昨天的票误标【持有】；`pickCount = 0`（一只都不能下单）。' +
+      '★ 理由（用户原文）：这天专杀高标，老周期正式倒下；老龙（老高标）基本都死掉，' +
+      '老龙死掉又会带动整个市场坏情绪 ⇒ 整天行情都不好，所以空仓。' +
+      '⚠️ §10：四日计数任一缺失 ⇒ 判不出、不施加限制；该结论【不入存档】，等计数到货后重算。',
     '三十三、【历史案例对照 · 用户口径复盘】' +
       '★ 用法：每次口径调整都对应下面某一天的真实数据。复核时先看是哪一天的哪一条，再看判定是否一致。' +
       '★（本节由用户要求长期维护：以后每次讨论到的实盘案例都追加在这里。）',

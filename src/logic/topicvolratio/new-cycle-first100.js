@@ -85,6 +85,44 @@ export function judgeNewCycleTrigger(o) {
  * @returns {{picks:Array<object>, note:string, missing:string[], pools:{all:Array<object>}}}
  *   每只 = `{name, code, board, streak, pct, basis, rank, poolSize}`；缺 2 只时给出 missing。
  */
+/**
+ * 第四十一条【首日破百次日 · 全场空仓】判据（2026-12-03 用户口径）。
+ *
+ * 「首日破百」= T-1：prev(T-1) > 100，且其前两日 prev2(T-2) < 80、prev3(T-3) < 80
+ *   （与第四十条同一份计数、同一条严格比较：80 / 100 不算）。
+ * 「次日」= 今天 T（不要求今天数量满足什么；今天就是破百后的第一个交易日）。
+ *
+ * ⚠️ 与第四十条互斥：40 = 破百【当天】；41 = 破百【次日】。
+ * ⚠️ 判不出（prev / prev2 / prev3 任一缺失）⇒ ok:false，⛔ 不许当成「不空仓」定稿存档。
+ *
+ * @param {{todayCount?:number|null, prevCount?:number|null, prev2Count?:number|null, prev3Count?:number|null}} counts
+ * @returns {{ok:boolean, hit:boolean, today:number|null, prev:number|null, prev2:number|null, prev3:number|null, note:string}}
+ */
+export function judgeAfterFirst100(counts) {
+  const c = counts || {};
+  const today = _num(c.todayCount);
+  const prev = _num(c.prevCount);
+  const prev2 = _num(c.prev2Count);
+  const prev3 = _num(c.prev3Count);
+  const missing = [];
+  if (prev === null) missing.push('前一交易日');
+  if (prev2 === null) missing.push('前二交易日');
+  if (prev3 === null) missing.push('前三交易日');
+  if (missing.length > 0) {
+    return {
+      ok: false, hit: false, today: today, prev: prev, prev2: prev2, prev3: prev3,
+      note: '「最近多板」三日计数不完整（' + missing.join(' / ') + ' 缺失）⇒ 第四十一条判不出。'
+    };
+  }
+  const hit = prev3 < 80 && prev2 < 80 && prev > 100;
+  return {
+    ok: true, hit: hit, today: today, prev: prev, prev2: prev2, prev3: prev3,
+    note: hit
+      ? ('前一交易日 ' + prev + ' 只（首次 > 100；其前两日 ' + prev2 + ' / ' + prev3 + ' 都 < 80）⇒ 今天是首日破百次日。')
+      : ''
+  };
+}
+
 export function pickNewCycleStocks(o) {
   const x = o || {};
   const members = Array.isArray(x.members) ? x.members : [];

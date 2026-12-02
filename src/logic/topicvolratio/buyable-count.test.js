@@ -36,6 +36,8 @@ import {
   ROUNDABOUT_GRAY_TAG,
   // ★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条：首次破百 ⇒ 只买 2 只，其它买点行全部不买
   NEW_CYCLE_GRAY_TAG,
+  // ★ [AFTER-FIRST100 2026-12-03 用户口径] 第四十一条：首日破百次日 ⇒ 全场空仓，所有行不买
+  AFTER_FIRST100_GRAY_TAG,
   TOP30_HUDDLE_TAG,
   CATCH_UP_TAG,
   WEAK_HUDDLE_TAG,
@@ -51,7 +53,7 @@ function read(rel) {
 }
 
 describe('[BUYABLE-COUNT] 「不买」标签总表', () => {
-  it('十五枚已知「不买 / 不开新仓」标签全部登记', () => {
+  it('十六枚已知「不买 / 不开新仓」标签全部登记', () => {
     expect(NO_BUY_ACTION_TAGS).toEqual([
       EBB_NO_BUY_TAG,
       CASH_NO_BUY_TAG,
@@ -74,7 +76,9 @@ describe('[BUYABLE-COUNT] 「不买」标签总表', () => {
       // ★★ [ROUNDABOUT 2026-11-29 用户口径] 第三十九条：当天有绕异动成功的票 ⇒ 常规题材块其它票不买
       ROUNDABOUT_GRAY_TAG,
       // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条：首次破百 ⇒ 只买 2 只，其它买点行全部不买
-      NEW_CYCLE_GRAY_TAG
+      NEW_CYCLE_GRAY_TAG,
+      // ★★ [AFTER-FIRST100 2026-12-03 用户口径] 第四十一条：首日破百次日 ⇒ 全场空仓，所有行不买
+      AFTER_FIRST100_GRAY_TAG
     ]);
     expect(new Set(NO_BUY_ACTION_TAGS).size).toBe(NO_BUY_ACTION_TAGS.length);   // 不许重复
   });

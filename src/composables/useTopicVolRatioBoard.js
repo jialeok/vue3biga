@@ -2502,6 +2502,9 @@ export function useTopicVolRatioBoard() {
       //   ⚠️ 计数未 hydrate（首帧）⇒ null ⇒ 规则层判不出、不施加限制；hydrate 完成后
       //      reactive 缓存会让本 computed 自动重算（与其它跨日输入同一条 §10 红线）。
       const _ncPrevPrev = pd ? (getPreviousTradingDay(pd) || '') : '';
+      // ★★ [AFTER-FIRST100 2026-12-03 用户口径] 第四十一条要判「昨天是不是【首日】破百」：
+      //   需要 T-3（前一交易日的前二日）也 < 80 ⇒ 多取一天计数（同一份 recent_multi_data，⛔ 不新开请求口径）。
+      const _ncPrevPrev2 = _ncPrevPrev ? (getPreviousTradingDay(_ncPrevPrev) || '') : '';
       const _ncRm = getRecentMultiData() || {};
       const _ncCountOf = function (dd) {
         const r = dd ? _ncRm[dd] : null;
@@ -2658,7 +2661,9 @@ export function useTopicVolRatioBoard() {
         newCycleCounts: {
           today: _ncCountOf(d),
           prev: _ncCountOf(pd),
-          prev2: _ncCountOf(_ncPrevPrev)
+          prev2: _ncCountOf(_ncPrevPrev),
+          // ★ 第四十一条「首日破百次日」判定用（T-3 < 80 才能证明 T-1 是【首次】过百）
+          prev3: _ncCountOf(_ncPrevPrev2)
         },
         streakByName: rec.streakMap || null
       });
@@ -3448,6 +3453,8 @@ export function useTopicVolRatioBoard() {
           coreTopicsLoaded: isCoreTopicsCloudLoaded(),
           // ★★ [NEW-CYCLE-PENDING 2026-12-02] 存档里没有第四十条事实 ⇒ 是「输入缺失时算的」⇒ stale。
           requireNewCycle: true,
+          // ★★ [AFTER-FIRST100 2026-12-03] 第四十一条事实同理（同一份四日计数）。
+          requireAfterFirst100: true,
           inputsSig: currentInputsSig.value,
           // 库里还没有 inputs_sig 列（已降级）⇒ ⛔ 不许把「缺字段」当过期，否则每次开页面都重算
           inputsSigSupported: isPlanSnapshotInputsSigSupported(),
@@ -3512,6 +3519,12 @@ export function useTopicVolRatioBoard() {
     //   数据补齐也永远不重算（11-30 的现场就是这样被冻住的）。⇒ 只展示、不落库，下次重算。
     if (!plan.newCycle || plan.newCycle.ok !== true) {
       _dbgLog('[TVRB-SNAPSHOT] ' + key + ' 第四十条事实未就绪（ok!==true）⇒ 本次不入库，等计数到货后重算');
+      return;
+    }
+    // ★★ [AFTER-FIRST100 2026-12-03] 第四十一条的计数同样异步：判不出就只展示、不落库，
+    //   否则「首日破百次日」的空仓结论永远判不出来，旧结论却已被冻结。
+    if (!plan.afterFirst100 || plan.afterFirst100.ok !== true) {
+      _dbgLog('[TVRB-SNAPSHOT] ' + key + ' 第四十一条事实未就绪（ok!==true）⇒ 本次不入库，等计数到货后重算');
       return;
     }
     // ★★ [NEXT-DAY-BUY-4 2026-11-28] 这里【不再】因为「上一日 nextDayBuy 还在读」而拒绝存档：
@@ -3690,6 +3703,8 @@ export function useTopicVolRatioBoard() {
       rulesSig: currentRulesSig.value,
       // ★★ [NEW-CYCLE-PENDING 2026-12-02] 同 `_loadPlanSnapshot`：缺第四十条事实 ⇒ stale。
       requireNewCycle: true,
+      // ★★ [AFTER-FIRST100 2026-12-03] 同 `_loadPlanSnapshot`：缺第四十一条事实 ⇒ stale。
+      requireAfterFirst100: true,
       coreTopicsLoaded: isCoreTopicsCloudLoaded(),
       inputsSig: currentInputsSig.value,
       // 库里还没有 inputs_sig 列（已降级）⇒ ⛔ 不许把「缺字段」当过期，否则每次开页面都重算

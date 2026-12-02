@@ -2,17 +2,19 @@
 //
 // 覆盖用户 2026-12-02 给出的口径：
 //   · 触发：前两个交易日「最近多板」数量 < 80、当天 > 100（严格）；只触发首次过百那一天；
-//   · 选票：数量最多的题材里，二板 1 只 + 三板 1 只（板数 = 昨天收盘连板数）；
-//     只主板、排除竞价一字、每档按 10日涨幅（竞价口径）取最高；
-//   · 两档任一凑不出 ⇒ 当天不出票；
+//   · 选票：数量最多的题材里「昨天二板 + 昨天三板」合并成同一候选池，
+//     按 10日涨幅（竞价口径）降序取前 2（可同板 / 混板）；只主板、排除竞价一字；
+//   · 合并池不足 2 只 ⇒ 当天不出票；
 //   · 后果：只买这 2 只，其它买点行灰化 / 让路；唯一保留第三十七条续命；卖点侧不变。
+//   ★ 2026-12-03 新增第四十一条：首日破百【次日】⇒ 全场空仓（含续命），所有买点灰化。
 
 import { describe, it, expect } from 'vitest';
-import { judgeNewCycleTrigger, pickNewCycleStocks } from './new-cycle-first100.js';
-import { _applyNewCycleFirst100 } from './tvrb-blocks.js';
+import { judgeNewCycleTrigger, pickNewCycleStocks, judgeAfterFirst100 } from './new-cycle-first100.js';
+import { _applyNewCycleFirst100, _applyAfterFirst100Cash } from './tvrb-blocks.js';
 import {
   NEW_CYCLE_GRAY_TAG,
   NEW_CYCLE_BUY_TAG,
+  AFTER_FIRST100_GRAY_TAG,
   NO_BUY_ACTION_TAGS
 } from './tvrb-constants.js';
 
@@ -399,5 +401,82 @@ describe('第40条 · _applyNewCycleFirst100 接线', function() {
       });
     });
     expect(plan.pickCount).toBe(2);
+  });
+});
+
+// ── 第41条 · 首日破百次日 · 全场空仓（2026-12-03 用户口径） ───────────────────────────
+describe('第41条 · 首日破百次日 · 全场空仓', function() {
+  it('12-01：11-30 是首日破百（103 > 100，前两日 60 / 51 都 < 80）⇒ 命中次日', function() {
+    const r = judgeAfterFirst100({ todayCount: 209, prevCount: 103, prev2Count: 60, prev3Count: 51 });
+    expect(r.ok).toBe(true);
+    expect(r.hit).toBe(true);
+    expect(r.note).toContain('首日破百次日');
+  });
+
+  it('12-02 不是次日（11-30 已过百，12-01 的前两日不是都 < 80）', function() {
+    const r = judgeAfterFirst100({ todayCount: 80, prevCount: 209, prev2Count: 103, prev3Count: 60 });
+    expect(r.ok).toBe(true);
+    expect(r.hit).toBe(false);
+  });
+
+  it('11-30 自己不是「次日」（前一日 60 < 80）', function() {
+    const r = judgeAfterFirst100({ todayCount: 103, prevCount: 60, prev2Count: 51, prev3Count: 45 });
+    expect(r.ok).toBe(true);
+    expect(r.hit).toBe(false);
+  });
+
+  it('计数缺失 ⇒ ok:false（定稿门控 / 存档完整性据此拦截，⛔ 不许当成「不空仓」）', function() {
+    const r = judgeAfterFirst100({ prevCount: 103, prev2Count: 60 });
+    expect(r.ok).toBe(false);
+    expect(r.hit).toBe(false);
+    expect(r.note).toContain('判不出');
+  });
+
+  it('★ 命中后：全场空仓 —— 所有通道清空、续命也清、所有行灰化、pickCount=0', function() {
+    const p1 = pick('九阳股份', '竞价买');
+    const p2 = pick('旧龙票', '分歧日不买');
+    p2.actionNote = '【第十九条】分歧日不买。';
+    const out = {
+      blocks: [{ topic: '大消费', picks: [p1, p2], notes: [] }],
+      buy: { heavy: null, candidates: [] },
+      newDragonLife: { topic: '续命', picks: [pick('续命票', '新龙续命')] },
+      newCycleBuy: { topic: '新周期', picks: [pick('新周期票', NEW_CYCLE_BUY_TAG)] },
+      top30Huddle: { picks: [pick('抱团票', '30日涨幅抱团')] },
+      nextDayCarry: { picks: [pick('承接票', '次日承接')] },
+      abnormal: { show: true },
+      cashAlert: { show: true, headline: '旧标语' },
+      buyNames: new Set(['九阳股份', '旧龙票', '续命票']),
+      notes: [],
+      pickCount: 3
+    };
+    const res = _applyAfterFirst100Cash(out, {
+      counts: { today: 209, prev: 103, prev2: 60, prev3: 51 }
+    });
+    expect(res.hit).toBe(true);
+    // 空仓标语（视图据此整段灰化）
+    expect(out.cashAlert.show).toBe(true);
+    expect(out.cashAlert.ruleNo).toBe(41);
+    expect(out.cashAlert.headline).toContain('全场空仓');
+    // 所有通道清空（含续命 / 新周期 / 抱团 / 承接）
+    expect(out.newDragonLife).toBeNull();
+    expect(out.newCycleBuy).toBeNull();
+    expect(out.top30Huddle).toBeNull();
+    expect(out.nextDayCarry).toBeNull();
+    // 行：可买的改成空仓灰化标签；已是「不买」的保留原标签但同样灰化
+    expect(p1.buyActionTag).toBe(AFTER_FIRST100_GRAY_TAG);
+    expect(p1.noBuyRowGray).toBe(true);
+    expect(p1.afterFirst100Gray).toBe(true);
+    expect(p2.buyActionTag).toBe('分歧日不买');
+    expect(p2.noBuyRowGray).toBe(true);
+    expect(p2.actionNote).toContain('第41条');
+    // 名单 / 计数
+    expect(out.buyNames.size).toBe(0);
+    expect(out.pickCount).toBe(0);
+    // 说明区
+    expect(out.notes.join(' ')).toContain('全场空仓');
+  });
+
+  it('灰化标签必须并入 NO_BUY_ACTION_TAGS（⛔ 不进买点档）', function() {
+    expect(NO_BUY_ACTION_TAGS.indexOf(AFTER_FIRST100_GRAY_TAG) >= 0).toBe(true);
   });
 });

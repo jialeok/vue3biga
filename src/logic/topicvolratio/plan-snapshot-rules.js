@@ -495,7 +495,9 @@
 //   64 → 65：旧存档没这段说明 ⇒ 重算一次，让用户能对照复核。
 // ★★ [NEW-CYCLE-MERGED 2026-12-03 用户纠正] 选票口径改为「二板+三板合并池取前 2」，
 //   ⛔ 不再「二板 1 只 + 三板 1 只」⇒ 65 → 66，所有旧存档必须按新口径重算。
-export const TVRB_RULES_VERSION = 66;
+// ★★ [AFTER-FIRST100 2026-12-03 用户口径] 新增第四十一条「首日破百次日 · 全场空仓」⇒ 66 → 67，
+//   所有旧存档必须重算（12-01 那类日子要从「正常选票」改成「全场空仓」）。
+export const TVRB_RULES_VERSION = 67;
 
 /**
  * 输入完整性指纹版本。新增 / 删除「完整性判据」时 +1 ⇒ 所有存档按新判据重算一次。
@@ -653,6 +655,13 @@ export function resolvePlanSnapshotFreshness(snap, opts) {
   //   ⛔ 不是「今天不是首次过百」。判 stale ⇒ 数据补齐后重算覆盖（与 inputs_sig 残缺同一套语义）。
   //   ⚠️ 只在调用方显式要求时生效（`requireNewCycle`）——历史测试夹具 / 其它调用方不受影响。
   if (o.requireNewCycle === true && s.plan && (!s.plan.newCycle || s.plan.newCycle.ok !== true)) {
+    return 'stale';
+  }
+  // ★★ [AFTER-FIRST100 2026-12-03 用户口径] 第四十一条「首日破百次日 · 全场空仓」同样吃这套完整性：
+  //   缺 `afterFirst100` / `ok !== true` ⇒ 存档是在「四日计数没到齐」时算的，⛔ 不是「今天不空仓」
+  //   ⇒ 判 stale，数据补齐后重算。⚠️ 只在调用方显式要求时生效（旧夹具不受影响）。
+  if (o.requireAfterFirst100 === true && s.plan &&
+      (!s.plan.afterFirst100 || s.plan.afterFirst100.ok !== true)) {
     return 'stale';
   }
   const cur = String(o.rulesSig || '').trim();
