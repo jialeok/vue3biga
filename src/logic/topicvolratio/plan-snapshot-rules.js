@@ -489,7 +489,9 @@
 // ★★ [NEW-CYCLE-KEY 2026-12-02 用户报障「还是一样」] 键名不匹配（today vs todayCount）+
 //   连板事实没透出（streakMap 只在 ebbCtx / 白名单漏字段）⇒ 第四十条即使规则版本对了也出不了票。
 //   62 → 63：强制所有已按 62 算过的存档再重算一次。
-export const TVRB_RULES_VERSION = 63;
+// ★★ [NEW-CYCLE-GRAY 2026-12-02] 已是「不买」的旧票漏灰化（九阳现场）+ 视图块灰化条件漏 newCycleGray。
+//   63 → 64：旧结论里「没灰化」的行必须重算，否则存档命中后永远不灰。
+export const TVRB_RULES_VERSION = 64;
 
 /**
  * 输入完整性指纹版本。新增 / 删除「完整性判据」时 +1 ⇒ 所有存档按新判据重算一次。

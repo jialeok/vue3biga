@@ -519,7 +519,7 @@
                   v-for="b in blocks"
                   :key="'tvrb-buy-' + b.topic"
                   :block="b"
-                  :gray="!!b.prevEbbGray || !!b.leaderLimitDownGray || !!b.topicVolWeakGray || (!!b.abnormalTopicGray)"
+                  :gray="!!b.prevEbbGray || !!b.leaderLimitDownGray || !!b.topicVolWeakGray || (!!b.abnormalTopicGray) || !!b.newCycleGray"
                 />
               </div>
               <div

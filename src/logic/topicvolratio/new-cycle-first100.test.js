@@ -258,6 +258,36 @@ describe('第40条 · _applyNewCycleFirst100 接线', function() {
     expect(out.newCycle.hit).toBe(false);
   });
 
+  it('★ 已是「不买」的旧票（如 11-30 九阳=分歧日不买）也必须灰化', function() {
+    // 🔴 用户报障：「那只九阳股份为什么还正常显示？不是灰化吗？」
+    //   旧实现跳过 `!_isBuyablePick(p)` 的票 ⇒ 没有 noBuyRowGray / 块也没有 newCycleGray。
+    const p = pick('九阳股份', '分歧日不买');
+    p.actionNote = '【第十九条】平均量比 15.03 ＜ 25 ⇒ 分歧日不买。';
+    const out = {
+      blocks: [{ topic: '大消费', picks: [p], notes: [] }],
+      buy: { heavy: null, candidates: [] },
+      newDragonLife: null,
+      newCycleBuy: null,
+      newCycle: null,
+      abnormal: { show: true },
+      cashAlert: { show: true },
+      buyNames: new Set(['九阳股份']),
+      notes: []
+    };
+    const res = _applyNewCycleFirst100(out, {
+      counts: { todayCount: 103, prevCount: 60, prev2Count: 51 },
+      streakByName: streakByName
+    }, list, { dragonMap: new Map() });
+    expect(res.hit).toBe(true);
+    // 更具体的不买理由要保留（⛔ 不覆盖成泛泛的「其它不买」）
+    expect(p.buyActionTag).toBe('分歧日不买');
+    expect(p.noBuyRowGray).toBe(true);
+    expect(p.newCycleGray).toBe(true);
+    expect(out.blocks[0].newCycleGray).toBe(true);
+    expect(p.actionNote).toContain('第40条');
+    expect(out.buyNames.has('九阳股份')).toBe(false);
+  });
+
   it('计数缺失 ⇒ newCycle.ok=false（定稿门控据此等待，⛔ 不许定稿存档）', function() {
     const out = buildOut();
     const res = _applyNewCycleFirst100(out, {

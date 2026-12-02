@@ -1312,17 +1312,29 @@ export function _applyNewCycleFirst100(out, opts, list, fOpts) {
         if (out.buyNames && typeof out.buyNames.add === 'function') out.buyNames.add(nm);
         return;
       }
-      if (!_isBuyablePick(p)) return;
+      // ★★ [NEW-CYCLE-GRAY 2026-12-02 用户报障「九阳股份为什么还正常显示，不是灰化吗」]
+      //   🔴 原实现 `if (!_isBuyablePick(p)) return;` 把【已经是「不买」的票】（如第十九条
+      //   「分歧日不买」/ 第三十六「逼近红线不买」）直接跳过 ⇒ 既不写 `noBuyRowGray`，
+      //   也不给块盖 `newCycleGray` ⇒ 视图按「正常行」渲染，看着就是没让路。
+      //   ⇒ 保留它更具体的不买理由（标签 / 说明不动），但**必须补上灰化旗子**；
+      //     能买的旧票仍然改写成「首日破百 · 其它不买」。
+      const _alreadyNoBuy = !_isBuyablePick(p);
       gray++;
       p.position = '';
       p.holdTag = '';
-      p.buyActionTag = NEW_CYCLE_GRAY_TAG;
-      p.buyActionTone = NEW_CYCLE_GRAY_TONE;
       p.noBuyRowGray = true;
       p.newCycleGray = true;
-      p.actionNote = '【第' + NEW_CYCLE_RULE_NO + '条 · 首日破百 · 新周期】今天只买数量最多题材【' +
-        res.topic + '】里的二板 1 只 + 三板 1 只；本股今天【不买】—— 所有旧规则（异动 / 空仓日 / 抱团 /' +
-        '候补 / 新龙 / 补涨 / 承接 / 绕异动）在这个节点一律让路。⛔ 不替补、不顺延。';
+      if (_alreadyNoBuy) {
+        p.actionNote = String(p.actionNote || '') +
+          '；【第' + NEW_CYCLE_RULE_NO + '条】今天只买数量最多题材【' + res.topic +
+          '】里的二板 1 只 + 三板 1 只 ⇒ 本股今天不买（灰化），旧规则让路。';
+      } else {
+        p.buyActionTag = NEW_CYCLE_GRAY_TAG;
+        p.buyActionTone = NEW_CYCLE_GRAY_TONE;
+        p.actionNote = '【第' + NEW_CYCLE_RULE_NO + '条 · 首日破百 · 新周期】今天只买数量最多题材【' +
+          res.topic + '】里的二板 1 只 + 三板 1 只；本股今天【不买】—— 所有旧规则（异动 / 空仓日 / 抱团 /' +
+          '候补 / 新龙 / 补涨 / 承接 / 绕异动）在这个节点一律让路。⛔ 不替补、不顺延。';
+      }
       if (out.buyNames && typeof out.buyNames.delete === 'function') out.buyNames.delete(nm);
     });
     if (gray > 0) b.newCycleGray = true;
