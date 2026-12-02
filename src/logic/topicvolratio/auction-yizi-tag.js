@@ -62,7 +62,10 @@ export const TVRB_BUY_BLOCK_KEYS = [
   'range10Backup', 'weakHuddle', 'catchUp',
   // ★★ [RULE-35-RENDER 2026-11-19] 第三十五条槽位（`out.top30Huddle`，见 tvrb-plan.js）
   //   漏了它 ⇒ 那一行的一字票不会挂「竞价一字涨停」标签（同一类静默漏标）。
-  'top30Huddle'
+  'top30Huddle',
+  // ★★ [YIZI-KEEP 2026-12-03] 第四十二/四十三条的独立买点块（`out.newCycleBuy`）——
+  //   42/43 起竞价一字【照选】⇒ 必须进这份清单，否则独立块的一字票漏标（与 35 条同一类静默漏标）。
+  'newCycleBuy'
 ];
 
 /**

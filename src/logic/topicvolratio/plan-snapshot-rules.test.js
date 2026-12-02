@@ -375,7 +375,7 @@ describe('tvrb · [RULES-BUMP-ALL] 规则升级后历史日也重算', () => {
     // ★★ [NEW-CYCLE-MERGED 2026-12-03] 二板+三板合并池取前 2 ⇒ 65 → 66
     // ★★ [AFTER-FIRST100 2026-12-03] 新增第四十一条（破百次日空仓）⇒ 66 → 67
     // ★★ [NEW-CYCLE-CONTINUE 2026-12-03] 新增第四十二/四十三条（新周期延续）⇒ 67 → 68
-    expect(TVRB_RULES_VERSION).toBe(69);
+    expect(TVRB_RULES_VERSION).toBe(70);
   });
 
   // ★★ [ABN-MAINBOARD-GUARD 2026-11-14] 第三十四条「全场十日涨幅最高票」只认主板。
@@ -532,7 +532,7 @@ describe('tvrb · [RULES-BUMP-ALL] 规则升级后历史日也重算', () => {
     // ★★ [NEW-CYCLE-MERGED 2026-12-03] 二板+三板合并池取前 2 ⇒ 65 → 66
     // ★★ [AFTER-FIRST100 2026-12-03] 新增第四十一条（破百次日空仓）⇒ 66 → 67
     // ★★ [NEW-CYCLE-CONTINUE 2026-12-03] 新增第四十二/四十三条（新周期延续）⇒ 67 → 68
-    expect(TVRB_RULES_VERSION).toBe(69);
+    expect(TVRB_RULES_VERSION).toBe(70);
     expect(_swCacheNo(readFileSync('public/sw.js', 'utf8'))).toBeGreaterThanOrEqual(67);
   });
 

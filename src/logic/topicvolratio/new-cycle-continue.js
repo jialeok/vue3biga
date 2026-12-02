@@ -79,7 +79,11 @@ export function resolveNewCyclePhase(countsByDate, today) {
  *   ② 该题材里【20日涨幅竞价口径】名次最靠前的那只 = 题材总龙；
  *   ③ 该题材里【连板票最高】的那只；
  *   ④ 两只相同 ⇒ 只买 1 只。
- * 只主板、排除竞价一字（沿用第40条口径）。连板并列 ⇒ 20日名次更靠前优先。
+ * 只主板（沿用第40条口径）。
+ * ★★ [YIZI-KEEP 2026-12-03 用户口径] 竞价一字【照常选进、只打标签】（「竞价一字涨停，等下杀买」），
+ *   ⛔ 不再排除 / 不顺延 —— 用户原话：「这个规则不用排除竞价一字了，因为题材比较稳定了，
+ *   接下来小于80只那个规则也不要排除一字，一字照选，添加上标签（那个旧规则标签一样）」。
+ * 连板并列 ⇒ 20日名次更靠前优先。
  *
  * @param {{members:Array, streakOf:Function, rank20Of:Function, pctOf:Function, mainBoardOf:Function}} o
  * @returns {{ok:boolean, dragon:object|null, streakTop:object|null, picks:Array, note:string,
@@ -92,7 +96,7 @@ export function pickNewCycleContinue(o) {
   members.forEach(function(m) {
     const name = String((m && m.name) || '').trim();
     if (!name) return;
-    if (m.isYizi === true) return;
+    // ★ [YIZI-KEEP 2026-12-03] 竞价一字不再排除：照常进候选，选中后由调用方打「等下杀买」标签。
     const code = String(m.code || '').trim();
     if (typeof x.mainBoardOf === 'function' && !x.mainBoardOf(code, name)) return;
     const r20 = (typeof x.rank20Of === 'function' ? x.rank20Of(name, m) : null) || {};
@@ -105,7 +109,9 @@ export function pickNewCycleContinue(o) {
       r20rank: _num(r20.rank),
       r20basis: String(r20.basis || 'auction'),
       pct10: _num(p10.pct),
-      pct10basis: String(p10.basis || 'close')
+      pct10basis: String(p10.basis || 'close'),
+      // 竞价一字（选中后只打标签「等下杀买」，⛔ 不排除 / 不顺延）
+      isYizi: m.isYizi === true
     });
   });
 
@@ -135,7 +141,14 @@ export function pickNewCycleContinue(o) {
 
   let note = '';
   if (!dragon) {
-    note = '该题材里没有可判「20日涨幅名次」的票（竞价榜未就绪 / 只主板）⇒ 判不出总龙，当天不出票。';
+    // ★ [MISSING-DATA 2026-12-03 用户口径] 缺什么必须写出来：
+    //   「20日名次判不出 ⇒ 当天不接管（旧规则照常）。是的，你写提示说缺什么数据，
+    //    旧规则好像缺这个数据也提示不出票的。」
+    //   ⇒ 明确点名缺失的输入（20日涨幅 9:26 竞价榜 / 名次），并说明旧规则缺这份数据同样出不了票。
+    const hasCand = candidates.length > 0;
+    note = hasCand
+      ? '该题材的票里没有可判「20日涨幅 · 9:26 竞价口径名次」的（20日竞价榜 / 名单未就绪）⇒ 判不出题材总龙，当天不出票；旧规则缺这份数据同样提示不出票。'
+      : '该题材里没有主板可判的票（只主板）⇒ 判不出题材总龙，当天不出票。';
   } else if (!streakTop) {
     note = '该题材里没有连板票（≥2 板）⇒ 只买总龙 1 只。';
   } else if (dragon.name === streakTop.name) {

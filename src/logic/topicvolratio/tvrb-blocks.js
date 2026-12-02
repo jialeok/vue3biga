@@ -1614,7 +1614,10 @@ export function _applyNewCycleContinue(out, opts, list, fOpts) {
     mainBoardOf: function(code) { return isMainBoardRankEligible(code); }
   });
   res.picks = picked.picks.map(function(r) {
-    return { name: r.name, code: r.code, streak: r.streak, r20pct: r.r20pct, r20rank: r.r20rank, pct10: r.pct10 };
+    return {
+      name: r.name, code: r.code, streak: r.streak, r20pct: r.r20pct, r20rank: r.r20rank,
+      pct10: r.pct10, isYizi: r.isYizi === true
+    };
   });
   res.note = picked.note;
   if (!picked.ok) {
@@ -1738,6 +1741,8 @@ function _continuePickReason(r, topic) {
   }
   if (r.streak !== null && r.streak !== undefined) parts.push('昨天收盘 ' + r.streak + ' 连板');
   parts.push('总龙 / 连板最高二选一命中');
+  // ★ [YIZI-KEEP 2026-12-03] 一字照选：行内说明把「买不进、等下杀」写清楚（标签另挂）
+  if (r.isYizi === true) parts.push('竞价一字涨停 ⇒ 照常选进，挂【' + AUCTION_YIZI_WAIT_TAG + '】');
   return parts.join('、');
 }
 
@@ -1757,7 +1762,11 @@ function _buildNewCycleContinueBlock(rows, list, fOpts, meta) {
       code: String(r.code || (member && member.code) || '').trim(),
       pctText: formatRangePct(r.pct10),
       aucShare: member ? _num(member.aucShare) : null,
-      position: ''
+      position: '',
+      // ★ [YIZI-KEEP 2026-12-03] 竞价一字照选：显式带出客观标记 + 标签（独立块不过常规块的 annotate 判定，
+      //   因为这里没有 aucPct；用选票时同一份成员行 isYizi，§6 单一真相）。
+      aucLimitUp: r.isYizi === true,
+      auctionYiziTag: r.isYizi === true ? AUCTION_YIZI_WAIT_TAG : ''
     };
   });
   const factLine = arr.map(function(r) { return '【' + r.name + '】' + _continuePickReason(r, m.topic); }).join('；');
@@ -1789,7 +1798,8 @@ function _buildNewCycleContinueBlock(rows, list, fOpts, meta) {
         '某天早盘竞价看板数量 < ' + NEW_CYCLE_WINDOW_END_BELOW + ' ⇒ 恢复原规则。',
       '【选票】数量最多的题材里：① 20日涨幅（9:26 竞价口径）名次最靠前的那只 = 题材总龙；' +
         '② 连板最高（昨天收盘连板数）的那只；③ 两只相同 ⇒ 只买 1 只。',
-      '【资格】只主板、排除竞价一字；连板并列 ⇒ 20日名次更靠前优先；竞价口径未就绪 ⇒ 退收盘口径并在行内标注。',
+      '【资格】只主板；竞价一字【照常选进、只挂「' + AUCTION_YIZI_WAIT_TAG + '」标签】（⛔ 不排除、不顺延）；' +
+        '连板并列 ⇒ 20日名次更靠前优先；竞价口径未就绪 ⇒ 退收盘口径并在行内标注。',
       (m.note ? '⚠️ ' + m.note : ''),
       '【让路】其它买点（异动 / 空仓日 / 抱团 / 补涨 / 候补 / 新龙 / 承接 / 绕异动）全部灰化；唯一保留第三十七条续命。'
     ].filter(function(s) { return !!s; }),

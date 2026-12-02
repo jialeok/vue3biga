@@ -9,6 +9,7 @@ import { describe, it, expect } from 'vitest';
 import { resolveNewCyclePhase, pickNewCycleContinue } from './new-cycle-continue.js';
 import { _applyNewCycleContinue } from './tvrb-blocks.js';
 import { NEW_CYCLE_CONTINUE_GRAY_TAG, NO_BUY_ACTION_TAGS } from './tvrb-constants.js';
+import { AUCTION_YIZI_WAIT_TAG } from './auction-yizi-tag.js';
 
 const DAYS = {
   '2026-11-26': 51, '2026-11-27': 60, '2026-11-30': 103,
@@ -85,7 +86,7 @@ describe('第42/43条 · 选票 pickNewCycleContinue', function() {
     },
     rank20Of: function(n) {
       const m = { '盛剑科技': { pct: 101.21, rank: 4 }, '先导基电': { pct: 35.08, rank: 46 },
-        '克来机电': { pct: 35.84, rank: 45 }, '一字票': { pct: 200, rank: 1 }, '创业板票': { pct: 150, rank: 2 } };
+        '克来机电': { pct: 35.84, rank: 45 }, '一字票': { pct: 12.5, rank: 60 }, '创业板票': { pct: 150, rank: 2 } };
       return m[n] || null;
     },
     pctOf: function(n) { return { pct: 10, basis: 'auction' }; },
@@ -115,9 +116,17 @@ describe('第42/43条 · 选票 pickNewCycleContinue', function() {
     expect(r.note).toContain('只买总龙');
   });
 
-  it('竞价一字 / 非主板不参与', function() {
-    const r = pickNewCycleContinue(opts);
-    expect(r.picks.map(function(x) { return x.name; })).not.toContain('一字票');
+  it('竞价一字【照选】、非主板不参与（一字只打标签，不排除）', function() {
+    // ★ [YIZI-KEEP 2026-12-03 用户口径] 一字不再排除：一字票名次最靠前 ⇒ 照当选为总龙
+    const r = pickNewCycleContinue(Object.assign({}, opts, {
+      rank20Of: function(n) {
+        if (n === '一字票') return { pct: 200, rank: 1 };
+        return opts.rank20Of(n);
+      }
+    }));
+    expect(r.dragon.name).toBe('一字票');
+    expect(r.dragon.isYizi).toBe(true);
+    expect(r.picks.map(function(x) { return x.name; })).toContain('一字票');
     expect(r.picks.map(function(x) { return x.name; })).not.toContain('创业板票');
   });
 
@@ -171,6 +180,24 @@ describe('第42/43条 · 接管与灰化', function() {
     expect(out.newDragonLife.picks[0].name).toBe('续命票');
     expect(Array.from(out.buyNames).sort()).toEqual(['先导基电', '盛剑科技', '续命票'].sort());
     expect(out.notes.join(' ')).toContain('新周期延续');
+  });
+
+  it('竞价一字照选：选中后照常买，并挂「竞价一字涨停 · 等下杀买」标签', function() {
+    const out = buildOut();
+    const list2 = [{ topic: '半导体', count: 53, rank: 1, members: [
+      { name: '盛剑科技', code: '603988', isYizi: true },
+      { name: '先导基电', code: '600641' }
+    ] }];
+    const r = _applyNewCycleContinue(out, Object.assign({}, opts, {
+      streakByName: new Map([['先导基电', { streak: 3 }]]),
+      range20Rank: new Map([
+        ['盛剑科技', { pct: 101.21, rank: 4 }],
+        ['先导基电', { pct: 35.08, rank: 46 }]
+      ])
+    }), list2, {});
+    expect(r.picks.map(function(p) { return p.name; })).toContain('盛剑科技');
+    const yz = out.newCycleBuy.picks.filter(function(p) { return p.name === '盛剑科技'; })[0];
+    expect(yz.auctionYiziTag).toBe(AUCTION_YIZI_WAIT_TAG);
   });
 
   it('题材数量按「题材 toggle 统计条」同源：核心大类 电子/通信/算力 70，而不是细分 半导体 53', function() {
