@@ -120,6 +120,12 @@ export function pickNewCycleStocks(o) {
   pool2.sort(byPctDesc);
   pool3.sort(byPctDesc);
 
+  // ★★ [NEW-CYCLE-CALC 2026-12-03 用户要求] 说明里要能【对照计算过程】：
+  //   「那两只股票是计算出来的，不是指定的」⇒ 把每档的候选池 + 名次一并带出，
+  //   tvrb-blocks 据此写「候选 N 只、10日涨幅第 1」；⛔ 不是另算一份排序（同一份 pool）。
+  pool2.forEach(function(r, i) { r.rank = i + 1; r.poolSize = pool2.length; });
+  pool3.forEach(function(r, i) { r.rank = i + 1; r.poolSize = pool3.length; });
+
   const twoBoard = pool2[0] || null;
   const threeBoard = pool3[0] || null;
   const missing = [];
@@ -130,5 +136,12 @@ export function pickNewCycleStocks(o) {
     note = '数量最多的题材里【' + missing.join(' 与 ') + '】没有合格票（只主板 / 非竞价一字 / 10日涨幅可判）' +
       '⇒ 第四十条当天不出票。';
   }
-  return { twoBoard: twoBoard, threeBoard: threeBoard, note: note, missing: missing };
+  return {
+    twoBoard: twoBoard,
+    threeBoard: threeBoard,
+    note: note,
+    missing: missing,
+    // 供说明区展示「为什么是这两只」：已按 10日涨幅降序、并带 rank / poolSize
+    pools: { two: pool2, three: pool3 }
+  };
 }

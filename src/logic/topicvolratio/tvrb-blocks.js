@@ -1063,7 +1063,7 @@ export function _applyRoundaboutSuccess(out, hit, fOpts, list) {
  * @param {Array<object>} rows `pickNewCycleStocks` 返回的两只：`{name, code, board, streak, pct, basis}`
  * @param {Array} list 题材块数组（取成员补竞价占比）
  * @param {object} fOpts finishBuyBlock 入参
- * @param {{topic?:string, count?:number|null, note?:string}} [meta]
+ * @param {{topic?:string, count?:number|null, note?:string, calc?:Array<string>}} [meta]
  * @returns {object|null}
  */
 export function _buildNewCycleBuyBlock(rows, list, fOpts, meta) {
@@ -1122,11 +1122,13 @@ export function _buildNewCycleBuyBlock(rows, list, fOpts, meta) {
       '【触发】前两个交易日「最近多板」数量都 < 80、当天 > 100（严格）；只触发首次过百那一天。',
       '【选票】数量最多的题材【' + String(m.topic || '') + '】里：昨天二板 1 只 + 昨天三板 1 只；' +
         '★ 板数按【昨天收盘口径的连板标签】算（与题材 toggle 上的首板/二板/三板同源；' +
-        '不是今天收盘的板数）；排除竞价一字（买不进）；每档按【当天 9:26 竞价口径】10日涨幅取最高。',
-      '【让路】命中日只买这 2 只：第三十四条监管异动、第十九条空仓日、抱团 / 补涨 / 候补 / 新龙 / 承接 /' +
-        '绕异动等全部让路；唯一保留第三十七条【新龙续命】。卖点侧不变。',
-      m.note ? ('⚠️ ' + m.note) : ''
-    ].filter(function(s) { return !!s; }),
+        '不是今天收盘的板数）；排除竞价一字（买不进）；每档按【当天 9:26 竞价口径】10日涨幅取最高。'
+    ].concat(Array.isArray(m.calc) ? m.calc : [])
+      .concat([
+        '【让路】命中日只买这 2 只：第三十四条监管异动、第十九条空仓日、抱团 / 补涨 / 候补 / 新龙 / 承接 /' +
+          '绕异动等全部让路；唯一保留第三十七条【新龙续命】。卖点侧不变。',
+        m.note ? ('⚠️ ' + m.note) : ''
+      ]).filter(function(s) { return !!s; }),
     topic: NEW_CYCLE_BLOCK_TOPIC,
     rank: null,
     count: null,
@@ -1151,7 +1153,10 @@ export function _buildNewCycleBuyBlock(rows, list, fOpts, meta) {
     p.actionNote = '【第' + NEW_CYCLE_RULE_NO + '条 · 首日破百 · 新周期】' + boardText(r) +
       '、10日涨幅 ' + (isFinite(Number(r.pct)) ? Number(r.pct).toFixed(2) + '%' : '—') +
       '（' + (r.basis === 'auction' ? '9:26 竞价口径' : '收盘口径，竞价口径未就绪') + '）⇒ ' +
-      '今天照常买：它是数量最多题材【' + String(m.topic || '') + '】里该档的 10日涨幅最高（非竞价一字、只主板）。';
+      '今天照常买：它是数量最多题材【' + String(m.topic || '') + '】里该档的 10日涨幅最高（非竞价一字、只主板）' +
+      (Number(r.poolSize) > 1
+        ? '；该档候选 ' + Number(r.poolSize) + ' 只，按 10日涨幅排第 ' + (Number(r.rank) || 1) + ' 名'
+        : '；该档候选 1 只') + '。';
   });
   return block;
 }
@@ -1276,6 +1281,44 @@ export function _applyNewCycleFirst100(out, opts, list, fOpts) {
   res.picks = rows;
   res.note = picked.note || '';
 
+  // ★★ [NEW-CYCLE-CALC 2026-12-03 用户要求] 「那两只股票是计算出来的，不是指定的」
+  //   ⇒ 说明里逐步写出：触发计数 → 题材排名 → 两档候选与名次 → 取第 1 名。
+  //   ⛔ 这里的数字全部来自本次真实计算（trig / res / picked.pools），不许另写死的示例。
+  const _pctTxt = function(v) { return isFinite(Number(v)) ? Number(v).toFixed(2) + '%' : '—'; };
+  const _calcBasis = usedClose ? '收盘口径' : '9:26 竞价口径';
+  const _calcBasisNote = usedClose ? '；竞价口径未就绪' : '';
+  const _rankTopics = (Array.isArray(list) ? list : []).filter(function(t) {
+    return t && t.topic && Array.isArray(t.members) && t.members.length > 0 && _num(t.count) !== null;
+  }).slice().sort(function(a, b) {
+    const d = _num(b.count) - _num(a.count);
+    if (d !== 0) return d;
+    const ra = _num(a.rank); const rb = _num(b.rank);
+    return (ra === null ? 999 : ra) - (rb === null ? 999 : rb);
+  }).slice(0, 3);
+  const _topicTxt = _rankTopics.map(function(t) {
+    return t.topic + '(' + _num(t.count) + '只)';
+  }).join(' > ');
+  const _poolLine = function(label, pool) {
+    const arr = Array.isArray(pool) ? pool : [];
+    if (arr.length === 0) return label + '：候选 0 只 ⇒ 本档凑不出（当天不出票）';
+    return label + '：候选 ' + arr.length + ' 只（按' + _calcBasis + '排序' + _calcBasisNote + '）→ ' +
+      arr.slice(0, 3).map(function(r, i) {
+        return (i + 1) + '.' + r.name + ' ' + _pctTxt(r.pct);
+      }).join('、') + (arr.length > 3 ? ' 等' : '') +
+      ' ⇒ 取第 1 名' + (arr[0] ? '【' + arr[0].name + '】' : '') + '。';
+  };
+  const calcLines = [
+    '【计算过程 · 可逐条对照】① 触发：前二交易日 ' + trig.prev2 + ' → 前一交易日 ' + trig.prev +
+      ' → 当天 ' + trig.today + '（看板顶部「最近多板」合计行数；前两日都 < 80、当天 > 100，严格比较）。',
+    '② 选题材：按成员数从多到少 ' + (_topicTxt || '—') + ' ⇒ 取【' + res.topic + '】' +
+      ((res.count !== null && res.count !== undefined) ? '（' + res.count + ' 只）' : '') + '。',
+    '③ ' + _poolLine('二板档（昨天收盘 2 连板 · 只主板 · 非竞价一字 · 10日涨幅可判）', picked.pools && picked.pools.two),
+    '④ ' + _poolLine('三板档（昨天收盘 3 连板 · 只主板 · 非竞价一字 · 10日涨幅可判）', picked.pools && picked.pools.three),
+    '★ 上面两只不是预先指定的：先按三日计数触发 → 再按题材成员数选题材 → 两档各自按 10日涨幅取第 1 名；' +
+      '换一天数据变了，票就跟着变。'
+  ];
+  res.calc = calcLines;
+
   // ③ 让路：独立通道全部置 null（第三十七条续命保留）
   const _nullKeys = ['roundaboutBuy', 'range10Backup', 'weakHuddle', 'catchUp', 'top30Huddle',
     'newDragon', 'nextDayCarry', 'divergeBuy', 'ebbBuy', 'noYizi', 'smallTopic', 'bigTopic', 'ebbSecond'];
@@ -1308,7 +1351,10 @@ export function _applyNewCycleFirst100(out, opts, list, fOpts) {
         p.actionNote = '【第' + NEW_CYCLE_RULE_NO + '条 · 首日破百 · 新周期】' +
           (Number(r.board) === 3 ? '三板' : '二板') + '（昨天收盘 ' + (Number(r.streak) || 0) + ' 连板）、' +
           '10日涨幅 ' + (isFinite(Number(r.pct)) ? Number(r.pct).toFixed(2) + '%' : '—') +
-          '（' + (r.basis === 'auction' ? '9:26 竞价口径' : '收盘口径，竞价口径未就绪') + '）⇒ 今天照常买。';
+          '（' + (r.basis === 'auction' ? '9:26 竞价口径' : '收盘口径，竞价口径未就绪') + '）⇒ 今天照常买' +
+          (Number(r.poolSize) > 1
+            ? '（该档候选 ' + Number(r.poolSize) + ' 只，10日涨幅排第 ' + (Number(r.rank) || 1) + ' 名）。'
+            : '（该档候选 1 只）。');
         if (out.buyNames && typeof out.buyNames.add === 'function') out.buyNames.add(nm);
         return;
       }
@@ -1347,6 +1393,7 @@ export function _applyNewCycleFirst100(out, opts, list, fOpts) {
     blk = _buildNewCycleBuyBlock(remain, list, fOpts, {
       topic: res.topic,
       count: res.count,
+      calc: calcLines,
       note: usedClose ? '10日涨幅的竞价口径未就绪 ⇒ 本行已退回收盘口径（说明里逐行标注）。' : ''
     });
     if (blk) {
@@ -1380,7 +1427,8 @@ export function _applyNewCycleFirst100(out, opts, list, fOpts) {
       return { name: r.name, code: r.code, board: r.board, streak: r.streak, pct: r.pct, basis: r.basis };
     }),
     missing: picked.missing.slice(),
-    note: res.note
+    note: res.note,
+    calc: calcLines.slice()
   };
   const factText = '前两个交易日 ' + trig.prev2 + ' → ' + trig.prev + ' 只（都 < ' +
     NEW_CYCLE_PREV_MAX + '），今天 ' + trig.today + ' 只（> ' + NEW_CYCLE_TODAY_MIN +
@@ -1396,6 +1444,10 @@ export function _applyNewCycleFirst100(out, opts, list, fOpts) {
       ? '其它买点今天【全部让路 / 灰化】（含第三十四条监管异动、第十九条空仓日、抱团 / 补涨 / 候补 /' +
         '新龙 / 承接 / 绕异动）；唯一保留第三十七条【新龙续命】。卖点侧不变。'
       : ('⚠️ ' + res.note + '（今天不出票；旧规则同样让路，不会回退去选别的票。）')));
+  // ★ 计算过程逐行写进说明区（用户要「对照看逻辑是否正确」）；⛔ 数字全部来自本次计算
+  calcLines.forEach(function(line) {
+    out.notes.push('第' + NEW_CYCLE_RULE_NO + '条 · ' + line);
+  });
   return res;
 }
 

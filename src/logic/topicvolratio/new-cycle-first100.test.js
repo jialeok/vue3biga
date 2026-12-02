@@ -240,6 +240,21 @@ describe('第40条 · _applyNewCycleFirst100 接线', function() {
     // 续命行保持可买（第 37 条保留）
     expect(out.newDragonLife.picks[0].buyActionTag).toBe('竞价买');
     expect(out.notes.join(' ')).toContain('首日破百');
+    // ★★ [NEW-CYCLE-CALC 2026-12-03 用户要求] 说明必须能「对照计算逻辑」：
+    //   触发计数 → 题材排名 → 两档候选与名次 → 取第 1 名，且明说不是预先指定。
+    expect(Array.isArray(out.newCycle.calc)).toBe(true);
+    expect(out.newCycle.calc.length).toBe(5);
+    const calcText = out.newCycle.calc.join(' ');
+    expect(calcText).toContain('计算过程');
+    expect(calcText).toContain('触发：前二交易日 51 → 前一交易日 60 → 当天 103');
+    expect(calcText).toContain('二板档');
+    expect(calcText).toContain('三板档');
+    expect(calcText).toContain('取第 1 名');
+    expect(calcText).toContain('不是预先指定');
+    // 视图说明区（块 notes）也要有同一份计算过程
+    expect(out.newCycleBuy.notes.join(' ')).toContain('计算过程');
+    // 行内说明要带「候选 N 只 / 第 1 名」（候选只有 1 只时写「候选 1 只」）
+    expect(out.newCycleBuy.picks[0].actionNote).toMatch(/候选 1 只|第 1 名/);
   });
 
   it('不命中（06-16 的 89）⇒ 零改动', function() {
