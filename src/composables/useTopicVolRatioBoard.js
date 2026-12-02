@@ -193,7 +193,7 @@ import { fetchDailyPctRange } from '../data/daily-pct-range.js';
 import { readRoundaboutAbnormalFact } from '../data/roundabout-abnormal-fact.js';
 // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条「首日破百 · 新周期」的三日「最近多板」计数
 //   = recent_multi_data.shuliang（看板顶部那个合计行数，与用户看到的完全同源）。
-import { getRecentMultiData } from '../data/jiwang-data.js';
+import { getRecentMultiData, isRecentMultiHydrated } from '../data/jiwang-data.js';
 // ★ 买点侧专用龙位（= 同一把尺子 computeDragonRankMap，只把十日涨幅换成 9:26 口径那份）
 import { rankDragonsWithPctMap } from '../logic/decision/decision-rules.js';
 // ★★ [EBB-R8 2026-10-14 用户口径] 退潮判定【落库表】的读写入口（§5 唯一出处）。
@@ -2663,6 +2663,10 @@ export function useTopicVolRatioBoard() {
         streakByName: rec.streakMap || null
       });
 
+      // ★★ [NEW-CYCLE-PENDING 2026-12-02 用户报障] 第四十条的输入（recent_multi_data 全表）
+      //   是异步性的；没读完就定稿会把「判不出」冻成最终结论。⇒ 给 plan 挂 pending 标记，
+      //   定稿门控等它翻 false（读失败也算读过，§10 不限制、⛔ 不永久挂起）。
+      plan.newCyclePending = !isRecentMultiHydrated();
       // ★★ [TVRB-DATA-GATE 2026-11-04] 把判定结果挂进 plan（§6：一行结论只有一个出处）。
       //   挂进 plan 而不是另起一个 ref 的好处：`displayPlan` 定稿时会连它一起冻结
       //   ⇒ 屏幕上的「不能选股 + 缺什么」与那一份选股结论永远同源，不会出现
@@ -3442,6 +3446,8 @@ export function useTopicVolRatioBoard() {
         const verdict = resolvePlanSnapshotFreshness(snap, {
           rulesSig: currentRulesSig.value,
           coreTopicsLoaded: isCoreTopicsCloudLoaded(),
+          // ★★ [NEW-CYCLE-PENDING 2026-12-02] 存档里没有第四十条事实 ⇒ 是「输入缺失时算的」⇒ stale。
+          requireNewCycle: true,
           inputsSig: currentInputsSig.value,
           // 库里还没有 inputs_sig 列（已降级）⇒ ⛔ 不许把「缺字段」当过期，否则每次开页面都重算
           inputsSigSupported: isPlanSnapshotInputsSigSupported(),
@@ -3501,6 +3507,13 @@ export function useTopicVolRatioBoard() {
   function _persistPlanSnapshot(d, plan) {
     const key = String(d || '').trim();
     if (!key || !plan) return;
+    // ★★ [NEW-CYCLE-PENDING 2026-12-02 用户报障] 第四十条事实缺失（ok !== true）的结论**不入库**：
+    //   它不是「今天不是节点日」，而是「还没读到三日计数」。冻进存档会让下次打开直接命中，
+    //   数据补齐也永远不重算（11-30 的现场就是这样被冻住的）。⇒ 只展示、不落库，下次重算。
+    if (!plan.newCycle || plan.newCycle.ok !== true) {
+      _dbgLog('[TVRB-SNAPSHOT] ' + key + ' 第四十条事实未就绪（ok!==true）⇒ 本次不入库，等计数到货后重算');
+      return;
+    }
     // ★★ [NEXT-DAY-BUY-4 2026-11-28] 这里【不再】因为「上一日 nextDayBuy 还在读」而拒绝存档：
     //   承接块已改为展示层补算，规则层不再依赖跨日输入 ⇒ 这一帧的 plan 就是完整结论，
     //   该冻结就冻结（否则每次切日期都要重算 ⇒ 用户实测「加载比之前慢很多」）。
@@ -3675,6 +3688,8 @@ export function useTopicVolRatioBoard() {
     if (s.status !== 'hit' && s.status !== 'stale') return;
     const verdict = resolvePlanSnapshotFreshness(s, {
       rulesSig: currentRulesSig.value,
+      // ★★ [NEW-CYCLE-PENDING 2026-12-02] 同 `_loadPlanSnapshot`：缺第四十条事实 ⇒ stale。
+      requireNewCycle: true,
       coreTopicsLoaded: isCoreTopicsCloudLoaded(),
       inputsSig: currentInputsSig.value,
       // 库里还没有 inputs_sig 列（已降级）⇒ ⛔ 不许把「缺字段」当过期，否则每次开页面都重算
@@ -3775,6 +3790,11 @@ export function useTopicVolRatioBoard() {
     //   ⚠️ 与分歧判定自身的出口配套：判定落地（含 20s 看门狗落「判不出」终态）⇒ divergePending 消失
     //      ⇒ 下一帧照常定稿。⛔ 别在这里另起超时把占位强行摘掉（§35）。
     if (plan && plan.divergePending && !netHardStalled.value) return;
+    // ★★ [NEW-CYCLE-PENDING 2026-12-02 用户报障「11-30 抱团 35 条照常、新周期两只不出现」]
+    //   第四十条的三日计数（recent_multi_data 全表）还没读完 ⇒ 那一刻算出来的必然是
+    //   「判不出 ⇒ 旧规则照常出票」⇒ 一旦定稿/存档就永久错。⇒ 与 buyPending / divergePending
+    //   同一位置、同一语义：**输入没齐，不许定稿**。硬兜底（netHardStalled）可穿透。
+    if (plan && plan.newCyclePending && !netHardStalled.value) return;
     _buyRelease.value = key;
     // ★★★ [BUY-PUBLISH 2026-10-31 · 第五版] **放行 = 定稿**：把这一刻的 plan 冻结成屏幕的唯一来源。
     //   ⛔ 同一天只发布一次 —— 之后再怎么放行、指纹再怎么变都不覆盖（覆盖就等于「又变了」）。

@@ -1184,10 +1184,27 @@ export function _applyNewCycleFirst100(out, opts, list, fOpts) {
   const o = opts || {};
   const trig = judgeNewCycleTrigger(o.counts);
   if (!trig.ok) {
+    // ★★ [NEW-CYCLE-PENDING 2026-12-02 用户报障「11-30 还是老结果」]
+    //   事实没到齐时也**必须挂一份显式事实**（ok:false）：定稿门控 / 存档指纹靠它判
+    //   「这份结论是不是在第四十条输入缺失时算出来的」，⛔ 不能只返回 null 让上层无法区分
+    //   「不是节点日」和「还没读到计数」。
+    out.newCycle = {
+      ok: false, hit: false,
+      today: trig.today, prev: trig.prev, prev2: trig.prev2,
+      note: trig.note || ''
+    };
     if (trig.note) out.notes.push('⚠️【第' + NEW_CYCLE_RULE_NO + '条 · 首日破百 · 新周期】' + trig.note);
     return res;
   }
-  if (!trig.hit) return res;
+  if (!trig.hit) {
+    // 事实到齐、只是今天不是首次过百 ⇒ 同样留痕（ok:true），存档才允许写入。
+    out.newCycle = {
+      ok: true, hit: false,
+      today: trig.today, prev: trig.prev, prev2: trig.prev2,
+      note: ''
+    };
+    return res;
+  }
 
   // ① 数量最多的题材（并列取 rank 靠前者）
   let topicBlock = null;
@@ -1205,6 +1222,11 @@ export function _applyNewCycleFirst100(out, opts, list, fOpts) {
   res.hit = true;
   if (!topicBlock) {
     res.note = '读不到任何题材成员 ⇒ 本条【判不出】，本次不接管（其它规则照常）。';
+    out.newCycle = {
+      ok: true, hit: false,
+      today: trig.today, prev: trig.prev, prev2: trig.prev2,
+      note: res.note
+    };
     out.notes.push('⚠️【第' + NEW_CYCLE_RULE_NO + '条 · 首日破百 · 新周期】' + res.note);
     return res;
   }
@@ -1325,6 +1347,7 @@ export function _applyNewCycleFirst100(out, opts, list, fOpts) {
   // ⑦ 事实留痕（视图 / 存档 / 说明区）
   const basisText = usedClose ? '（10日涨幅：竞价口径未就绪的票退回收盘口径）' : '（10日涨幅：9:26 竞价口径）';
   out.newCycle = {
+    ok: true,
     hit: true,
     today: trig.today,
     prev: trig.prev,

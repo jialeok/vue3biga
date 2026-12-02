@@ -123,6 +123,29 @@ describe('resolvePlanSnapshotFreshness · 存档是否已因规则变更而过�
     })).toBe('unknown');
     expect(resolvePlanSnapshotFreshness(null, {})).toBe('unknown');
   });
+
+  // ★★ [NEW-CYCLE-PENDING 2026-12-02 用户报障「11-30 还是老结果」]
+  //   存档里没有第四十条事实 / 事实 ok=false ⇒ 这份结论是在「三日计数没到齐」时算的 ⇒ stale。
+  it('⑦ requireNewCycle：缺第四十条事实 ⇒ stale（数据补齐后必须重算）', function() {
+    const base = { status: 'hit', rulesSig: 'v1:aaaaaaaa', inputsSig: COMPLETE, plan: { blocks: [], buy: {}, notes: [] } };
+    expect(resolvePlanSnapshotFreshness(base, {
+      rulesSig: 'v1:aaaaaaaa', coreTopicsLoaded: true, inputsSig: COMPLETE, requireNewCycle: true
+    })).toBe('stale');
+    expect(resolvePlanSnapshotFreshness(Object.assign({}, base, {
+      plan: { newCycle: { ok: false, hit: false } }
+    }), {
+      rulesSig: 'v1:aaaaaaaa', coreTopicsLoaded: true, inputsSig: COMPLETE, requireNewCycle: true
+    })).toBe('stale');
+    expect(resolvePlanSnapshotFreshness(Object.assign({}, base, {
+      plan: { newCycle: { ok: true, hit: false } }
+    }), {
+      rulesSig: 'v1:aaaaaaaa', coreTopicsLoaded: true, inputsSig: COMPLETE, requireNewCycle: true
+    })).toBe('hit');
+    // 未显式要求 ⇒ 旧夹具 / 其它调用方零行为变化
+    expect(resolvePlanSnapshotFreshness(base, {
+      rulesSig: 'v1:aaaaaaaa', coreTopicsLoaded: true, inputsSig: COMPLETE
+    })).toBe('hit');
+  });
 });
 
 /**
@@ -345,7 +368,8 @@ describe('tvrb · [RULES-BUMP-ALL] 规则升级后历史日也重算', () => {
     //   连板状态从「读不到」变 streak=0（趋势非连板）⇒ 退潮结论变 ⇒ 58 → 59
     // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条【首日破百 · 新周期】⇒ 59 → 60
     // ★★ [NEW-CYCLE-FIX 2026-12-02 用户纠正] 板数改为「昨天收盘口径的二板/三板」⇒ 60 → 61
-    expect(TVRB_RULES_VERSION).toBe(61);
+    // ★★ [NEW-CYCLE-PENDING 2026-12-02 用户报障] 加输入门控 + 存档完整性 ⇒ 61 → 62
+    expect(TVRB_RULES_VERSION).toBe(62);
   });
 
   // ★★ [ABN-MAINBOARD-GUARD 2026-11-14] 第三十四条「全场十日涨幅最高票」只认主板。
@@ -495,7 +519,8 @@ describe('tvrb · [RULES-BUMP-ALL] 规则升级后历史日也重算', () => {
     //   连板状态从「读不到」变 streak=0（趋势非连板）⇒ 退潮结论变 ⇒ 58 → 59
     // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条【首日破百 · 新周期】⇒ 59 → 60
     // ★★ [NEW-CYCLE-FIX 2026-12-02 用户纠正] 板数改为「昨天收盘口径的二板/三板」⇒ 60 → 61
-    expect(TVRB_RULES_VERSION).toBe(61);
+    // ★★ [NEW-CYCLE-PENDING 2026-12-02 用户报障] 加输入门控 + 存档完整性 ⇒ 61 → 62
+    expect(TVRB_RULES_VERSION).toBe(62);
     expect(_swCacheNo(readFileSync('public/sw.js', 'utf8'))).toBeGreaterThanOrEqual(67);
   });
 

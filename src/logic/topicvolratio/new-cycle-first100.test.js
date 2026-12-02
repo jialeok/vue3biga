@@ -253,6 +253,24 @@ describe('第40条 · _applyNewCycleFirst100 接线', function() {
     expect(out.newCycleBuy).toBeNull();
     expect(JSON.stringify(out.blocks[0].picks)).toBe(before);
     expect(out.buyNames.has('旧票一')).toBe(true);
+    // ★ 事实到齐、只是非节点日 ⇒ 必须留痕 ok:true（存档才允许写入）
+    expect(out.newCycle && out.newCycle.ok).toBe(true);
+    expect(out.newCycle.hit).toBe(false);
+  });
+
+  it('计数缺失 ⇒ newCycle.ok=false（定稿门控据此等待，⛔ 不许定稿存档）', function() {
+    const out = buildOut();
+    const res = _applyNewCycleFirst100(out, {
+      counts: { todayCount: 103, prevCount: null, prev2Count: 51 },
+      streakByName: streakByName
+    }, list, { dragonMap: new Map() });
+    expect(res.hit).toBe(false);
+    expect(out.newCycle).toBeTruthy();
+    expect(out.newCycle.ok).toBe(false);
+    expect(out.newCycle.hit).toBe(false);
+    expect(out.newCycleBuy).toBeNull();
+    // 判不出 ⇒ 不施加限制（旧规则照常）
+    expect(out.buyNames.has('旧票一')).toBe(true);
   });
 
   it('缺三板 ⇒ 当天不出票（仍接管、旧规则让路）', function() {

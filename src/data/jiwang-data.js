@@ -8,7 +8,7 @@ import { state } from '../logic/app-state.js';
 import { getSupabase, _moduleKey, getJiwangData } from './supabase-client.js';
 import { _dbgLog } from './debug-log.js';
 import { useUiStore } from '../stores/uiStore.js';
-import { reactive } from 'vue';
+import { reactive, ref } from 'vue';
 // 复用 duiban 域已有的 recent_multi_data Realtime 订阅（不另建 channel，避免重复订阅）。
 // 此处仅挂载一个只读聚合缓存供 stats-calc 的 computeRecordStats 使用（§15 单一数据源）。
 import { subscribeRecentMulti } from './duiban-sync.js';
@@ -342,6 +342,11 @@ import { createQueryMemo } from './query-memo.js';
         // 缓存为 reactive：computeRecordStats 在 computed 内读取会被 Vue 自动追踪（§17 响应性），
         // Realtime 变更或首次 hydrate 完成后看板自动重算（fail-soft：任何失败仅 warn，不抛）。
         const _recentMultiMemCache = reactive({});
+        // ★★ [NEW-CYCLE-PENDING 2026-12-02 用户报障] 「最近多板」全表第一次拉取是否已落地（成功 / 失败都算）。
+        //   第四十条的三日计数来自这张表；若在拉取完成前就定稿买点结论，会把「判不出」冻成最终结论
+        //   （11-30 用户看到「抱团 35 条照常、新周期两只不出现」的根因之一）。
+        //   ⇒ 买点定稿门控等这个 flag 翻 true（硬兜底 netHardStalled 可穿透）。
+        const _recentMultiHydrated = ref(false);
         let _recentMultiStatsSynced = false;
 
         export function getRecentMultiData() {
@@ -357,6 +362,18 @@ import { createQueryMemo } from './query-memo.js';
                 if (error) { console.error('[jiwang-data] hydrateRecentMultiData 失败:', error.message); return; }
                 (data || []).forEach(function(r) { if (r && r.date) _recentMultiMemCache[r.date] = r; });
             } catch (e) { console.error('[jiwang-data] hydrateRecentMultiData 异常:', e && e.message); }
+            // 成功 / 失败都标记「已尝试」：门控只等「还没读过」，⛔ 不等「必须读到」——
+            // 读失败时第四十条按 §10 判不出、不施加限制，不能把买点侧永久挂住。
+            finally { _recentMultiHydrated.value = true; }
+        }
+
+        /**
+         * ★★ [NEW-CYCLE-PENDING 2026-12-02] 「最近多板」全表是否已经尝试拉取过。
+         * 读的是 ref ⇒ 在 computed 里调用会随 hydration 完成自动重算。
+         * @returns {boolean}
+         */
+        export function isRecentMultiHydrated() {
+            return _recentMultiHydrated.value === true;
         }
 
         function _ensureRecentMultiStatsSync() {

@@ -483,7 +483,10 @@
 //   触发 / 选票 / 覆盖范围全变（历史日的买点结论会重算），存档指纹必须跟着变。
 // ★★ [NEW-CYCLE-FIX 2026-12-02 用户纠正] 板数口径修正为【昨天收盘口径的二板/三板标签】
 //   （不是「昨首板→今二板」的换算）⇒ 60 → 61，历史存档必须按新口径重算。
-export const TVRB_RULES_VERSION = 61;
+// ★★ [NEW-CYCLE-PENDING 2026-12-02 用户报障「11-30 还是老结果」] 第四十条输入未到齐时
+//   定稿/存档会把「判不出」冻死 ⇒ 加 pending 门控 + 存档完整性判据 + 不入库残缺结论。
+//   61 → 62：所有旧存档（没有 newCycle 事实）必须重算一次。
+export const TVRB_RULES_VERSION = 62;
 
 /**
  * 输入完整性指纹版本。新增 / 删除「完整性判据」时 +1 ⇒ 所有存档按新判据重算一次。
@@ -636,6 +639,13 @@ export function resolvePlanSnapshotFreshness(snap, opts) {
   const o = opts || {};
   if (s.status !== 'hit' && s.status !== 'stale') return 'unknown';
   if (o.coreTopicsLoaded !== true) return 'hit';
+  // ★★ [NEW-CYCLE-PENDING 2026-12-02 用户报障] 第四十条的判定事实必须随结论一起存档：
+  //   缺 `newCycle` / `ok !== true` ⇒ 这份结论是在「最近多板三日计数没到齐」时算出来的，
+  //   ⛔ 不是「今天不是首次过百」。判 stale ⇒ 数据补齐后重算覆盖（与 inputs_sig 残缺同一套语义）。
+  //   ⚠️ 只在调用方显式要求时生效（`requireNewCycle`）——历史测试夹具 / 其它调用方不受影响。
+  if (o.requireNewCycle === true && s.plan && (!s.plan.newCycle || s.plan.newCycle.ok !== true)) {
+    return 'stale';
+  }
   const cur = String(o.rulesSig || '').trim();
   if (!cur) return 'hit';
   const old = String(s.rulesSig || '').trim();
