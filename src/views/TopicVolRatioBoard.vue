@@ -456,6 +456,24 @@
                   :head-text="roundaboutBuy.block.topic"
                 />
               </div>
+              <!-- ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条【首日破百 · 新周期】：
+               前两个交易日「最近多板」< 80、当天 > 100 ⇒ 新周期节点；
+               只买数量最多题材里的二板 1 只 + 三板 1 只，其它全部让路（唯一保留第三十七条续命）。
+               它【不在常规题材块里】，单独列在灰化容器 .tvrb-buy-list【之外】——
+               今天唯一能买的 2 只不能被 grayscale 吞掉；未命中 / 凑不齐 ⇒ null ⇒ 不渲染。
+               ⛔ 类名独立（.tvrb-newcycle-only-*）—— DOM 查询不能与其它通道混。 -->
+              <div
+                v-if="newCycleBuy"
+                class="tvrb-newcycle-only-buy"
+              >
+                <div class="tvrb-newcycle-only-label tvrb-selectable">
+                  首日破百 · 新周期买点（第四十条 · 只买这 2 只，旧规则全部让路）
+                </div>
+                <TvrbBuyBlock
+                  :block="newCycleBuy"
+                  :head-text="newCycleBuy.block.topic"
+                />
+              </div>
               <!-- ★★ [R10-BACKUP 2026-10-24 用户口径] 第二十九条【十日涨幅 · 在列次数候补】那一只。
                结构与退潮替补 / 分歧买点 / 新龙同一形态：渲染在灰化容器 .tvrb-buy-list【之外】
                （今天真要买的那一只不能被 grayscale 吞掉）；不需要候补 / 选不出 / 次数未到 ⇒ 不渲染。
@@ -654,6 +672,8 @@ const {
   // ★★ [ROUNDABOUT 2026-11-29 用户口径] 第三十九条「绕异动成功」买点块
   //   （渲染在灰化容器【之外】—— 当天唯一可买的那一只，常规题材块其它票已灰化）
   roundaboutBuy,
+  // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条「首日破百 · 新周期」买点块（灰化容器之外）
+  newCycleBuy,
   summaryText,
   rulesLines,
   toggleExpand,

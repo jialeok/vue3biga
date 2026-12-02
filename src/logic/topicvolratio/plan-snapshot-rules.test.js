@@ -343,7 +343,8 @@ describe('tvrb · [RULES-BUMP-ALL] 规则升级后历史日也重算', () => {
     //   ⇒ 卖点细分提示的分档（深低开 / 小低开 / 小幅高开）用的是它 ⇒ 卖点文案变 ⇒ 57 → 58
     // ★★ [HOLIDAY-CAL 2026-12-01] 补 13 个休市日（含 06-19 端午）⇒ 06-22 前一交易日回到 06-18，
     //   连板状态从「读不到」变 streak=0（趋势非连板）⇒ 退潮结论变 ⇒ 58 → 59
-    expect(TVRB_RULES_VERSION).toBe(59);
+    // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条【首日破百 · 新周期】⇒ 59 → 60
+    expect(TVRB_RULES_VERSION).toBe(60);
   });
 
   // ★★ [ABN-MAINBOARD-GUARD 2026-11-14] 第三十四条「全场十日涨幅最高票」只认主板。
@@ -491,7 +492,8 @@ describe('tvrb · [RULES-BUMP-ALL] 规则升级后历史日也重算', () => {
     //   ★★ [OFFLIST-REAL-DATA · 卖点侧] `_buildSellRows.aucPct` 同款现场取（卖点细分提示分档要用它）⇒ 57 → 58
     // ★★ [HOLIDAY-CAL 2026-12-01] 补 13 个休市日（含 06-19 端午）⇒ 06-22 前一交易日回到 06-18，
     //   连板状态从「读不到」变 streak=0（趋势非连板）⇒ 退潮结论变 ⇒ 58 → 59
-    expect(TVRB_RULES_VERSION).toBe(59);
+    // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条【首日破百 · 新周期】⇒ 59 → 60
+    expect(TVRB_RULES_VERSION).toBe(60);
     expect(_swCacheNo(readFileSync('public/sw.js', 'utf8'))).toBeGreaterThanOrEqual(67);
   });
 

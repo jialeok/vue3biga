@@ -11,9 +11,13 @@
 // 外部依赖的口径说明（原 topic-vol-ratio-rules.js 头部的 import 注释，逐条搬过来）：
 
 import { TVRB_MIN_COUNT, TVRB_MID_MAX, TVRB_PICK_MID, TVRB_PICK_BIG, TVRB_SMALL_TOPIC_MAX, TVRB_CASH_ALERT_AVG_VR, EBB_PICK_TAG, EBB_PICK_TONE, EBB_NO_BUY_TAG, EBB_NO_BUY_TONE, EBB_SECOND_BUY_TAG, EBB_SECOND_BUY_TONE, EBB_SECOND_RULE_NO, CASH_NO_BUY_TAG, CASH_NO_BUY_TONE, WEAK_HUDDLE_RULE_NO, WEAK_HUDDLE_TAG, WEAK_HUDDLE_BLOCK_TOPIC, WEAK_HUDDLE_TOP_N, WEAK_HUDDLE_TONE, WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG, WEAK_HUDDLE_LIMITDOWN_NO_BUY_TONE, CATCH_UP_RULE_NO, CATCH_UP_TAG, CATCH_UP_BLOCK_TOPIC, CATCH_UP_RANK_FROM, CATCH_UP_RANK_TO, CATCH_UP_MIN_COUNT, CATCH_UP_MAX_COUNT, CATCH_UP_MIN_STREAK, CATCH_UP_TONE, TOPIC_LEADER_LIMITDOWN_RULE_NO, TOPIC_LEADER_LIMITDOWN_TAG, TOPIC_LEADER_LIMITDOWN_BLOCK_TOPIC, TOPIC_LEADER_LIMITDOWN_NO_BUY_TAG, TOPIC_LEADER_LIMITDOWN_NO_BUY_TONE, SECOND_TOPIC_VOLWEAK_NO_BUY_TAG, SECOND_TOPIC_VOLWEAK_NO_BUY_TONE, BIG_SECOND_R10_NO_BUY_TAG, BIG_SECOND_R10_NO_BUY_TONE, DIVERGE_DIP_TAG, DIVERGE_FOLLOW_TAG, DIVERGE_NO_BUY_TAG, DIVERGE_BUY_TONE, DIVERGE_NO_BUY_TONE, DIVERGE_RULE_NO, TVRB_CASH_ALERT_NONE, SWITCH_RULE_NO, NEW_DRAGON_TAG, NEW_DRAGON_TONE, RANGE10_BACKUP_TONE, RANGE10_BACKUP_TAG, ABNORMAL_RULE_NO, ABNORMAL_NO_BUY_TAG, ABNORMAL_NO_BUY_TONE, ABNORMAL_KIND_NEXT_DAY, ABNORMAL_TOPIC_BAN_TAG, ABNORMAL_TOPIC_BAN_TONE, EBB_TOPIC_BAN_TAG, EBB_TOPIC_BAN_TONE, TOP30_HUDDLE_RULE_NO, TOP30_HUDDLE_TAG, TOP30_HUDDLE_BLOCK_TOPIC, TOP30_HUDDLE_TONE, TOP30_HUDDLE_TOP_N, LEADER_NEAR_TOPIC_RULE_NO, LEADER_NEAR_TOPIC_NO_BUY_TAG, LEADER_NEAR_TOPIC_TONE,
-R29_TOPIC_GATE_MIN_COUNT, R29_TOPIC_GATE_NO_BUY_TAG, R29_TOPIC_GATE_TONE,
+R29_TOPIC_GATE_MIN_COUNT, R29_TOPIC_GATE_NO_BUY_TAG, R29_TOPIC_GATE_TONE, TVRB_ABNORMAL_NONE,
 ROUNDABOUT_RULE_NO, ROUNDABOUT_BUY_TAG, ROUNDABOUT_BUY_TONE, ROUNDABOUT_BLOCK_TOPIC,
-ROUNDABOUT_GRAY_TAG, ROUNDABOUT_GRAY_TONE } from './tvrb-constants.js';
+ROUNDABOUT_GRAY_TAG, ROUNDABOUT_GRAY_TONE,
+NEW_CYCLE_RULE_NO, NEW_CYCLE_BUY_TAG, NEW_CYCLE_BUY_TONE, NEW_CYCLE_BLOCK_TOPIC,
+NEW_CYCLE_GRAY_TAG, NEW_CYCLE_GRAY_TONE, NEW_CYCLE_PREV_MAX, NEW_CYCLE_TODAY_MIN } from './tvrb-constants.js';
+// ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条【首日破百 · 新周期】的唯一判定实现（纯函数）
+import { judgeNewCycleTrigger, pickNewCycleStocks } from './new-cycle-first100.js';
 // ★★ [RULE-35 2026-11-18 用户口径] 第三十五条【30日涨幅抱团】的判定纯函数（§6 唯一实现：
 //   「30日涨幅前三里与本灰色题材块同大类的、名次最靠前的那 1 只」只在这里算一次）。
 import { pickTop30Huddle } from './top30-huddle.js';
@@ -32,7 +36,7 @@ import { totalDragonLabel } from '../auction/range20-top5-label.js';
 // ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 用户口径] 「竞价跌停」的判据只有一处实现（§6）：
 //   与「涨跌停」看板 / 第三十二条龙一跌停同一份 `getAuctionLimitState`（主板 10% / 创业·科创 20% /
 //   北交所 30% / ST 5%，容差 0.15）。⛔ 不在这里手写 -9.9 / -10 之类的阈值。
-import { getAuctionLimitState } from '../auction/limit-up.js';
+import { getAuctionLimitState, isMainBoardRankEligible } from '../auction/limit-up.js';
 // ★★ [OFFLIST-REAL-DATA 2026-11-30 用户口径「根因2一起改，彻底改掉，我只要正确数据」]
 //   「同题材 20日涨幅前十」里【不在当日 9:25 名单】的候选（`inMembers === false`），原来把
 //   竞价涨幅 / 竞价量比 / 竞价占比 硬编码成 null（依据是「不在名单 ⇒ 没有客观数据」）。
@@ -1046,6 +1050,306 @@ export function _applyRoundaboutSuccess(out, hit, fOpts, list) {
       if (out.buyNames && typeof out.buyNames.add === 'function') out.buyNames.add(name);
     }
   }
+  return res;
+}
+
+/**
+ * ★★ [NEW-CYCLE 2026-12-02 用户口径，逐字] ★★
+ *   第四十条【首日破百 · 新周期】独立买点块的组装（渲染在灰化容器之外）。
+ *
+ * 只负责「把 2 只票做成一个 buy 块」（形状与 `_buildRoundaboutBuyBlock` 同款），
+ * 判定与选票在 `new-cycle-first100.js`（纯函数，§6）。
+ *
+ * @param {Array<object>} rows `pickNewCycleStocks` 返回的两只：`{name, code, board, streak, pct, basis}`
+ * @param {Array} list 题材块数组（取成员补竞价占比）
+ * @param {object} fOpts finishBuyBlock 入参
+ * @param {{topic?:string, count?:number|null, note?:string}} [meta]
+ * @returns {object|null}
+ */
+export function _buildNewCycleBuyBlock(rows, list, fOpts, meta) {
+  const arr = (Array.isArray(rows) ? rows : []).filter(function(r) { return r && r.name; });
+  if (arr.length === 0) return null;
+  const m = meta || {};
+  const facts = arr.map(function(r) {
+    const member = _findMemberByName(list, r.name);
+    return {
+      seq: 0,
+      name: String(r.name).trim(),
+      dragonLabel: '',
+      dragonRank: null,
+      pct: _num(r.pct),
+      code: String(r.code || (member && member.code) || '').trim(),
+      pctText: formatRangePct(r.pct),
+      aucShare: member ? _num(member.aucShare) : null,
+      position: ''
+    };
+  });
+  facts.forEach(function(f, i) { f.seq = i + 1; });
+
+  const boardText = function(r) {
+    return (Number(r.board) === 3 ? '三板' : '二板') +
+      '（昨天收盘 ' + (Number(r.streak) || 0) + ' 连板）';
+  };
+  const factLine = arr.map(function(r) {
+    return '【' + r.name + '】' + boardText(r) + '、10日涨幅 ' +
+      (isFinite(Number(r.pct)) ? Number(r.pct).toFixed(2) + '%' : '—') +
+      '（' + (r.basis === 'auction' ? '9:26 竞价口径' : '收盘口径') + '）';
+  }).join('；');
+
+  const block = {
+    block: {
+      topic: NEW_CYCLE_BLOCK_TOPIC,
+      rank: null,
+      count: null,
+      yiziCount: null,
+      members: []
+    },
+    rankWord: '',
+    pickRank: null,
+    reason: '【第' + NEW_CYCLE_RULE_NO + '条 · 首日破百 · 新周期】今天「最近多板」数量首次过百' +
+      (meta && isFinite(Number(m.count)) ? '（' + m.count + ' 只）' : '') +
+      '，新周期开启、抱团规则让路 ⇒ 从数量最多的题材【' + String(m.topic || '') + '】里' +
+      '选二板 1 只 + 三板 1 只（非竞价一字、10日涨幅最高）。' + factLine + '。',
+    mode: 'newCycle',
+    ruleNo: NEW_CYCLE_RULE_NO,
+    isCandidate: false,
+    candidateTag: '',
+    qualified: true,
+    notQualifiedText: '',
+    picks: facts,
+    notes: [
+      '⚠️ 本行【不是】常规题材选股的结果：它按【最近多板首次过百 = 新周期节点】单独选出。',
+      '【触发】前两个交易日「最近多板」数量都 < 80、当天 > 100（严格）；只触发首次过百那一天。',
+      '【选票】数量最多的题材【' + String(m.topic || '') + '】里：二板 1 只 + 三板 1 只；' +
+        '板数按【昨天收盘连板数】算（昨 1 板 → 今天二板）；排除竞价一字（买不进）；每档取 10日涨幅最高。',
+      '【让路】命中日只买这 2 只：第三十四条监管异动、第十九条空仓日、抱团 / 补涨 / 候补 / 新龙 / 承接 /' +
+        '绕异动等全部让路；唯一保留第三十七条【新龙续命】。卖点侧不变。',
+      m.note ? ('⚠️ ' + m.note) : ''
+    ].filter(function(s) { return !!s; }),
+    topic: NEW_CYCLE_BLOCK_TOPIC,
+    rank: null,
+    count: null,
+    yiziCount: null,
+    avgVolRatio: null,
+    avgVolRatioText: '',
+    tier: NEW_CYCLE_BUY_TONE,
+    pickCount: 0,
+    rangeText: '',
+    skippedNames: [],
+    isNewCycle: true
+  };
+
+  finishBuyBlock(block, fOpts);
+  (block.picks || []).forEach(function(p, i) {
+    const r = arr[i] || {};
+    p.buyActionTag = NEW_CYCLE_BUY_TAG;
+    p.buyActionTone = NEW_CYCLE_BUY_TONE;
+    p.holdTag = '';
+    p.position = '';
+    p.newCycleBuy = true;
+    p.actionNote = '【第' + NEW_CYCLE_RULE_NO + '条 · 首日破百 · 新周期】' + boardText(r) +
+      '、10日涨幅 ' + (isFinite(Number(r.pct)) ? Number(r.pct).toFixed(2) + '%' : '—') +
+      '（' + (r.basis === 'auction' ? '9:26 竞价口径' : '收盘口径，竞价口径未就绪') + '）⇒ ' +
+      '今天照常买：它是数量最多题材【' + String(m.topic || '') + '】里该档的 10日涨幅最高（非竞价一字、只主板）。';
+  });
+  return block;
+}
+
+/**
+ * ★★ [NEW-CYCLE 2026-12-02 用户口径，逐字] ★★
+ *   第四十条【首日破百 · 新周期】· 买点侧收口（最高优先级）。
+ *
+ * 用户原话：
+ *   「所以这个是一个新节点，所有规则要让路的，包括异动，因为新周期开始，就开始选新股票了」
+ *   「除了续命，所以其它全部灰化，因为续命实际上不是买点……续命可以保留（作为当天持有或者卖出依据）」
+ *   「没有二板或者三板就是当天不出票」
+ *
+ * ⇒ 命中日：
+ *   · 只买【数量最多题材】里的二板 1 只 + 三板 1 只；
+ *   · 其它所有买点行灰化（【首日破百 · 其它不买】）、移出 buyNames，独立通道直接让路（置 null）；
+ *   · 第三十四条（全场空仓）与第十九条（空仓提醒）也被压过（标语的 show 关掉）；
+ *   · 唯一保留 `out.newDragonLife`（第三十七条续命：不是买点，是持有 / 卖出依据）。
+ * ⚠️ 必须排在【所有块级改写之后、卖点段之前】；数据闸门仍在更后面（数据缺失优先硬空仓）。
+ *
+ * @param {object} out 计划（原地改）
+ * @param {{counts?:object, streakByName?:Map, pctMap?:Map}} [opts]
+ * @param {Array} list 题材块数组
+ * @param {object} fOpts finishBuyBlock 入参
+ * @returns {{hit:boolean, topic:string, count:number|null, picks:Array, note:string}}
+ */
+export function _applyNewCycleFirst100(out, opts, list, fOpts) {
+  const res = { hit: false, topic: '', count: null, picks: [], note: '' };
+  if (!out || typeof out !== 'object') return res;
+  const o = opts || {};
+  const trig = judgeNewCycleTrigger(o.counts);
+  if (!trig.ok) {
+    if (trig.note) out.notes.push('⚠️【第' + NEW_CYCLE_RULE_NO + '条 · 首日破百 · 新周期】' + trig.note);
+    return res;
+  }
+  if (!trig.hit) return res;
+
+  // ① 数量最多的题材（并列取 rank 靠前者）
+  let topicBlock = null;
+  (Array.isArray(list) ? list : []).forEach(function(b) {
+    if (!b || !b.topic || !Array.isArray(b.members) || b.members.length === 0) return;
+    const c = _num(b.count);
+    if (c === null) return;
+    if (!topicBlock) { topicBlock = b; return; }
+    const cur = _num(topicBlock.count);
+    if (c > cur) { topicBlock = b; return; }
+    if (c === cur && _num(b.rank) !== null && _num(topicBlock.rank) !== null &&
+        _num(b.rank) < _num(topicBlock.rank)) topicBlock = b;
+  });
+
+  res.hit = true;
+  if (!topicBlock) {
+    res.note = '读不到任何题材成员 ⇒ 本条【判不出】，本次不接管（其它规则照常）。';
+    out.notes.push('⚠️【第' + NEW_CYCLE_RULE_NO + '条 · 首日破百 · 新周期】' + res.note);
+    return res;
+  }
+  res.topic = String(topicBlock.topic || '');
+  res.count = _num(topicBlock.count);
+
+  // ② 选票（纯函数：只主板 / 非竞价一字 / 二板三板各一只 / 10日涨幅最高）
+  const streakMap = (o.streakByName instanceof Map) ? o.streakByName : null;
+  const pctMap = (o.pctMap instanceof Map) ? o.pctMap : null;
+  let usedClose = false;
+  const streakOf = function(name) {
+    if (!streakMap) return null;
+    const r = streakMap.get(String(name || '').trim());
+    if (!r) return null;
+    return _num(r.streak);
+  };
+  const pctOf = function(name, member) {
+    if (pctMap) {
+      const v = pctMap.get(String(name || '').trim());
+      const p1 = (v && typeof v === 'object') ? _num(v.pct) : _num(v);
+      if (p1 !== null) return { pct: p1, basis: 'auction' };
+    }
+    usedClose = true;
+    return { pct: _num(member && member.pct), basis: 'close' };
+  };
+  const picked = pickNewCycleStocks({
+    members: topicBlock.members,
+    streakOf: streakOf,
+    pctOf: pctOf,
+    mainBoardOf: function(code) { return isMainBoardRankEligible(code); }
+  });
+  const rows = [];
+  if (picked.twoBoard) rows.push(picked.twoBoard);
+  if (picked.threeBoard) rows.push(picked.threeBoard);
+  const complete = picked.missing.length === 0;
+  const keep = new Set(complete ? rows.map(function(r) { return r.name; }) : []);
+  res.picks = rows;
+  res.note = picked.note || '';
+
+  // ③ 让路：独立通道全部置 null（第三十七条续命保留）
+  const _nullKeys = ['roundaboutBuy', 'range10Backup', 'weakHuddle', 'catchUp', 'top30Huddle',
+    'newDragon', 'nextDayCarry', 'divergeBuy', 'ebbBuy', 'noYizi', 'smallTopic', 'bigTopic', 'ebbSecond'];
+  _nullKeys.forEach(function(k) {
+    if (k !== 'newDragonLife') out[k] = null;
+    if (out.buy && typeof out.buy === 'object') out.buy[k] = null;
+  });
+  // 第三十四条 / 第十九条让路（标语会与「今天只买这 2 只」正面矛盾）
+  out.abnormal = TVRB_ABNORMAL_NONE;
+  out.cashAlert = TVRB_CASH_ALERT_NONE;
+
+  // ④ 灰化 / 就地打标签（命中股若已在题材块里，就地改成买点，不重复开块）
+  const found = new Set();
+  eachBuyBlock(out, function(b) {
+    if (!b || typeof b !== 'object') return;
+    if (out.newDragonLife && b === out.newDragonLife) return;   // 第三十七条保留
+    const picks = Array.isArray(b.picks) ? b.picks : [];
+    let gray = 0;
+    picks.forEach(function(p) {
+      if (!p || !p.name) return;
+      const nm = String(p.name).trim();
+      if (keep.has(nm)) {
+        found.add(nm);
+        p.position = '';
+        p.holdTag = '';
+        p.buyActionTag = NEW_CYCLE_BUY_TAG;
+        p.buyActionTone = NEW_CYCLE_BUY_TONE;
+        p.newCycleBuy = true;
+        const r = rows.filter(function(x) { return x.name === nm; })[0] || {};
+        p.actionNote = '【第' + NEW_CYCLE_RULE_NO + '条 · 首日破百 · 新周期】' +
+          (Number(r.board) === 3 ? '三板' : '二板') + '（昨天收盘 ' + (Number(r.streak) || 0) + ' 连板）、' +
+          '10日涨幅 ' + (isFinite(Number(r.pct)) ? Number(r.pct).toFixed(2) + '%' : '—') +
+          '（' + (r.basis === 'auction' ? '9:26 竞价口径' : '收盘口径，竞价口径未就绪') + '）⇒ 今天照常买。';
+        if (out.buyNames && typeof out.buyNames.add === 'function') out.buyNames.add(nm);
+        return;
+      }
+      if (!_isBuyablePick(p)) return;
+      gray++;
+      p.position = '';
+      p.holdTag = '';
+      p.buyActionTag = NEW_CYCLE_GRAY_TAG;
+      p.buyActionTone = NEW_CYCLE_GRAY_TONE;
+      p.noBuyRowGray = true;
+      p.newCycleGray = true;
+      p.actionNote = '【第' + NEW_CYCLE_RULE_NO + '条 · 首日破百 · 新周期】今天只买数量最多题材【' +
+        res.topic + '】里的二板 1 只 + 三板 1 只；本股今天【不买】—— 所有旧规则（异动 / 空仓日 / 抱团 /' +
+        '候补 / 新龙 / 补涨 / 承接 / 绕异动）在这个节点一律让路。⛔ 不替补、不顺延。';
+      if (out.buyNames && typeof out.buyNames.delete === 'function') out.buyNames.delete(nm);
+    });
+    if (gray > 0) b.newCycleGray = true;
+  });
+
+  // ⑤ 不在任何题材块里的命中股 ⇒ 独立块（灰化容器之外）
+  const remain = rows.filter(function(r) { return !found.has(r.name); });
+  let blk = null;
+  if (complete && remain.length > 0) {
+    blk = _buildNewCycleBuyBlock(remain, list, fOpts, {
+      topic: res.topic,
+      count: res.count,
+      note: usedClose ? '10日涨幅的竞价口径未就绪 ⇒ 本行已退回收盘口径（说明里逐行标注）。' : ''
+    });
+    if (blk) {
+      out.newCycleBuy = blk;
+      if (out.buy && typeof out.buy === 'object') out.buy.newCycleBuy = blk;
+    }
+  }
+
+  // ⑥ buyNames 只保留：2 只命中股 + 第三十七条续命票
+  if (out.buyNames && typeof out.buyNames.clear === 'function') {
+    out.buyNames.clear();
+    keep.forEach(function(nm) { out.buyNames.add(nm); });
+    if (out.newDragonLife) {
+      (out.newDragonLife.picks || []).forEach(function(p) {
+        if (p && p.name && _isBuyablePick(p)) out.buyNames.add(String(p.name).trim());
+      });
+    }
+  }
+
+  // ⑦ 事实留痕（视图 / 存档 / 说明区）
+  const basisText = usedClose ? '（10日涨幅：竞价口径未就绪的票退回收盘口径）' : '（10日涨幅：9:26 竞价口径）';
+  out.newCycle = {
+    hit: true,
+    today: trig.today,
+    prev: trig.prev,
+    prev2: trig.prev2,
+    topic: res.topic,
+    count: res.count,
+    picks: rows.map(function(r) {
+      return { name: r.name, code: r.code, board: r.board, streak: r.streak, pct: r.pct, basis: r.basis };
+    }),
+    missing: picked.missing.slice(),
+    note: res.note
+  };
+  const factText = '前两个交易日 ' + trig.prev2 + ' → ' + trig.prev + ' 只（都 < ' +
+    NEW_CYCLE_PREV_MAX + '），今天 ' + trig.today + ' 只（> ' + NEW_CYCLE_TODAY_MIN +
+    '）⇒ 最近多板首次过百 = 新周期节点。';
+  out.notes.push('⚠️【第' + NEW_CYCLE_RULE_NO + '条 · 首日破百 · 新周期】' + factText +
+    '数量最多的题材【' + res.topic + '】' + (res.count === null ? '' : '（' + res.count + ' 只）') +
+    ' ⇒ 选：' + (rows.length ? rows.map(function(r) {
+      return '【' + r.name + '】' + (Number(r.board) === 3 ? '三板' : '二板') + '（昨 ' +
+        (Number(r.streak) || 0) + ' 连板）10日 ' +
+        (isFinite(Number(r.pct)) ? Number(r.pct).toFixed(2) + '%' : '—');
+    }).join('、') : '无') + basisText + '。' +
+    (complete
+      ? '其它买点今天【全部让路 / 灰化】（含第三十四条监管异动、第十九条空仓日、抱团 / 补涨 / 候补 /' +
+        '新龙 / 承接 / 绕异动）；唯一保留第三十七条【新龙续命】。卖点侧不变。'
+      : ('⚠️ ' + res.note + '（今天不出票；旧规则同样让路，不会回退去选别的票。）')));
   return res;
 }
 

@@ -1,0 +1,259 @@
+// new-cycle-first100.test.js — 第四十条【首日破百 · 新周期】的判定 / 选票 / 接线
+//
+// 覆盖用户 2026-12-02 给出的口径：
+//   · 触发：前两个交易日「最近多板」数量 < 80、当天 > 100（严格）；只触发首次过百那一天；
+//   · 选票：数量最多的题材里，二板 1 只 + 三板 1 只（板数 = 昨天收盘连板数）；
+//     只主板、排除竞价一字、每档按 10日涨幅（竞价口径）取最高；
+//   · 两档任一凑不出 ⇒ 当天不出票；
+//   · 后果：只买这 2 只，其它买点行灰化 / 让路；唯一保留第三十七条续命；卖点侧不变。
+
+import { describe, it, expect } from 'vitest';
+import { judgeNewCycleTrigger, pickNewCycleStocks } from './new-cycle-first100.js';
+import { _applyNewCycleFirst100 } from './tvrb-blocks.js';
+import {
+  NEW_CYCLE_GRAY_TAG,
+  NEW_CYCLE_BUY_TAG,
+  NO_BUY_ACTION_TAGS
+} from './tvrb-constants.js';
+
+// ── 夹具 ───────────────────────────────────────────────────────────────────────────────
+function mem(name, opts) {
+  return Object.assign({
+    name: name,
+    code: '000001',       // 主板
+    isYizi: false,
+    pct: 20,
+    aucShare: 12
+  }, opts || {});
+}
+function topicBlock(topic, rank, members) {
+  return { topic: topic, rank: rank, count: members.length, yiziCount: 0, members: members };
+}
+function pick(name, tag) {
+  return { name: name, buyActionTag: tag || '竞价买', position: '重仓', holdTag: '持有' };
+}
+
+// ── 触发 ──────────────────────────────────────────────────────────────────────────────
+describe('第40条 · judgeNewCycleTrigger', function() {
+  it('11-30 首次过百（51 / 60 / 103）⇒ 命中', function() {
+    const r = judgeNewCycleTrigger({ todayCount: 103, prevCount: 60, prev2Count: 51 });
+    expect(r.ok).toBe(true);
+    expect(r.hit).toBe(true);
+  });
+
+  it('08-11 首次过百（68 / 78 / 123）⇒ 命中', function() {
+    expect(judgeNewCycleTrigger({ todayCount: 123, prevCount: 78, prev2Count: 68 }).hit).toBe(true);
+  });
+
+  it('12-01 / 12-02（前一日已过百）⇒ 不命中', function() {
+    expect(judgeNewCycleTrigger({ todayCount: 209, prevCount: 103, prev2Count: 60 }).hit).toBe(false);
+    expect(judgeNewCycleTrigger({ todayCount: 184, prevCount: 209, prev2Count: 103 }).hit).toBe(false);
+  });
+
+  it('06-16（89）/ 07-31（96 / 92 / 114）⇒ 不命中', function() {
+    expect(judgeNewCycleTrigger({ todayCount: 89, prevCount: 61, prev2Count: 51 }).hit).toBe(false);
+    expect(judgeNewCycleTrigger({ todayCount: 114, prevCount: 92, prev2Count: 96 }).hit).toBe(false);
+  });
+
+  it('边界：80 / 100 都不算（严格比较）', function() {
+    expect(judgeNewCycleTrigger({ todayCount: 101, prevCount: 80, prev2Count: 50 }).hit).toBe(false);
+    expect(judgeNewCycleTrigger({ todayCount: 100, prevCount: 50, prev2Count: 50 }).hit).toBe(false);
+  });
+
+  it('任一计数缺失 ⇒ 判不出（ok=false，不施加限制）', function() {
+    const r = judgeNewCycleTrigger({ todayCount: 103, prevCount: null, prev2Count: 51 });
+    expect(r.ok).toBe(false);
+    expect(r.hit).toBe(false);
+    expect(r.note).toContain('判不出');
+  });
+
+  it('字符串数字按数字处理', function() {
+    expect(judgeNewCycleTrigger({ todayCount: '103', prevCount: '60', prev2Count: '51' }).hit).toBe(true);
+  });
+});
+
+// ── 选票 ──────────────────────────────────────────────────────────────────────────────
+describe('第40条 · pickNewCycleStocks', function() {
+  const streaks = new Map([
+    ['甲', { streak: 1 }],   // 今天二板
+    ['乙', { streak: 1 }],   // 今天二板（一字，应剔除）
+    ['丙', { streak: 2 }],   // 今天三板
+    ['丁', { streak: 2 }],   // 今天三板（创业板，应剔除）
+    ['戊', { streak: 3 }]    // 四板，不在本档
+  ]);
+  const members = [
+    mem('甲', { pct: 30 }),
+    mem('乙', { pct: 50, isYizi: true }),
+    mem('丙', { pct: 40 }),
+    mem('丁', { pct: 60, code: '300001' }),
+    mem('戊', { pct: 80 })
+  ];
+  const opts = {
+    members: members,
+    streakOf: function(n) { const r = streaks.get(n); return r ? r.streak : null; },
+    pctOf: function(n, m) { return { pct: m.pct, basis: 'auction' }; },
+    mainBoardOf: function(code) { return String(code).indexOf('300') !== 0; }
+  };
+
+  it('二板 / 三板各一只：排除一字与非主板，取 10日涨幅最高', function() {
+    const r = pickNewCycleStocks(opts);
+    expect(r.missing).toEqual([]);
+    expect(r.twoBoard.name).toBe('甲');     // 乙是一字被剔除
+    expect(r.twoBoard.board).toBe(2);
+    expect(r.threeBoard.name).toBe('丙');   // 丁是创业板被剔除
+    expect(r.threeBoard.board).toBe(3);
+  });
+
+  it('缺二板 ⇒ missing = [二板]', function() {
+    const r = pickNewCycleStocks(Object.assign({}, opts, {
+      members: members.filter(function(m) { return m.name !== '甲' && m.name !== '乙'; })
+    }));
+    expect(r.twoBoard).toBeNull();
+    expect(r.threeBoard.name).toBe('丙');
+    expect(r.missing).toEqual(['二板']);
+    expect(r.note).toContain('不出票');
+  });
+
+  it('缺三板 ⇒ missing = [三板]', function() {
+    const r = pickNewCycleStocks(Object.assign({}, opts, {
+      members: members.filter(function(m) { return m.name !== '丙' && m.name !== '丁'; })
+    }));
+    expect(r.missing).toEqual(['三板']);
+  });
+
+  it('连板数判不出 ⇒ 不猜（不进池）', function() {
+    const r = pickNewCycleStocks(Object.assign({}, opts, {
+      members: [mem('甲', { pct: 30 }), mem('丙', { pct: 40 })],
+      streakOf: function() { return null; }
+    }));
+    expect(r.twoBoard).toBeNull();
+    expect(r.threeBoard).toBeNull();
+    expect(r.missing).toEqual(['二板', '三板']);
+  });
+
+  it('10日涨幅缺失 ⇒ 不进池', function() {
+    const r = pickNewCycleStocks(Object.assign({}, opts, {
+      members: [mem('甲', { pct: null }), mem('丙', { pct: 40 })]
+    }));
+    expect(r.twoBoard).toBeNull();
+    expect(r.threeBoard.name).toBe('丙');
+  });
+
+  it('竞价口径缺失时 pctOf 返回 close ⇒ 行上保留 basis', function() {
+    const r = pickNewCycleStocks(Object.assign({}, opts, {
+      pctOf: function(n, m) { return { pct: m.pct, basis: 'close' }; }
+    }));
+    expect(r.twoBoard.basis).toBe('close');
+  });
+});
+
+// ── 接线（覆盖式让路）──────────────────────────────────────────────────────────────────
+describe('第40条 · _applyNewCycleFirst100 接线', function() {
+  function buildOut() {
+    const gray1 = pick('旧票一');
+    const gray2 = pick('旧票二');
+    const life = pick('续命票');
+    const out = {
+      blocks: [{ block: { topic: '旧题材' }, picks: [gray1, gray2], notes: [] }],
+      buy: { heavy: null, light: null, candidates: [], noYizi: null, smallTopic: null, bigTopic: null,
+        ebbSecond: null, newDragon: null, nextDayCarry: null, range10Backup: { picks: [pick('候补票')] },
+        weakHuddle: { picks: [pick('抱团票')] }, catchUp: null, top30Huddle: null,
+        newDragonLife: { picks: [life] }, roundaboutBuy: null, newCycleBuy: null },
+      roundaboutBuy: { picks: [pick('绕异动票')] },
+      range10Backup: { picks: [pick('候补票')] },
+      weakHuddle: { picks: [pick('抱团票')] },
+      catchUp: null,
+      top30Huddle: null,
+      newDragon: { picks: [pick('新龙票')] },
+      ebbBuy: { picks: [pick('退潮票')] },
+      divergeBuy: { picks: [pick('分歧票')] },
+      newDragonLife: { picks: [life] },
+      newCycleBuy: null,
+      newCycle: null,
+      abnormal: { show: true },
+      cashAlert: { show: true },
+      buyNames: new Set(['旧票一', '续命票', '抱团票']),
+      notes: []
+    };
+    return out;
+  }
+  const list = [topicBlock('工业4.0', 1, [
+    mem('甲', { pct: 30 }),
+    mem('丙', { pct: 40 })
+  ])];
+  const streakByName = new Map([['甲', { streak: 1 }], ['丙', { streak: 2 }]]);
+
+  it('命中：只留 2 只 + 续命；其它全部灰化 / 让路；标语关闭', function() {
+    const out = buildOut();
+    const res = _applyNewCycleFirst100(out, {
+      counts: { todayCount: 103, prevCount: 60, prev2Count: 51 },
+      streakByName: streakByName,
+      pctMap: null
+    }, list, { dragonMap: new Map() });
+
+    expect(res.hit).toBe(true);
+    expect(out.newCycle.hit).toBe(true);
+    expect(out.newCycle.picks.map(function(p) { return p.name; })).toEqual(['甲', '丙']);
+    // 独立块（2 行）在灰化容器之外
+    expect(out.newCycleBuy).toBeTruthy();
+    expect(out.newCycleBuy.picks.length).toBe(2);
+    expect(out.newCycleBuy.picks[0].buyActionTag).toBe(NEW_CYCLE_BUY_TAG);
+    // 旧通道让路
+    expect(out.roundaboutBuy).toBeNull();
+    expect(out.range10Backup).toBeNull();
+    expect(out.weakHuddle).toBeNull();
+    expect(out.newDragon).toBeNull();
+    expect(out.ebbBuy).toBeNull();
+    expect(out.divergeBuy).toBeNull();
+    // 标语关闭
+    expect(out.abnormal.show).toBe(false);
+    expect(out.cashAlert.show).toBe(false);
+    // 旧票灰化 + 出名单
+    const oldPicks = out.blocks[0].picks;
+    oldPicks.forEach(function(p) {
+      expect(p.buyActionTag).toBe(NEW_CYCLE_GRAY_TAG);
+      expect(p.noBuyRowGray).toBe(true);
+      expect(p.position).toBe('');
+      expect(p.holdTag).toBe('');
+      expect(out.buyNames.has(p.name)).toBe(false);
+    });
+    // 买点名单 = 2 只 + 续命
+    expect(Array.from(out.buyNames).sort()).toEqual(['丙', '甲', '续命票'].sort());
+    // 续命行保持可买（第 37 条保留）
+    expect(out.newDragonLife.picks[0].buyActionTag).toBe('竞价买');
+    expect(out.notes.join(' ')).toContain('首日破百');
+  });
+
+  it('不命中（06-16 的 89）⇒ 零改动', function() {
+    const out = buildOut();
+    const before = JSON.stringify(out.blocks[0].picks);
+    const res = _applyNewCycleFirst100(out, {
+      counts: { todayCount: 89, prevCount: 61, prev2Count: 51 },
+      streakByName: streakByName
+    }, list, { dragonMap: new Map() });
+    expect(res.hit).toBe(false);
+    expect(out.newCycleBuy).toBeNull();
+    expect(JSON.stringify(out.blocks[0].picks)).toBe(before);
+    expect(out.buyNames.has('旧票一')).toBe(true);
+  });
+
+  it('缺三板 ⇒ 当天不出票（仍接管、旧规则让路）', function() {
+    const out = buildOut();
+    const list2 = [topicBlock('工业4.0', 1, [mem('甲', { pct: 30 })])];
+    const res = _applyNewCycleFirst100(out, {
+      counts: { todayCount: 103, prevCount: 60, prev2Count: 51 },
+      streakByName: new Map([['甲', { streak: 1 }]])
+    }, list2, { dragonMap: new Map() });
+    expect(res.hit).toBe(true);
+    expect(out.newCycleBuy).toBeNull();
+    expect(res.note).toContain('三板');
+    // 只剩续命
+    expect(Array.from(out.buyNames)).toEqual(['续命票']);
+    expect(out.blocks[0].picks[0].buyActionTag).toBe(NEW_CYCLE_GRAY_TAG);
+  });
+
+  it('灰化标签必须并入 NO_BUY_ACTION_TAGS（计数不虚高）', function() {
+    expect(NO_BUY_ACTION_TAGS.indexOf(NEW_CYCLE_GRAY_TAG) >= 0).toBe(true);
+    expect(NO_BUY_ACTION_TAGS.indexOf(NEW_CYCLE_BUY_TAG)).toBe(-1);
+  });
+});

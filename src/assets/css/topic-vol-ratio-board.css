@@ -1985,6 +1985,29 @@
     color: #92400e;
 }
 
+/* ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条【首日破百 · 新周期】容器 ——
+   与上面几段同一前提：⛔ 必须渲染在灰化容器 .tvrb-buy-list【之外】，
+   这 2 只（二板 + 三板）正是当天【唯一可买】的票。
+   ⚠️ 配色用【玫红 rose】：本节点是「新周期开启」的最高优先级结论，
+      与抱团（青）/ 续命（靛蓝）/ 绕异动（琥珀）区分开。 */
+.tvrb-newcycle-only-buy {
+    margin: 2px 0 8px;
+    padding: 7px 9px 8px;
+    background: linear-gradient(180deg, #fff1f2 0%, #ffe4e6 100%);
+    border: 2px solid #be123c;
+    border-left-width: 4px;
+    border-radius: 10px;
+    box-shadow: 0 1px 2px rgba(190, 18, 60, 0.12);
+}
+
+.tvrb-newcycle-only-label {
+    margin-bottom: 5px;
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    color: #9f1239;
+}
+
 /* ★★ [NEW-DRAGON-LIFE 2026-11-28 用户口径] 第三十七条【新龙续命】容器 ——
    与上面几段同一前提：⛔ 必须渲染在 .tvrb-buy-list.tvrb-ebb（父级 grayscale + opacity）【之外】，
    CSS 的 filter 不能被后代撤销，放进去等于把今天要续命持有的这只也灰掉。

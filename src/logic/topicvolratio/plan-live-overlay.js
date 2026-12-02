@@ -60,7 +60,10 @@ export const EXTRA_BLOCK_KEYS = ['ebbBuy', 'divergeBuy', 'newDragon', 'range10Ba
   'newDragonLife',
   // ★★ [ROUNDABOUT 2026-11-29 用户口径] 第三十九条【绕异动成功】块：当天唯一可买，
   //   渲染在灰化容器之外 ⇒ 必须在这张清单里（分笔装饰 / 存档克隆 / 次日卖点继承）。
-  'roundaboutBuy'];
+  'roundaboutBuy',
+  // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条【首日破百 · 新周期】块：二板 + 三板两只，
+  //   渲染在灰化容器之外 ⇒ 必须在这张清单里（分笔装饰 / 存档克隆 / 次日卖点继承）。
+  'newCycleBuy'];
 
 /**
  * 遍历一份 plan 里【所有】会渲染买点行的块（唯一实现，§6）。

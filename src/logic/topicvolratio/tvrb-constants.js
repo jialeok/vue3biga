@@ -871,6 +871,37 @@ export const ROUNDABOUT_BLOCK_TOPIC = '绕异动成功 · 买点';
 export const ROUNDABOUT_GRAY_TAG = '绕异动 · 其它不买';
 /** 深墨灰化档（与其它不买标签同一档，⛔ 不新造 CSS） */
 export const ROUNDABOUT_GRAY_TONE = EBB_NO_BUY_TONE;
+
+/**
+ * ★★ [NEW-CYCLE 2026-12-02 用户口径，逐字] ★★
+ *   「判断它是不是首次股票数量过百……前两天股票数量少于80，然后当天数量过百。
+ *     相当于是首次过百。就像11月30日那次，前面两天数量都少于80只，单天数量超过100」
+ *   「按照题材数量选票，先选出数量最多的题材，再从这这个题材中选2只股票」
+ *   「从上面这个题材中选出二板或者三板的非一字涨停的票各一只……10日涨幅较高的（竞价口径）」
+ *   「抱团瓦解……之前那些抱团规则在这个节点上会失效的」
+ *   「除了续命，其它全部灰化，因为续命实际上不是买点」
+ *
+ * ⇒ 第四十条【首日破百 · 新周期】：前两个交易日「最近多板」数量都 < 80、当天 > 100（严格）
+ *   ⇒ 新周期节点：只买【数量最多的题材】里的二板 1 只 + 三板 1 只（非一字、10日竞价涨幅最高）；
+ *   其它全部让路/灰化，唯一保留第三十七条【新龙续命】；卖点侧不变。
+ *
+ * ⚠️ 阈值必须是严格比较（用户口径「少于 80」「超过 100」）：
+ *   正好 80 / 正好 100 都【不算】触发。
+ */
+export const NEW_CYCLE_RULE_NO = 40;
+/** 触发阈值：前两个交易日都必须 < 80；当天必须 > 100 */
+export const NEW_CYCLE_PREV_MAX = 80;
+export const NEW_CYCLE_TODAY_MIN = 100;
+/** 命中股的动作标签（买点档，⛔ 不进 `NO_BUY_ACTION_TAGS`） */
+export const NEW_CYCLE_BUY_TAG = '首日破百 · 新周期买';
+/** 买点配色档：复用【新龙续命】那一档（⛔ 不新造 CSS） */
+export const NEW_CYCLE_BUY_TONE = NEW_DRAGON_LIFE_TONE;
+/** 独立买点块的标题（渲染在灰化容器之外） */
+export const NEW_CYCLE_BLOCK_TOPIC = '首日破百 · 新周期（第四十条）';
+/** 其它买点行被本条灰化时的标签（不买档，必须并入 `NO_BUY_ACTION_TAGS`） */
+export const NEW_CYCLE_GRAY_TAG = '首日破百 · 其它不买';
+/** 深墨灰化档（与其它不买标签同一档，⛔ 不新造 CSS） */
+export const NEW_CYCLE_GRAY_TONE = EBB_NO_BUY_TONE;
 // ⛔ [2026-11-26 用户口径：旧自定义阈值彻底退役]
 //   原先这里的 `TVRB_RANGE10_CAP`（95 → 97）与 `TVRB_RANGE10_ABNORMAL`（100 分级）
 //   两个常量【已删除】—— 它们只被文案引用、早已不是判据，但在用户可见的说明里反复出现
@@ -1054,5 +1085,7 @@ export const NO_BUY_ACTION_TAGS = [
     // ★ [R29-TOPIC-GATE 2026-11-29 用户口径] 第二十九条：题材只数<4 且 均量比<25（含判不出）⇒ 灰化不选
     R29_TOPIC_GATE_NO_BUY_TAG,
     // ★ [ROUNDABOUT 2026-11-29 用户口径] 第三十九条：当天有【绕异动成功】的票 ⇒ 常规题材块其它票不买
-    ROUNDABOUT_GRAY_TAG
+    ROUNDABOUT_GRAY_TAG,
+    // ★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条：首次破百 ⇒ 只买 2 只，其它全部不买
+    NEW_CYCLE_GRAY_TAG
 ];

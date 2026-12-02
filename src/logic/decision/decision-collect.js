@@ -1395,7 +1395,12 @@ function _ebbCtxOf(rows, topics, dragonMap, date, prevRangeMap, rangeMap, prevDa
     top30: top30,
     // ★★ [EBB-STREAK 2026-10-25 用户口径] 总龙连板天数（null = 无从判定，见上面事实⑥）
     leaderStreak: leaderStreakInfo ? leaderStreakInfo.n : null,
-    leaderStreakLabel: leaderStreakInfo ? leaderStreakInfo.label : ''
+    leaderStreakLabel: leaderStreakInfo ? leaderStreakInfo.label : '',
+    // ★★ [NEW-CYCLE 2026-12-02] 第四十条要【任意题材成员】的「昨天收盘连板数」——
+    //   这里把上面已经算好的同一份 `_streakMap` 原样透出（与「连板天梯」/ 题材 toggle 同源），
+    //   ⛔ 消费方不要再 build 一次（O(9 天 × 全表行)）。
+    //   null = 内存逐日行缺失、无从判定（§10 不猜）。
+    streakMap: _streakMap
   };
 }
 

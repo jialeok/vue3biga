@@ -191,6 +191,9 @@ import { getRange20WindowDates, RANGE20_PROBE_DAYS, isAfterCloseOf } from '../lo
 import { fetchDailyPctRange } from '../data/daily-pct-range.js';
 // ★★ [ROUNDABOUT 2026-11-29 用户口径] 第三十九条「绕异动成功」的三天竞价口径偏离事实
 import { readRoundaboutAbnormalFact } from '../data/roundabout-abnormal-fact.js';
+// ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条「首日破百 · 新周期」的三日「最近多板」计数
+//   = recent_multi_data.shuliang（看板顶部那个合计行数，与用户看到的完全同源）。
+import { getRecentMultiData } from '../data/jiwang-data.js';
 // ★ 买点侧专用龙位（= 同一把尺子 computeDragonRankMap，只把十日涨幅换成 9:26 口径那份）
 import { rankDragonsWithPctMap } from '../logic/decision/decision-rules.js';
 // ★★ [EBB-R8 2026-10-14 用户口径] 退潮判定【落库表】的读写入口（§5 唯一出处）。
@@ -2493,6 +2496,19 @@ export function useTopicVolRatioBoard() {
         });
       })();
 
+      // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条「首日破百 · 新周期」的三日计数。
+      //   口径 = recent_multi_data.shuliang（看板顶部「最近多板」合计行数），
+      //   「前两个交易日」按交易日链（getPreviousTradingDay，跳过周末 / 节假日）。
+      //   ⚠️ 计数未 hydrate（首帧）⇒ null ⇒ 规则层判不出、不施加限制；hydrate 完成后
+      //      reactive 缓存会让本 computed 自动重算（与其它跨日输入同一条 §10 红线）。
+      const _ncPrevPrev = pd ? (getPreviousTradingDay(pd) || '') : '';
+      const _ncRm = getRecentMultiData() || {};
+      const _ncCountOf = function (dd) {
+        const r = dd ? _ncRm[dd] : null;
+        const n = (r && r.shuliang !== null && r.shuliang !== undefined && r.shuliang !== '')
+          ? Number(r.shuliang) : NaN;
+        return isFinite(n) ? n : null;
+      };
       const plan = buildTopicVolRatioPlan(rec.topics, rec.dragonMap, {
         date: d,
         // ★★ [TVRB-DATA-GATE] 数据缺失 ⇒ 规则层直接清空买点侧（见 _clearBuySideForDataGate）
@@ -2633,7 +2649,18 @@ export function useTopicVolRatioBoard() {
         //   无命中 ⇒ ref 根本不写 ⇒ 这里恒为 null ⇒ 整张 plan 不会因为本条多算一次。
         roundaboutAbnormal: (roundaboutFact.value.date === d && roundaboutFact.value.status === 'done')
           ? roundaboutFact.value
-          : null
+          : null,
+        // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条【首日破百 · 新周期】的事实（规则输入）：
+        //   · newCycleCounts = 前二交易日 / 前一交易日 / 当天的「最近多板」数量；
+        //   · streakByName   = 昨天收盘连板数（rec.streakMap，与「连板天梯」/ 题材 toggle 同源，
+        //                      ⛔ 不在这里另 build 一份）。
+        //   缺省（旧调用方 / 单测夹具没注入）⇒ 规则层零行为（§11）。
+        newCycleCounts: {
+          today: _ncCountOf(d),
+          prev: _ncCountOf(pd),
+          prev2: _ncCountOf(_ncPrevPrev)
+        },
+        streakByName: rec.streakMap || null
       });
 
       // ★★ [TVRB-DATA-GATE 2026-11-04] 把判定结果挂进 plan（§6：一行结论只有一个出处）。
@@ -3925,6 +3952,9 @@ export function useTopicVolRatioBoard() {
   const nextDayCarry = computed(function() {
     const p = displayPlan.value;
     if (!p) return null;
+    // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条命中日【所有旧通道让路】—— 承接块也算旧通道，
+    //   今天只买新周期那 2 只（唯一保留第三十七条续命）。⛔ 不能让它绕过规则层出现在屏幕上。
+    if (p.newCycle && p.newCycle.hit) return null;
     // ① 规则层算出来的（新鲜重算 / 存档里已经带着）优先 —— 那一条连 buyNames / 计数都算好了
     if (p.nextDayCarry) return p.nextDayCarry;
     // ② 冻结存档里没有 ⇒ 展示层补算。
@@ -4030,6 +4060,13 @@ export function useTopicVolRatioBoard() {
    *   未命中 / 命中股已在题材块里 / 判不出 ⇒ null ⇒ 视图 v-if 不渲染（§10 不拿空壳冒充结论）。
    */
   const roundaboutBuy = computed(() => _compactDropMerged((displayPlan.value && displayPlan.value.roundaboutBuy) || null));
+  /**
+   * ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条【首日破百 · 新周期】的二板 + 三板买点块。
+   * ⚠️ 与 roundaboutBuy 同一约定：它【不在 blocks 里】，视图必须渲染在灰化容器【之外】
+   *   （这 2 只是当天唯一可买，不能被父级 grayscale 吞掉）。
+   *   未命中 / 判不出 / 当天凑不齐二板三板 ⇒ null ⇒ 视图 v-if 不渲染（§10 不拿空壳冒充结论）。
+   */
+  const newCycleBuy = computed(() => _compactDropMerged((displayPlan.value && displayPlan.value.newCycleBuy) || null));
   /**
    * ★★ [WEAK-HUDDLE 2026-10-27 用户口径] 第三十条【弱势切抱团】那一块（20日涨幅主板前三 ∧ 与退潮题材同题材）。
    * ⚠️ 与 ebbBuy / divergeBuy / newDragon / range10Backup 同一约定：它【不在 blocks 里】，
@@ -4361,7 +4398,9 @@ export function useTopicVolRatioBoard() {
       // ★★ [NEW-DRAGON-LIFE 2026-11-28] 第三十七条续命票也要抓分笔（同样不在 blocks 里）
       newDragonLife.value ? [newDragonLife.value] : [],
       // ★★ [ROUNDABOUT 2026-11-29] 第三十九条绕异动成功票也要抓分笔（同样不在 blocks 里）
-      roundaboutBuy.value ? [roundaboutBuy.value] : []].forEach(function(arr) {
+      roundaboutBuy.value ? [roundaboutBuy.value] : [],
+      // ★★ [NEW-CYCLE 2026-12-02] 第四十条新周期票也要抓分笔（同样不在 blocks 里）
+      newCycleBuy.value ? [newCycleBuy.value] : []].forEach(function(arr) {
       arr.forEach(function(b) {
         (b.picks || []).forEach(function(p) {
           if (p && p.name && !seen.has(p.name)) seen.set(p.name, String(p.code || ''));
@@ -4563,6 +4602,8 @@ export function useTopicVolRatioBoard() {
     newDragonLife,
     // ★★ [ROUNDABOUT 2026-11-29 用户口径] 第三十九条「绕异动成功」买点块（渲染在灰化容器之外）
     roundaboutBuy,
+    // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条「首日破百 · 新周期」买点块（渲染在灰化容器之外）
+    newCycleBuy,
     divergePending,
     divergeWaitText,
     // ★★ [BUY-SETTLE 2026-10-31] 买点侧 7 项异步输入未全部落地 ⇒ 视图收起选票、只挂占位

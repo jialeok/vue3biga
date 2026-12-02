@@ -11,7 +11,9 @@ import { TVRB_MIN_COUNT, TVRB_TOPIC_LIMIT, TVRB_SMALL_TOPIC_MAX, TVRB_CASH_ALERT
 import { pickFamilyNewDragon, splitTopicSegs, isLineageTopic } from './new-dragon-family.js';
 import { _normTopic, _sameTopicLoose, makeEbbTopicBan, ebbBanTopicsOf, buildLeaderEventTimeline, LEADER_EVENT_BASIS, _num, _pct2, _streakWord, _secondTopicLeaderInTop10, _range10RankMapOf, _closeRankOf, _rankTopEntries, _topicTop10Hits, _windowTextOf, _todayRankPhrase, _rankLabelOf, _oldTopicNameOf, _oldTopicBasisOf, _isBuyablePick } from './tvrb-utils.js';
 import { detectEbbDay, secondEbbTopicOfPrevDay, buildEbbDayRecord } from './tvrb-ebb.js';
-import { _applyPrevEbbSecondNoBuy, _applyLeaderLimitDownNoBuy, _applySecondTopicVolWeakNoBuy, _applyBigSecondR10NoBuy, _applyBigSecondR10SellNote, _applyEbbSellRules, _buildEbbPicksBlock, _applyEbbBuyRules, _applyCashAlertBuyRules, _applyDivergeNoBuyRules, _applyAbnormalNoBuyRules, _buildDivergeBuyBlock, _buildDivergeCashAlert, _buildWeakHuddleBlock, _buildLeaderLimitDownHuddleBlock, _buildCatchUpBlock, _buildTop30HuddleBlock, resolveTvrbTier, avgVolRatioOf, formatAvgVolRatio, buildCashAlert, _dragonCandidates, _buildBlock, _buildNewDragonBlock, _withAuctionLegPct, _buildRange10BackupBlock, _applyAbnormalTopicBan, _applyEbbTopicBan, _applyLeaderNearTopicBan, _applyRoundaboutSuccess } from './tvrb-blocks.js';
+import { _applyPrevEbbSecondNoBuy, _applyLeaderLimitDownNoBuy, _applySecondTopicVolWeakNoBuy, _applyBigSecondR10NoBuy, _applyBigSecondR10SellNote, _applyEbbSellRules, _buildEbbPicksBlock, _applyEbbBuyRules, _applyCashAlertBuyRules, _applyDivergeNoBuyRules, _applyAbnormalNoBuyRules, _buildDivergeBuyBlock, _buildDivergeCashAlert, _buildWeakHuddleBlock, _buildLeaderLimitDownHuddleBlock, _buildCatchUpBlock, _buildTop30HuddleBlock, resolveTvrbTier, avgVolRatioOf, formatAvgVolRatio, buildCashAlert, _dragonCandidates, _buildBlock, _buildNewDragonBlock, _withAuctionLegPct, _buildRange10BackupBlock, _applyAbnormalTopicBan, _applyEbbTopicBan, _applyLeaderNearTopicBan, _applyRoundaboutSuccess,
+  // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条【首日破百 · 新周期】（最高优先级收口）
+  _applyNewCycleFirst100 } from './tvrb-blocks.js';
 // ★★ [NEXT-DAY-BUY 2026-11-27 用户口径 · 规则手册八修] 第二十八条「次日买」与「次日承接块」
 //    独立成一个模块（⛔ 不并进 tvrb-blocks 的当天买通道）：本文件的职责只是**接线**。
 import { markNextDayBuy, finalizeNextDayBuy } from './nextday-buy.js';
@@ -842,7 +844,10 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
       newDragonLife: null,
       // ★★ [ROUNDABOUT 2026-11-29 用户口径] 第三十九条：绕异动成功（当天唯一可买）。
       //   与 top30Huddle 同一理由挂在买点对象里：四个装饰器经 _buyBlocksOf 遍历取块（§6）。
-      roundaboutBuy: null
+      roundaboutBuy: null,
+      // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条：首日破百 · 新周期（二板 + 三板两只）。
+      //   与 top30Huddle 同一理由挂在买点对象里：四个装饰器经 _buyBlocksOf 遍历取块（§6）。
+      newCycleBuy: null
     },
     sell: [],
     excludedTopics: [],
@@ -890,6 +895,11 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
     // ★★ [ROUNDABOUT 2026-11-29 用户口径] 第三十九条【绕异动成功】独立买点块：
     //   命中股不在任何常规题材块里时构造（独立容器、渲染在灰化容器之外）；在块里 / 未命中 ⇒ null。
     roundaboutBuy: null,
+    // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条【首日破百 · 新周期】独立买点块
+    //   （二板 + 三板两只，渲染在灰化容器之外）；未命中 / 判不出 / 当天不出票 ⇒ null。
+    newCycleBuy: null,
+    // ★★ [NEW-CYCLE 2026-12-02] 第四十条的事实留痕：三日计数 / 最大题材 / 选中票 / 缺档说明。
+    newCycle: null,
     // ★★ [LEADER-LIMITDOWN 2026-11-02 用户口径] 第三十二条【题材龙一竞价跌停 ⇒ 切抱团】的事实：
     //   `{topic, name, code, aucPct, aucPctText, count, avgText}` —— 由扫描循环在发现
     //   「排名第一的入选题材的龙一竞价跌停」时写下；没命中 ⇒ 恒为 null（§11 零行为变化）。
@@ -2887,6 +2897,27 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
     });
   });
 
+  // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条【首日破百 · 新周期】—— 最高优先级收口。
+  //
+  //   用户原话：「这个是一个新节点，所有规则要让路的，包括异动，因为新周期开始，就开始选新股票了」
+  //     「除了续命，所以其它全部灰化，因为续命实际上不是买点……续命可以保留（作为当天持有或者卖出依据）」
+  //     「没有二板或者三板就是当天不出票」。
+  //
+  //   ⚠️ 顺序：必须排在【所有块级改写之后、卖点段之前】——
+  //     · 之后 ⇒ 才能压过第三十四条（异动空仓）/ 第十九条（空仓提醒）/ 第三十九（绕异动）/
+  //       退潮 / 同题材禁入 / 第四·d 等全部覆盖式改写；
+  //     · 之前 ⇒ `buyNames` 只剩这 2 只 + 第三十七条续命票，卖点侧的「今天又进买点 ⇒ 持有」才正确。
+  //   ⚠️ 数据闸门 `_clearBuySideForDataGate` 仍在本段之后：数据缺失优先硬空仓（第〇条）。
+  //   ⚠️ 缺省（旧调用方 / 单测夹具没注入）⇒ 零行为变化（§11）：不判、不写说明。
+  const _nc = (o.newCycleCounts && typeof o.newCycleCounts === 'object') ? o.newCycleCounts : null;
+  if (_nc) {
+    _applyNewCycleFirst100(out, {
+      counts: _nc,
+      streakByName: (o.streakByName instanceof Map) ? o.streakByName : null,
+      pctMap: buyPctMap
+    }, list, fOpts);
+  }
+
   // ★ 卖点段 —— decision-rules 的【同一份实现】；⛔ 候选池不依赖本看板选股（= 昨日打过买标签的票），
   //   只有「今天又进买点」这一条换成【本看板自己的名单】（本看板内部自洽）。
   const sellRows = o.sellRows || [];
@@ -3032,6 +3063,8 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
   //   同一只票通常也在下面的灰化块里（挂着【分歧日不买】）—— _pickSeen 按名字去重，
   //   且灰块那行 `_isBuyablePick` 为 false，所以这里数的是「真正能下单的只数」，不会重复。
   if (out.newDragonLife) _countUnique(out.newDragonLife.picks);
+  // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条：不在题材块里的那 1~2 只同样计入「能下单的只数」。
+  if (out.newCycleBuy) _countUnique(out.newCycleBuy.picks);
   out.pickCount = _pickSeen.size;
   // ★★ [ABNORMAL-10D 2026-11-13 用户口径] 第三十四条：监管异动日「不再选票」⇒ 一律按 0 只计。
   //   ⚠️ 票【仍然列在屏幕上】（用户「不用去掉」），只是不计入「选出 N 只」——
@@ -3367,6 +3400,9 @@ export function _clearBuySideForDataGate(out) {
   out.weakHuddle = null;
   out.catchUp = null;
   out.top30Huddle = null;
+  // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条的 2 只也是「今天要买」⇒ 数据缺失日必须一起清空。
+  out.newCycleBuy = null;
+  out.newCycle = null;
   // ★★ [NEW-DRAGON-LIFE] 空仓 / 数据缺失 ⇒ 续命槽位一起清空（fail-closed）。
   out.newDragonLife = null;
   out.ebbNodeNote = null;
@@ -3391,6 +3427,8 @@ export function _clearBuySideForDataGate(out) {
     out.buy.ebbSecond = null;
     out.buy.newDragon = null;
     out.buy.nextDayCarry = null;
+    // ★★ [NEW-CYCLE 2026-12-02] 第四十条槽位的第二份引用一起清空（fail-closed）。
+    out.buy.newCycleBuy = null;
     out.buy.range10Backup = null;
     out.buy.weakHuddle = null;
     out.buy.catchUp = null;
