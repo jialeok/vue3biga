@@ -26,8 +26,13 @@
 //       三板吗？中电鑫龙不是二板吗？……我都说在题材 toggle 那里，人家都标的很清楚了，
 //       就是标签上标有二板，三板趋势，首板等，是按昨天收盘口径标的。」
 //       例（11-30 选票）：中电鑫龙 = 昨天二板 ⇒ 二板档；宏达高科 = 昨天三板 ⇒ 三板档。
-//   · 每档按 10 日涨幅【选票当天的 9:26 竞价口径】降序取第 1 只（收盘了就不再选票）；
-//   · 两档任一凑不出 ⇒ 当天不出票（用户「没有二板或者三板就是当天不出票」）。
+//   · ★★ [2026-12-03 用户纠正] 二板 + 三板【合并成同一个候选池】，统一按
+//     10 日涨幅【选票当天的 9:26 竞价口径】降序，取前 2 只：
+//       可能两只都是二板、两只都是三板，或一只二板一只三板（11-30 = 各一只）。
+//     ⛔ 不是「二板取 1 只 + 三板取 1 只」；⛔ 不是按板数分档各取第 1。
+//     用户原话：「在二板和三板范围，看谁竞价口径的10日涨幅高，就选哪一只，或许两只都是二板
+//       或许两只都是三板，或许各有一只，像11月30日的。非一字的主板，是这个计算逻辑。」
+//   · 合并池不足 2 只 ⇒ 当天不出票（选不满两只就不出）。
 //
 // ⛔ 本模块不取数、不写文案（取数在组合式，文案在 tvrb-blocks.js）。
 // ⛔ 阈值只读常量（§6），不在这里写 80 / 100 字面量。
@@ -68,7 +73,8 @@ export function judgeNewCycleTrigger(o) {
 }
 
 /**
- * 从「数量最多的题材」成员里选二板 1 只 + 三板 1 只。
+ * 从「数量最多的题材」成员里选 2 只：昨天二板 + 昨天三板【合并成同一候选池】，
+ * 按 10 日涨幅降序取前 2（同板 / 混板均可）。
  *
  * @param {object} o
  * @param {Array<object>} o.members 题材成员（含 name / code / isYizi / pct）
@@ -76,8 +82,8 @@ export function judgeNewCycleTrigger(o) {
  * @param {(name:string, member:object)=>{pct:number|null, basis:string}} o.pctOf
  *        10 日涨幅；basis = 'auction'（9:26 竞价口径）/ 'close'（收盘口径，退路）
  * @param {(code:string, name:string)=>boolean} [o.mainBoardOf] 主板判据（缺省 ⇒ 全部视为主板）
- * @returns {{twoBoard:object|null, threeBoard:object|null, note:string, missing:string[]}}
- *   每只 = `{name, code, board, streak, pct, basis}`
+ * @returns {{picks:Array<object>, note:string, missing:string[], pools:{all:Array<object>}}}
+ *   每只 = `{name, code, board, streak, pct, basis, rank, poolSize}`；缺 2 只时给出 missing。
  */
 export function pickNewCycleStocks(o) {
   const x = o || {};
@@ -88,12 +94,16 @@ export function pickNewCycleStocks(o) {
     : function (name, m) { return { pct: _num(m && m.pct), basis: 'close' }; };
   const mainBoardOf = (typeof x.mainBoardOf === 'function') ? x.mainBoardOf : function () { return true; };
 
-  const pool2 = [];
-  const pool3 = [];
+  // ★★ [NEW-CYCLE-MERGED 2026-12-03 用户纠正口径] 🔴 原文：
+  //   「在二板和三板范围，看谁竞价口径的 10日涨幅高，就选哪一只……或许两只都是二板
+  //     或许两只都是三板，或许各有一只，像 11月30日的。非一字的主板，是这个计算逻辑。」
+  //   ⇒ ⛔ 不是「二板取 1 只 + 三板取 1 只」；而是【二板 + 三板合并成同一个候选池】，
+  //     统一按 10日涨幅降序，取前 2 只（同板 / 混板都允许）。
+  const pool = [];
   members.forEach(function (m) {
     const name = String((m && m.name) || '').trim();
     if (!name) return;
-    if (m.isYizi === true) return;                       // 竞价一字买不进 ⇒ 不进任何一档
+    if (m.isYizi === true) return;                       // 竞价一字买不进 ⇒ 不进池
     const code = String(m.code || '').trim();
     if (!mainBoardOf(code, name)) return;                // 只主板
     const st = _num(streakOf(name));
@@ -102,46 +112,41 @@ export function pickNewCycleStocks(o) {
     const p = pctOf(name, m) || {};
     const pct = _num(p.pct);
     if (pct === null) return;                            // 10 日涨幅缺失 ⇒ 排序无依据，不选
-    const row = {
+    pool.push({
       name: name,
       code: code,
-      board: st,                                         // ★ 昨天收盘标签：2 = 二板档，3 = 三板档
+      board: st,                                         // ★ 昨天收盘标签：2 = 二板，3 = 三板
       streak: st,
       pct: pct,
       basis: String(p.basis || 'close')
-    };
-    (st === 2 ? pool2 : pool3).push(row);
+    });
   });
 
   const byPctDesc = function (a, b) {
     if (b.pct !== a.pct) return b.pct - a.pct;
     return a.name < b.name ? -1 : (a.name > b.name ? 1 : 0);
   };
-  pool2.sort(byPctDesc);
-  pool3.sort(byPctDesc);
+  pool.sort(byPctDesc);
 
   // ★★ [NEW-CYCLE-CALC 2026-12-03 用户要求] 说明里要能【对照计算过程】：
-  //   「那两只股票是计算出来的，不是指定的」⇒ 把每档的候选池 + 名次一并带出，
-  //   tvrb-blocks 据此写「候选 N 只、10日涨幅第 1」；⛔ 不是另算一份排序（同一份 pool）。
-  pool2.forEach(function(r, i) { r.rank = i + 1; r.poolSize = pool2.length; });
-  pool3.forEach(function(r, i) { r.rank = i + 1; r.poolSize = pool3.length; });
+  //   候选池 + 名次一并带出，tvrb-blocks 据此写「合并池 N 只、10日涨幅第 R 名」；
+  //   ⛔ 不是另算一份排序（同一份 pool）。
+  pool.forEach(function(r, i) { r.rank = i + 1; r.poolSize = pool.length; });
 
-  const twoBoard = pool2[0] || null;
-  const threeBoard = pool3[0] || null;
+  const picks = pool.slice(0, 2).map(function(r) { return r; });
   const missing = [];
-  if (!twoBoard) missing.push('二板');
-  if (!threeBoard) missing.push('三板');
+  if (picks.length < 1) missing.push('第 1 只');
+  if (picks.length < 2) missing.push('第 2 只');
   let note = '';
   if (missing.length > 0) {
-    note = '数量最多的题材里【' + missing.join(' 与 ') + '】没有合格票（只主板 / 非竞价一字 / 10日涨幅可判）' +
-      '⇒ 第四十条当天不出票。';
+    note = '数量最多的题材里「昨天二板 + 昨天三板」合并候选只有 ' + pool.length +
+      ' 只合格（只主板 / 非竞价一字 / 10日涨幅可判）⇒ 选不满 2 只，第四十条当天不出票。';
   }
   return {
-    twoBoard: twoBoard,
-    threeBoard: threeBoard,
+    picks: picks,
     note: note,
     missing: missing,
-    // 供说明区展示「为什么是这两只」：已按 10日涨幅降序、并带 rank / poolSize
-    pools: { two: pool2, three: pool3 }
+    // 供说明区展示「为什么是这两只」：合并池已按 10日涨幅降序、并带 rank / poolSize
+    pools: { all: pool }
   };
 }

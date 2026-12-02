@@ -98,70 +98,80 @@ describe('第40条 · pickNewCycleStocks', function() {
     mainBoardOf: function(code) { return String(code).indexOf('300') !== 0; }
   };
 
-  it('二板 / 三板按昨天收盘标签：排除一字与非主板，取 10日涨幅最高', function() {
+  // ★★ [NEW-CYCLE-MERGED 2026-12-03 用户纠正] 二板 + 三板是【同一个候选池】，
+  //   按 10日涨幅降序取前 2（同板 / 混板均可），⛔ 不是「二板 1 只 + 三板 1 只」。
+  it('合并池取前 2：排除一字 / 非主板 / 非二板三板，按 10日涨幅降序', function() {
     const r = pickNewCycleStocks(opts);
     expect(r.missing).toEqual([]);
-    expect(r.twoBoard.name).toBe('甲');     // 昨天二板；乙是一字被剔除
-    expect(r.twoBoard.board).toBe(2);
-    expect(r.threeBoard.name).toBe('丙');   // 昨天三板；丁是创业板被剔除
-    expect(r.threeBoard.board).toBe(3);
-    // 昨天首板（己，pct 最高）和昨天四板（戊）都不进池
-    expect(r.twoBoard.name).not.toBe('己');
-    expect(r.threeBoard.name).not.toBe('戊');
+    // 池 = 甲(二板 30%) + 丙(三板 40%)；乙一字、丁创业板、戊四板、己首板都剔除
+    expect(r.picks.map(function(p) { return p.name; })).toEqual(['丙', '甲']);
+    expect(r.picks.map(function(p) { return p.board; })).toEqual([3, 2]);
+    expect(r.picks[0].rank).toBe(1);
+    expect(r.picks[0].poolSize).toBe(2);
   });
 
-  it('11-30 熊案例：中电鑫龙=昨天二板、宏达高科=昨天三板 ⇒ 两只都选中', function() {
+  it('11-30 熊案例：中电鑫龙=昨天二板、宏达高科=昨天三板 ⇒ 两只都选中（按涨幅宏达在前）', function() {
     const r = pickNewCycleStocks({
       members: [mem('中电鑫龙', { pct: 22.5 }), mem('宏达高科', { pct: 31.8 })],
       streakOf: function(n) { return n === '中电鑫龙' ? 2 : (n === '宏达高科' ? 3 : null); },
       pctOf: function(n, m) { return { pct: m.pct, basis: 'auction' }; },
       mainBoardOf: function() { return true; }
     });
-    expect(r.twoBoard.name).toBe('中电鑫龙');
-    expect(r.threeBoard.name).toBe('宏达高科');
-    expect(r.twoBoard.basis).toBe('auction');
+    expect(r.picks.map(function(p) { return p.name; })).toEqual(['宏达高科', '中电鑫龙']);
+    expect(r.picks[0].basis).toBe('auction');
   });
 
-  it('缺二板 ⇒ missing = [二板]', function() {
+  it('★ 两只都是二板也允许（不要求各一只）', function() {
+    const r = pickNewCycleStocks(Object.assign({}, opts, {
+      members: [mem('甲', { pct: 30 }), mem('新二板', { pct: 20 })],
+      streakOf: function(n) { return n === '甲' ? 2 : (n === '新二板' ? 2 : null); }
+    }));
+    expect(r.picks.map(function(p) { return p.name; })).toEqual(['甲', '新二板']);
+    expect(r.picks.map(function(p) { return p.board; })).toEqual([2, 2]);
+    expect(r.missing).toEqual([]);
+  });
+
+  it('★ 两只都是三板也允许（不要求各一只）', function() {
+    const r = pickNewCycleStocks(Object.assign({}, opts, {
+      members: [mem('丙', { pct: 40 }), mem('新三板', { pct: 35 })],
+      streakOf: function(n) { return n === '丙' ? 3 : (n === '新三板' ? 3 : null); }
+    }));
+    expect(r.picks.map(function(p) { return p.name; })).toEqual(['丙', '新三板']);
+    expect(r.picks.map(function(p) { return p.board; })).toEqual([3, 3]);
+    expect(r.missing).toEqual([]);
+  });
+
+  it('合并池只有 1 只 ⇒ 选不满 2 只、当天不出票', function() {
     const r = pickNewCycleStocks(Object.assign({}, opts, {
       members: members.filter(function(m) { return m.name !== '甲' && m.name !== '乙'; })
     }));
-    expect(r.twoBoard).toBeNull();
-    expect(r.threeBoard.name).toBe('丙');
-    expect(r.missing).toEqual(['二板']);
+    expect(r.picks.map(function(p) { return p.name; })).toEqual(['丙']);
+    expect(r.missing).toEqual(['第 2 只']);
     expect(r.note).toContain('不出票');
   });
 
-  it('缺三板 ⇒ missing = [三板]', function() {
-    const r = pickNewCycleStocks(Object.assign({}, opts, {
-      members: members.filter(function(m) { return m.name !== '丙' && m.name !== '丁'; })
-    }));
-    expect(r.missing).toEqual(['三板']);
-  });
-
-  it('连板数判不出 ⇒ 不猜（不进池）', function() {
+  it('合并池 0 只 ⇒ 两只都缺', function() {
     const r = pickNewCycleStocks(Object.assign({}, opts, {
       members: [mem('甲', { pct: 30 }), mem('丙', { pct: 40 })],
       streakOf: function() { return null; }
     }));
-    expect(r.twoBoard).toBeNull();
-    expect(r.threeBoard).toBeNull();
-    expect(r.missing).toEqual(['二板', '三板']);
+    expect(r.picks).toEqual([]);
+    expect(r.missing).toEqual(['第 1 只', '第 2 只']);
   });
 
-  it('10日涨幅缺失 ⇒ 不进池', function() {
+  it('10日涨幅缺失 ⇒ 该票不进池', function() {
     const r = pickNewCycleStocks(Object.assign({}, opts, {
       members: [mem('甲', { pct: null }), mem('丙', { pct: 40 })]
     }));
-    expect(r.twoBoard).toBeNull();
-    expect(r.threeBoard.name).toBe('丙');
+    expect(r.picks.map(function(p) { return p.name; })).toEqual(['丙']);
+    expect(r.missing.length).toBe(1);
   });
 
   it('竞价口径缺失时 pctOf 返回 close ⇒ 行上保留 basis', function() {
     const r = pickNewCycleStocks(Object.assign({}, opts, {
       pctOf: function(n, m) { return { pct: m.pct, basis: 'close' }; }
     }));
-    expect(r.twoBoard.basis).toBe('close');
+    expect(r.picks[0].basis).toBe('close');
   });
 });
 
@@ -211,7 +221,9 @@ describe('第40条 · _applyNewCycleFirst100 接线', function() {
 
     expect(res.hit).toBe(true);
     expect(out.newCycle.hit).toBe(true);
-    expect(out.newCycle.picks.map(function(p) { return p.name; })).toEqual(['甲', '丙']);
+    // 合并池按 10日涨幅降序：丙 40% 在前、甲 30% 在后
+    expect(out.newCycle.picks.map(function(p) { return p.name; })).toEqual(['丙', '甲']);
+    expect(out.newCycle.picks.map(function(p) { return p.board; })).toEqual([3, 2]);
     // 独立块（2 行）在灰化容器之外
     expect(out.newCycleBuy).toBeTruthy();
     expect(out.newCycleBuy.picks.length).toBe(2);
@@ -247,9 +259,9 @@ describe('第40条 · _applyNewCycleFirst100 接线', function() {
     const calcText = out.newCycle.calc.join(' ');
     expect(calcText).toContain('计算过程');
     expect(calcText).toContain('触发：前二交易日 51 → 前一交易日 60 → 当天 103');
-    expect(calcText).toContain('二板档');
-    expect(calcText).toContain('三板档');
-    expect(calcText).toContain('取第 1 名');
+    expect(calcText).toContain('合并候选池');
+    expect(calcText).toContain('取前 2 名');
+    expect(calcText).toContain('不要求各一只');
     expect(calcText).toContain('不是预先指定');
     // 视图说明区（块 notes）也要有同一份计算过程
     expect(out.newCycleBuy.notes.join(' ')).toContain('计算过程');
@@ -378,7 +390,7 @@ describe('第40条 · _applyNewCycleFirst100 接线', function() {
     expect(plan.newCycle.hit).toBe(true);
     expect(plan.newCycle.today).toBe(103);
     expect(plan.newCycleBuy).toBeTruthy();
-    expect(plan.newCycleBuy.picks.map(function(p) { return p.name; })).toEqual(['中电鑫龙', '宏达高科']);
+    expect(plan.newCycleBuy.picks.map(function(p) { return p.name; })).toEqual(['宏达高科', '中电鑫龙']);
     expect(Array.from(plan.buyNames).sort()).toEqual(['中电鑫龙', '宏达高科']);
     // 旧规则（大消费）必须让路：要么不出块，要么块内动作已被灰化改写（⛔ 不许还是「可以买」）
     (plan.blocks || []).forEach(function(b) {

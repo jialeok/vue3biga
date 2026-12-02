@@ -1120,9 +1120,10 @@ export function _buildNewCycleBuyBlock(rows, list, fOpts, meta) {
     notes: [
       '⚠️ 本行【不是】常规题材选股的结果：它按【最近多板首次过百 = 新周期节点】单独选出。',
       '【触发】前两个交易日「最近多板」数量都 < 80、当天 > 100（严格）；只触发首次过百那一天。',
-      '【选票】数量最多的题材【' + String(m.topic || '') + '】里：昨天二板 1 只 + 昨天三板 1 只；' +
-        '★ 板数按【昨天收盘口径的连板标签】算（与题材 toggle 上的首板/二板/三板同源；' +
-        '不是今天收盘的板数）；排除竞价一字（买不进）；每档按【当天 9:26 竞价口径】10日涨幅取最高。'
+      '【选票】数量最多的题材【' + String(m.topic || '') + '】里：昨天二板 + 昨天三板【合并成同一个候选池】，' +
+        '按【当天 9:26 竞价口径】10日涨幅降序取前 2 只（可能两只同为二板 / 同为三板 / 各一只，不要求各一只）；' +
+        '★ 板数按【昨天收盘口径的连板标签】算（与题材 toggle 上的首板/二板/三板同源；不是今天收盘的板数）；' +
+        '排除竞价一字（买不进）、只主板。'
     ].concat(Array.isArray(m.calc) ? m.calc : [])
       .concat([
         '【让路】命中日只买这 2 只：第三十四条监管异动、第十九条空仓日、抱团 / 补涨 / 候补 / 新龙 / 承接 /' +
@@ -1153,10 +1154,8 @@ export function _buildNewCycleBuyBlock(rows, list, fOpts, meta) {
     p.actionNote = '【第' + NEW_CYCLE_RULE_NO + '条 · 首日破百 · 新周期】' + boardText(r) +
       '、10日涨幅 ' + (isFinite(Number(r.pct)) ? Number(r.pct).toFixed(2) + '%' : '—') +
       '（' + (r.basis === 'auction' ? '9:26 竞价口径' : '收盘口径，竞价口径未就绪') + '）⇒ ' +
-      '今天照常买：它是数量最多题材【' + String(m.topic || '') + '】里该档的 10日涨幅最高（非竞价一字、只主板）' +
-      (Number(r.poolSize) > 1
-        ? '；该档候选 ' + Number(r.poolSize) + ' 只，按 10日涨幅排第 ' + (Number(r.rank) || 1) + ' 名'
-        : '；该档候选 1 只') + '。';
+      '今天照常买：它是数量最多题材【' + String(m.topic || '') + '】里「二板 + 三板合并候选池」的 10日涨幅' +
+      '第 ' + (Number(r.rank) || 1) + ' 名（共 ' + (Number(r.poolSize) || 1) + ' 只，非竞价一字、只主板；取前 2 名）。';
   });
   return block;
 }
@@ -1171,7 +1170,7 @@ export function _buildNewCycleBuyBlock(rows, list, fOpts, meta) {
  *   「没有二板或者三板就是当天不出票」
  *
  * ⇒ 命中日：
- *   · 只买【数量最多题材】里的二板 1 只 + 三板 1 只；
+ *   · 只买【数量最多题材】里「昨天二板 + 昨天三板」合并池按 10日涨幅取前 2 只；
  *   · 其它所有买点行灰化（【首日破百 · 其它不买】）、移出 buyNames，独立通道直接让路（置 null）；
  *   · 第三十四条（全场空仓）与第十九条（空仓提醒）也被压过（标语的 show 关掉）；
  *   · 唯一保留 `out.newDragonLife`（第三十七条续命：不是买点，是持有 / 卖出依据）。
@@ -1248,7 +1247,7 @@ export function _applyNewCycleFirst100(out, opts, list, fOpts) {
   res.topic = String(topicBlock.topic || '');
   res.count = _num(topicBlock.count);
 
-  // ② 选票（纯函数：只主板 / 非竞价一字 / 二板三板各一只 / 10日涨幅最高）
+  // ② 选票（纯函数：只主板 / 非竞价一字 / 二板+三板合并池按 10日涨幅取前 2）
   const streakMap = (o.streakByName instanceof Map) ? o.streakByName : null;
   const pctMap = (o.pctMap instanceof Map) ? o.pctMap : null;
   let usedClose = false;
@@ -1273,9 +1272,8 @@ export function _applyNewCycleFirst100(out, opts, list, fOpts) {
     pctOf: pctOf,
     mainBoardOf: function(code) { return isMainBoardRankEligible(code); }
   });
-  const rows = [];
-  if (picked.twoBoard) rows.push(picked.twoBoard);
-  if (picked.threeBoard) rows.push(picked.threeBoard);
+  // ★ [NEW-CYCLE-MERGED 2026-12-03] 合并池取前 2（同板 / 混板均可），⛔ 不再分档各取第 1
+  const rows = (Array.isArray(picked.picks) ? picked.picks : []).slice();
   const complete = picked.missing.length === 0;
   const keep = new Set(complete ? rows.map(function(r) { return r.name; }) : []);
   res.picks = rows;
@@ -1300,20 +1298,24 @@ export function _applyNewCycleFirst100(out, opts, list, fOpts) {
   }).join(' > ');
   const _poolLine = function(label, pool) {
     const arr = Array.isArray(pool) ? pool : [];
-    if (arr.length === 0) return label + '：候选 0 只 ⇒ 本档凑不出（当天不出票）';
+    if (arr.length < 2) {
+      return label + '：候选 ' + arr.length + ' 只 ⇒ 凑不满 2 只（当天不出票）' +
+        (arr.length ? '（仅 ' + arr[0].name + ' ' + _pctTxt(arr[0].pct) + '）' : '');
+    }
     return label + '：候选 ' + arr.length + ' 只（按' + _calcBasis + '排序' + _calcBasisNote + '）→ ' +
-      arr.slice(0, 3).map(function(r, i) {
-        return (i + 1) + '.' + r.name + ' ' + _pctTxt(r.pct);
-      }).join('、') + (arr.length > 3 ? ' 等' : '') +
-      ' ⇒ 取第 1 名' + (arr[0] ? '【' + arr[0].name + '】' : '') + '。';
+      arr.slice(0, 4).map(function(r, i) {
+        return (i + 1) + '.' + r.name + ' ' + _pctTxt(r.pct) +
+          '(' + (Number(r.board) === 3 ? '三板' : '二板') + ')';
+      }).join('、') + (arr.length > 4 ? ' 等' : '') + ' ⇒ 取前 2 名。';
   };
   const calcLines = [
     '【计算过程 · 可逐条对照】① 触发：前二交易日 ' + trig.prev2 + ' → 前一交易日 ' + trig.prev +
       ' → 当天 ' + trig.today + '（看板顶部「最近多板」合计行数；前两日都 < 80、当天 > 100，严格比较）。',
     '② 选题材：按成员数从多到少 ' + (_topicTxt || '—') + ' ⇒ 取【' + res.topic + '】' +
       ((res.count !== null && res.count !== undefined) ? '（' + res.count + ' 只）' : '') + '。',
-    '③ ' + _poolLine('二板档（昨天收盘 2 连板 · 只主板 · 非竞价一字 · 10日涨幅可判）', picked.pools && picked.pools.two),
-    '④ ' + _poolLine('三板档（昨天收盘 3 连板 · 只主板 · 非竞价一字 · 10日涨幅可判）', picked.pools && picked.pools.three),
+    '③ ' + _poolLine('合并候选池（昨天收盘 2 连板 + 3 连板 · 只主板 · 非竞价一字 · 10日涨幅可判）',
+      picked.pools && picked.pools.all),
+    '④ 取前 2 名，⛔ 不要求各一只：可能两只同为二板 / 同为三板 / 各一只（11-30 = 一只二板 + 一只三板）。',
     '★ 上面两只不是预先指定的：先按三日计数触发 → 再按题材成员数选题材 → 两档各自按 10日涨幅取第 1 名；' +
       '换一天数据变了，票就跟着变。'
   ];
@@ -1353,8 +1355,9 @@ export function _applyNewCycleFirst100(out, opts, list, fOpts) {
           '10日涨幅 ' + (isFinite(Number(r.pct)) ? Number(r.pct).toFixed(2) + '%' : '—') +
           '（' + (r.basis === 'auction' ? '9:26 竞价口径' : '收盘口径，竞价口径未就绪') + '）⇒ 今天照常买' +
           (Number(r.poolSize) > 1
-            ? '（该档候选 ' + Number(r.poolSize) + ' 只，10日涨幅排第 ' + (Number(r.rank) || 1) + ' 名）。'
-            : '（该档候选 1 只）。');
+            ? '（「二板+三板」合并候选池 ' + Number(r.poolSize) + ' 只，10日涨幅排第 ' +
+              (Number(r.rank) || 1) + ' 名，取前 2 名）。'
+            : '（合并候选池只有 1 只）。');
         if (out.buyNames && typeof out.buyNames.add === 'function') out.buyNames.add(nm);
         return;
       }
@@ -1373,12 +1376,12 @@ export function _applyNewCycleFirst100(out, opts, list, fOpts) {
       if (_alreadyNoBuy) {
         p.actionNote = String(p.actionNote || '') +
           '；【第' + NEW_CYCLE_RULE_NO + '条】今天只买数量最多题材【' + res.topic +
-          '】里的二板 1 只 + 三板 1 只 ⇒ 本股今天不买（灰化），旧规则让路。';
+          '】里「二板+三板」合并池按 10日涨幅取前 2 只 ⇒ 本股今天不买（灰化），旧规则让路。';
       } else {
         p.buyActionTag = NEW_CYCLE_GRAY_TAG;
         p.buyActionTone = NEW_CYCLE_GRAY_TONE;
         p.actionNote = '【第' + NEW_CYCLE_RULE_NO + '条 · 首日破百 · 新周期】今天只买数量最多题材【' +
-          res.topic + '】里的二板 1 只 + 三板 1 只；本股今天【不买】—— 所有旧规则（异动 / 空仓日 / 抱团 /' +
+          res.topic + '】「二板+三板」合并池按 10日涨幅取前 2 只；本股今天【不买】—— 所有旧规则（异动 / 空仓日 / 抱团 /' +
           '候补 / 新龙 / 补涨 / 承接 / 绕异动）在这个节点一律让路。⛔ 不替补、不顺延。';
       }
       if (out.buyNames && typeof out.buyNames.delete === 'function') out.buyNames.delete(nm);
