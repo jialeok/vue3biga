@@ -87,8 +87,9 @@
       class="auction-row-counts-item auction-row-counts-obs"
     >观察组 {{ rowClassCounts.obs }}</span>
     <span
-      v-if="rowClassCounts.split && rowClassCounts.regular > 0"
+      v-if="rowClassCounts.split"
       class="auction-row-counts-item auction-row-counts-regular"
+      :class="{ 'is-pending': rowClassCounts.regular === 0 }"
     >常规组 {{ rowClassCounts.regular }}</span>
   </div>
 
@@ -166,6 +167,16 @@
     >
       常规组<span class="auction-group-count">0 只</span>
       <span class="auction-group-hint">当日 9:25 正式名单尚未生成（自动抓取后出现）</span>
+    </div>
+    <!-- ★ [REGULAR-MERGED-HINT 2026-12-04 用户报障「常规组这几个字也没有了」] ★
+         题材 / 十日 / 20日 / 30日 / 竞昨模式下，四组会被折叠成【一条列表】，
+         旧模板这时一个「常规组」字样都不渲染 ⇒ 用户以为显示层被删了。
+         这里补一行说明：字要在，且要说清「被合并」，⛔ 不谎报成独立分块（§10）。 -->
+    <div
+      v-else
+      class="auction-group-label auction-regular-group-label auction-regular-merged"
+    >
+      常规组<span class="auction-group-hint">当前模式已与其他组合并到下方列表（关闭题材 / 涨幅 / 竞昨开关可恢复分块）</span>
     </div>
     <template
       v-for="(item, idx) in filteredRegularItems"

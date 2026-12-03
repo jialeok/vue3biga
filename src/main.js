@@ -149,6 +149,32 @@ if (import.meta.env.PROD && typeof navigator !== 'undefined' && 'serviceWorker' 
         };
         if (navigator.serviceWorker.controller) send();
         else navigator.serviceWorker.addEventListener('controllerchange', send, { once: true });
+
+        // ★★ [SW-AUTO-UPDATE 2026-12-04 用户报障「手机端一直是老界面，只有刷新才变」] ★★
+        //   PWA 从后台恢复【不会重新导航】⇒ 旧 bundle 一直留在内存里，任何修复都"看不到"；
+        //   用户又不该被要求懂缓存。这里在【代码侧】闭环，两步：
+        //     ① 页面每次重新可见 / 被恢复（pageshow）时主动 reg.update() 查一次新 sw.js；
+        //     ② 新 SW 接管（controllerchange）后自动重载一次 ⇒ 拿到新的 index.html 与 assets。
+        //   ⛔ 首次安装（原本没有 controller）不重载，避免首访抖动；
+        //   ⛔ 30 秒内最多重载一次，防止极端情况下反复刷。
+        try {
+          const hadController = !!navigator.serviceWorker.controller;
+          navigator.serviceWorker.addEventListener('controllerchange', () => {
+            if (!hadController) return;
+            try {
+              const last = Number(sessionStorage.getItem('sw_reloaded_at') || 0);
+              if (Date.now() - last < 30000) return;
+              sessionStorage.setItem('sw_reloaded_at', String(Date.now()));
+            } catch (e) {}
+            location.reload();
+          });
+          const checkUpdate = () => {
+            if (document.visibilityState !== 'visible') return;
+            try { reg.update(); } catch (e) {}
+          };
+          document.addEventListener('visibilitychange', checkUpdate);
+          window.addEventListener('pageshow', checkUpdate);
+        } catch (e) { /* 不支持也无妨：只是没有自动更新 */ }
       }).catch((e) => {
         console.warn('[BOOT-SW] 注册失败（不影响使用，只是没有本地缓存）:', (e && e.message) || e);
       });

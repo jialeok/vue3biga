@@ -1844,6 +1844,15 @@
     color: #475569;
 }
 
+/* [REGULAR-EMPTY / REGULAR-MERGED 2026-12-04] 常规组为 0 只、或当前模式把四组折叠成
+   一条列表时，仍然显示「常规组」这一行（只在文字上说明原因/归属）——
+   用户报障「常规组这几个字也没有了」，显示层不允许整块凭空消失（§10）。 */
+.auction-regular-empty,
+.auction-regular-merged {
+    color: #94a3b8;
+    border-top: 1px dashed #e2e8f0;
+}
+
 .auction-group-hint {
     margin-left: 8px;
     font-size: 9px;
