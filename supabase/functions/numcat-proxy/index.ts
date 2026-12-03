@@ -120,7 +120,7 @@ function logCall(entry: {
       enddate: entry.enddate || '',
       via: 'edge',
     };
-    fetch(SB_URL + '/rest/v1/bidding_fetch_log', {
+    const p = fetch(SB_URL + '/rest/v1/bidding_fetch_log', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -137,6 +137,14 @@ function logCall(entry: {
         detail,
       }),
     }).catch(() => { /* 静默：日志不能挡住取数 */ });
+
+    // ⚠️⚠️ [EDGE-WAITUNTIL 2026-12-03] 不能只裸 fetch！
+    //   Supabase Edge Function 只要 `return new Response(...)`，运行时就可能在
+    //   微秒级回收 isolate，未完成的 fetch 直接被掐断 ⇒ 日志「时有时无」，
+    //   比不写更坑（查不到就以为没调用）。必须交给 EdgeRuntime.waitUntil 挂住。
+    //   EdgeRuntime 是 Supabase 运行时注入的全局对象，TS 里没有声明 ⇒ 走 globalThis。
+    const er = (globalThis as unknown as { EdgeRuntime?: { waitUntil?: (p: Promise<unknown>) => void } }).EdgeRuntime;
+    if (er && typeof er.waitUntil === 'function') er.waitUntil(p);
   } catch {
     /* 同上 */
   }
@@ -179,13 +187,18 @@ async function usedToday(apiname: string): Promise<number | null> {
 Deno.serve(async (req) => {
   const url = new URL(req.url);
 
-  if (url.pathname === '/health') {
+  // ⚠️ [PATH-WARN 2026-12-03] Supabase 传入的 pathname 是完整路径
+  //   `/functions/v1/numcat-proxy/...`，所以 ⛔ 不能用 `=== '/health'` 判等
+  //   （旧写法一直没生效，纯属摆设）。统一用 endsWith + query 双通道，
+  //   这样不管网关是否剥离子路径，`?quota=1` 这条路一定通。
+  if (url.pathname.endsWith('/health') || url.searchParams.has('health')) {
     return json({ ok: true, service: 'numcat-proxy', dailyLegCap: DAILY_LEG_CAP });
   }
 
-  // ★ [QUOTA-EDGE-LOG] 额度自查口：GET /quota ⇒ 今天每个 apiname 已用几次。
+  // ★ [QUOTA-EDGE-LOG] 额度自查口：GET .../numcat-proxy/quota 或 ...?quota=1
+  //   ⇒ 今天每个 apiname 已用几次（以 bidding_fetch_log 实际落库行数为准）。
   //   用途：用户/我排查「额度到底是谁花的」时，一条 curl 就能看到，不必翻日志表。
-  if (url.pathname.endsWith('/quota')) {
+  if (url.pathname.endsWith('/quota') || url.searchParams.has('quota')) {
     const names = ['daily', 'daily_auc', 'emoindic_daily'];
     const out: Record<string, unknown> = { date: bjParts().ymd, dailyLegCap: DAILY_LEG_CAP };
     for (const n of names) out[n] = await usedToday(n);
