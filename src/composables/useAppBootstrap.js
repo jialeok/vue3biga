@@ -26,6 +26,7 @@ import { state } from '../logic/app-state.js';
 import { useUiStore } from '../stores/uiStore.js';
 import { startMorningSync, _todayDataArrived } from '../logic/auction/morning-sync.js';
 import { ensureAuctionDateAndRefresh, beijingTodayStr } from '../logic/auction/auction-pull-window.js';
+import { getPreviousTradingDay } from '../logic/date/trading-day-helpers.js';
 // ★★ [BOOT-DEFER 2026-10-31] 首屏分期调度（§33）唯一实现 —— 见 logic/boot/boot-phases.js 顶部说明。
 import { whenFirstPaint, _setBootLog } from '../logic/boot/boot-phases.js';
 
@@ -268,6 +269,84 @@ export function useAppBootstrap(loginRef) {
     //   竞价窗口是首屏唯一的关键路径（决策看板 / 题材量比 / 退潮判定全靠它灌内存），
     //   其它看板（ETF / 浮面 / 记忘 / 热门影子）都是补充数据，晚几百毫秒无感。
     //   ⚠️ 必须在 `setupEventBus()` 之后发起：`pullFromCloud()` 会 emit auction-refresh 等事件。
+    // ★★ [SELFHEAL-CRITICAL 2026-12-03 · 用户报障「常规组不显示、次日没有继承」根治] ★★
+    //   第一页（常规组）要的是【当天】数据；观察组 / 龙头组 / 次日继承要的是【前一交易日】的
+    //   竞昨高光全集（row-groups/obs-group.js → getJingYestHighlightSetForDate(prevDate)，
+    //   只从内存读）。所以首屏必须独立保障这【两天】：少了前一日，就算当天数据回来了，
+    //   观察组 / 龙头组仍然是空的，明天切过去也没有继承源 —— 两者是同一个根因。
+    //   原来自愈只写在 pullFromCloud().then()：手机弱网下窗口挂起/失败 ⇒ 自愈根本不执行。
+    //   这里改为独立函数（成功 / 失败 / 超时三条路都跑），且 realtime 强制跳过
+    //   「已解析但为空」的单飞 memo。
+    let _selfHealInFlight = false;
+    function _criticalAuctionDays() {
+      const d = getCurrentDate();
+      if (!d) return [];
+      const days = [d];
+      try {
+        const prev = getPreviousTradingDay(d);
+        if (prev) days.push(prev);
+      } catch (e) { /* 交易日历未就绪：先补当天，前一日交给窗口 / 切日期补拉 */ }
+      return days;
+    }
+    // 某日是否「数据可用」：索引就绪，且（有行 ⇒ 正式成员非空；无行 ⇒ 云端确实空日）。
+    // 「就绪但空集 + 有行」会被 getTodayGroupList 过滤成 0（历史事故），必须继续补拉。
+    function _isAuctionDayUsable(d) {
+      const rows = (state._auctionMemCache && state._auctionMemCache[d]) || [];
+      if (!_isAuctionWatchlistIndexReady(d)) return false;
+      if (rows.length === 0) return true;
+      return _getAuctionWatchlistSet(d).size > 0;
+    }
+    function _syncAuctionAliasAndEmit() {
+      // 内存有行 ≠ 界面能看到：loadAllData() 挂出的 allData.auction 别名可能建立于数据到达之前。
+      state.allData = null;
+      loadAllData();
+      _emit('auction-refresh');
+    }
+    // 单日补拉必须有超时：手机弱网下请求可能既不 resolve 也不 reject（挂起）。
+    // 没有超时就会把 _selfHealInFlight 永久占住，连 3s / 10s 兜底都进不来。
+    const SELFHEAL_PULL_TIMEOUT_MS = 12000;
+    function _pullAuctionDayWithTimeout(d) {
+      return Promise.race([
+        pullAuctionMarketDataForDate(d, { realtime: true }),
+        new Promise(function (_, reject) {
+          setTimeout(function () { reject(new Error('单日补拉超时 ' + SELFHEAL_PULL_TIMEOUT_MS + 'ms')); }, SELFHEAL_PULL_TIMEOUT_MS);
+        })
+      ]);
+    }
+    function _selfHealAuctionCritical(reason, attempt) {
+      try {
+        if (_selfHealInFlight) return;
+        const days = _criticalAuctionDays();
+        if (days.length === 0) return;
+        const missing = days.filter(function (d) { return !_isAuctionDayUsable(d); });
+        if (missing.length === 0) { _syncAuctionAliasAndEmit(); return; }
+        _dbgLog('[BOOT-SELFHEAL] reason=' + reason + ' 缺 ' + missing.join(',') + '（当天 / 前一日继承源），补拉单日');
+        _selfHealInFlight = true;
+        Promise.all(missing.map(function (d) {
+          // realtime:true ⇒ 跳过单飞 memo：窗口可能留下「已解析但为空」的同键 promise。
+          return _pullAuctionDayWithTimeout(d).catch(function (e) {
+            _dbgLog('[BOOT-SELFHEAL] 补拉 ' + d + ' 失败(attempt ' + (attempt || 1) + '): ' + (e && e.message || e));
+          });
+        })).then(function () {
+          _syncAuctionAliasAndEmit();
+          const still = days.filter(function (d) { return !_isAuctionDayUsable(d); });
+          if (still.length > 0 && (attempt || 1) < 3) {
+            _dbgLog('[BOOT-SELFHEAL] 仍缺 ' + still.join(',') + ' ⇒ 5s 后重试');
+            setTimeout(function () { _selfHealAuctionCritical(reason + '-retry', (attempt || 1) + 1); }, 5000);
+          }
+        }).finally(function () { _selfHealInFlight = false; });
+      } catch (e) { _dbgLog('[BOOT-SELFHEAL] 异常: ' + (e && e.message || e)); }
+    }
+    // 兜底：窗口请求可能长时间挂起（既不 resolve 也不 reject）⇒ 3s 后独立检查一次。
+    setTimeout(function () { _selfHealAuctionCritical('boot-timeout-3s'); }, 3000);
+    // 窗口拉取可能长时间挂起（既不 resolve 也不 reject）：10s 再独立兜一次（幂等）。
+    setTimeout(function () { _selfHealAuctionCritical('boot-timeout-10s'); }, 10000);
+
+    // ★ [SELFHEAL-PRIME 2026-12-03] 立即抢占首屏：先发当天 + 前一交易日这两条小查询，
+    //   再启动 30 天窗口。手机弱网下连接池会被窗口的大请求挤满，单日的关键数据排到几十秒后
+    //   ⇒ 第一页长时间空白、观察组无继承源。这里把最关键的两条查询提到最前面。
+    _selfHealAuctionCritical('boot-prime');
+
     pullFromCloud().then(() => {
       // ★★ [BOOT-PARALLEL 2026-10-31] 这里原来还有一句 `state.allData = null;` ——
       //   `pullFromCloud()` 内部（auction-sync-pull.js）已经置空过一次，这里再置空一次
@@ -279,48 +358,16 @@ export function useAppBootstrap(loginRef) {
       _emit('bidding-refresh');
       _emit('board-refresh');
       _emit('jiwang-refresh');
-      // ★★ [INDEX-EMPTY-GUARD 2026-12-03] 首屏名单自愈：
-      //   30 天窗口的 auction_watchlist 在手机网络下可能分页失败（market_metrics 却成功）。
-      //   此时窗口拉取只写指标影子行、不写空索引（§10），这里用【单日小查询】补回正式名单索引，
-      //   恢复「正式成员 187 / 常规组 172」的正确口径，不再让用户整天停在降级列表。
-      const _bootDate = getCurrentDate();
-      // ★★ [BOOT-SELFHEAL-ROWS 2026-12-03 用户报障「第一页空、第二页有票」] ★★
-      //   原判据只看 `_isAuctionWatchlistIndexReady`（= 索引 key 是否存在）。但索引可以是
-      //   【已就绪但空集】（§10 空日分支 / 窗口分页在手机网络下只拉到早期日期），
-      //   此时 ready=true 却一行都没有 ⇒ 首屏自愈不触发，第一页整天空白；
-      //   第二页用 market_metrics 却有票 ⇒ 表现为「第二页有、第一页没有」。
-      //   ⇒ 补一条「当日内存行数为 0 也自愈」，用单日小查询把当天名单拉回来。
-      const _bootRows = (_bootDate && state._auctionMemCache && state._auctionMemCache[_bootDate]) || [];
-      const _bootIdxEmpty = !!_bootDate && _isAuctionWatchlistIndexReady(_bootDate) &&
-        _getAuctionWatchlistSet(_bootDate).size === 0;
-      if (_bootDate && (!_isAuctionWatchlistIndexReady(_bootDate) || _bootRows.length === 0 ||
-          (_bootIdxEmpty && _bootRows.length > 0))) {
-        _dbgLog('[BOOT-SELFHEAL] 首屏名单未就绪 / 当日 0 行 / 索引空集但有行（ready=' +
-          _isAuctionWatchlistIndexReady(_bootDate) + ', rows=' + _bootRows.length +
-          ', idxEmpty=' + _bootIdxEmpty + '），补拉单日 ' + _bootDate);
-        var _heal = function (attempt) {
-          pullAuctionMarketDataForDate(_bootDate)
-            .then(function () {
-              _emit('auction-refresh');
-              var after = (state._auctionMemCache && state._auctionMemCache[_bootDate]) || [];
-              // [SELFHEAL-RETRY 2026-12-03] 单日查询在手机弱网下仍可能瞬时失败：
-              //   第一次没拿回行就再等 5s 重试一次（只 1 次，§32 不做无上限轮询）。
-              if (after.length === 0 && attempt < 2) {
-                _dbgLog('[BOOT-SELFHEAL] 第 ' + attempt + ' 次补拉仍 0 行，5s 后重试');
-                setTimeout(function () { _heal(attempt + 1); }, 5000);
-              }
-            })
-            .catch(function (e) {
-              _dbgLog('[BOOT-SELFHEAL] 补拉失败(attempt ' + attempt + '): ' + (e && e.message || e));
-              if (attempt < 2) setTimeout(function () { _heal(attempt + 1); }, 5000);
-            });
-        };
-        _heal(1);
-      }
+      // [SELFHEAL-INDEPENDENT] 窗口成功后仍需检查一次（可能分页只到早期日期）：走同一实现。
+      _selfHealAuctionCritical('boot-then');
       // [MORNING-SYNC 2026-09-11] 早盘自愈：9:25 worker 写完当天数据要 3~5 分钟，
       // 页面若更早打开就只能靠这一层把数据补回来（不再需要手点「连抓五天」）。
       startMorningSync();
-    }).catch(e => _dbgLog('[AUCTION-ERR] background pullFromCloud ' + (e && e.message || e)));
+    }).catch(e => {
+      _dbgLog('[AUCTION-ERR] background pullFromCloud ' + (e && e.message || e));
+      // [SELFHEAL-INDEPENDENT] 窗口失败也必须自愈当天（今天的数据不得依赖历史窗口）。
+      _selfHealAuctionCritical('boot-catch');
+    });
 
     pullDailyHighlights().then(() => _emit('auction-refresh')).catch(e => _dbgLog('[AUCTION-ERR] daily_highlights ' + (e && e.message || e)));
     pullHotStocksHighlights().catch(e => console.warn('hot_stocks_highlights:', e.message));
@@ -360,8 +407,9 @@ export function useAppBootstrap(loginRef) {
       // 已置 true、永不再绑定 → 历史日补拉长期不生效。§6 单源：日期一律走 useUiStore()。
       watch(() => useUiStore().currentDate, (v) => {
         if (!v) return;
-        const cached = state._auctionMemCache && state._auctionMemCache[v];
-        if (Array.isArray(cached)) return; // 内存已有（后台补齐已覆盖 / 首屏窗口内）
+        // ★ [SWITCH-EMPTY-RETRY 2026-12-03] 原来「有数组就直接 return」：窗口拉取失败时留下的
+        //   空壳数组会把这一天永久锁死（切过去只见注入壳行）。现在统一交给
+        //   ensureAuctionDateDataLoaded 判定：有数据 0 请求；空壳（未经云端确认）会重试一次。
         ensureAuctionDateAndRefresh(v).catch(function (e) {
           _dbgLog('[BOOTSTRAP] 按天补拉 ' + v + ' 失败: ' + (e && e.message || e));
         });
