@@ -4,7 +4,7 @@
 // 统一收敛到此处，App.vue 仅保留模板与最小脚本。
 import { ref, onMounted, watch } from 'vue';
 import { useAuthStore } from '../stores/authStore.js';
-import { startSessionPoll, pullAuctionMarketDataForDate, _isAuctionWatchlistIndexReady } from '../data/watchlist-and-metrics.js';
+import { startSessionPoll, pullAuctionMarketDataForDate, _isAuctionWatchlistIndexReady, _getAuctionWatchlistSet } from '../data/watchlist-and-metrics.js';
 import { pullDailyHighlights } from '../data/daily-highlights.js';
 import { pullHotStocksHighlights, loadHotStocksFromCloud } from '../data/hot-stocks.js';
 import { loadCoreTopicsFromCloud } from '../logic/topic/rules.js';
@@ -214,9 +214,12 @@ export function useAppBootstrap(loginRef) {
       var cachedAuc = visDate && state._auctionMemCache ? state._auctionMemCache[visDate] : undefined;
       var listReady = !!visDate && _isAuctionWatchlistIndexReady(visDate);
       var needToday = !!visDate && visDate === beijingTodayStr() && !_todayDataArrived(visDate);
-      if (visDate && (!Array.isArray(cachedAuc) || !listReady || needToday)) {
+      // [BOOT-SELFHEAL-ROWS 2026-12-03] 空数组也算「没行」：手机网络下 30 天窗口可能只拉到早期
+      //   日期、当天日期不在窗口里 ⇒ 第一页空白。补拉单日即可恢复，不能因为「是数组」就跳过。
+      var _visEmpty = Array.isArray(cachedAuc) && cachedAuc.length === 0;
+      if (visDate && (!Array.isArray(cachedAuc) || _visEmpty || !listReady || needToday)) {
         _dbgLog('[VIS] 切回前台补当天竞价 date=' + visDate +
-          '（无内存行=' + !Array.isArray(cachedAuc) + ', 名单未就绪=' + !listReady + ', 当天行情未到=' + needToday + '）');
+          '（无内存行=' + (!Array.isArray(cachedAuc) || _visEmpty) + ', 名单未就绪=' + !listReady + ', 当天行情未到=' + needToday + '）');
         pullAuctionMarketDataForDate(visDate)
           .then(function () { _emit('auction-refresh'); })
           .catch(function (e) { _dbgLog('[AUCTION-ERR] 切回前台补竞价失败: ' + (e && e.message || e)); });
@@ -281,8 +284,20 @@ export function useAppBootstrap(loginRef) {
       //   此时窗口拉取只写指标影子行、不写空索引（§10），这里用【单日小查询】补回正式名单索引，
       //   恢复「正式成员 187 / 常规组 172」的正确口径，不再让用户整天停在降级列表。
       const _bootDate = getCurrentDate();
-      if (_bootDate && !_isAuctionWatchlistIndexReady(_bootDate)) {
-        _dbgLog('[BOOT-SELFHEAL] 首屏名单索引未就绪，补拉单日 ' + _bootDate);
+      // ★★ [BOOT-SELFHEAL-ROWS 2026-12-03 用户报障「第一页空、第二页有票」] ★★
+      //   原判据只看 `_isAuctionWatchlistIndexReady`（= 索引 key 是否存在）。但索引可以是
+      //   【已就绪但空集】（§10 空日分支 / 窗口分页在手机网络下只拉到早期日期），
+      //   此时 ready=true 却一行都没有 ⇒ 首屏自愈不触发，第一页整天空白；
+      //   第二页用 market_metrics 却有票 ⇒ 表现为「第二页有、第一页没有」。
+      //   ⇒ 补一条「当日内存行数为 0 也自愈」，用单日小查询把当天名单拉回来。
+      const _bootRows = (_bootDate && state._auctionMemCache && state._auctionMemCache[_bootDate]) || [];
+      const _bootIdxEmpty = !!_bootDate && _isAuctionWatchlistIndexReady(_bootDate) &&
+        _getAuctionWatchlistSet(_bootDate).size === 0;
+      if (_bootDate && (!_isAuctionWatchlistIndexReady(_bootDate) || _bootRows.length === 0 ||
+          (_bootIdxEmpty && _bootRows.length > 0))) {
+        _dbgLog('[BOOT-SELFHEAL] 首屏名单未就绪 / 当日 0 行 / 索引空集但有行（ready=' +
+          _isAuctionWatchlistIndexReady(_bootDate) + ', rows=' + _bootRows.length +
+          ', idxEmpty=' + _bootIdxEmpty + '），补拉单日 ' + _bootDate);
         pullAuctionMarketDataForDate(_bootDate)
           .then(function () { _emit('auction-refresh'); })
           .catch(function (e) { _dbgLog('[BOOT-SELFHEAL] 补拉失败: ' + (e && e.message || e)); });

@@ -449,7 +449,20 @@ export function getTodayGroupList(dataSource='auction', date) {
     // 降级口径与同模块 _getAuctionFormalRowsForDate（watchlist-and-metrics.js:74）完全一致：
     // 退化为「原始列表（仅剔除无名行）」，宁可显示影子行也不静默清空。
     const watchlistSet = _getAuctionWatchlistSet(currentDate);
-    const indexReady = _isAuctionWatchlistIndexReady(currentDate);
+    const _indexReadyRaw = _isAuctionWatchlistIndexReady(currentDate);
+    // ★★ [INDEX-EMPTY-FALLBACK 2026-12-03 用户报障「第一页空、第二页有票」] ★★
+    //   `_isAuctionWatchlistIndexReady` 只判「key 是否存在」，空集也算就绪。
+    //   手机网络下 30 天窗口可能只拉到早期日期（或空日分支写入空集）⇒ 索引「已就绪但为空」
+    //   ⇒ 下面按名单过滤会把当日所有行（含影子行）全部过滤掉 ⇒ 第一页整块空白，
+    //   而第二页走 market_metrics 仍有票 ⇒ 双页不一致。
+    //   ⇒ 索引为空集且当日【确实有行】时，视同「未就绪」走 §10 退化（返回原始列表，不静默清空），
+    //     同时由首屏自愈补拉单日名单，下次刷新即恢复「正式成员 / 常规组」正确口径。
+    const _indexEmptyButHasRows = _indexReadyRaw && watchlistSet.size === 0 && list.length > 0;
+    const indexReady = _indexReadyRaw && !_indexEmptyButHasRows;
+    if (_indexEmptyButHasRows) {
+        _dbgLog('[AUCTION-GUARD] getTodayGroupList(' + dataSource + ') date=' + currentDate +
+            ' 正式成员索引「就绪但空集」→ §10 退化返回原始列表 ' + list.length + ' 行（等待单日名单自愈）');
+    }
     if (!indexReady && list.length > 0) {
         _dbgLog('[AUCTION-GUARD] getTodayGroupList(' + dataSource + ') date=' + currentDate +
             ' 正式成员索引未就绪 → §10 退化返回原始列表 ' + list.length + ' 行（不按名单过滤）');
