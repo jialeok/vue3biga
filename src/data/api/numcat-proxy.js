@@ -75,16 +75,22 @@ export async function numcatApiPost(apiname, fields, params, pathOverride, opts)
     //   服务端对 apiname='daily'（补十日涨幅腿）有每日上限，force=手动按钮 ⇒ 放行。
     //   ⛔ 以前 force 只在浏览器本地用来跳过 9:26 闸门，服务端根本不知道，等于没传。
     if (_forceFlag) body.force = true;
+    // ★★ [CORS-HDR-FIX 2026-12-03] ⛔ 绝对不要用自定义请求头传 caller！
+    //   早前版本在这里加了 `'x-caller': location.pathname` —— 致命：
+    //   自定义头会升级 CORS 预检的 Access-Control-Request-Headers，
+    //   而 Supabase Edge Function 网关的白名单只有
+    //   `authorization, x-client-info, apikey, content-type`，**不含 x-caller**
+    //   ⇒ 浏览器预检失败，整个请求根本发不出去（fetch 直接 reject）。
+    //   ⇒ 改为放进 body（Content-Type: application/json 本来就已触发预检，
+    //     加字段不会改变预检形态），服务端从 body.caller 读。
+    body.caller = (typeof location !== 'undefined' && location.pathname) || '-';
     let resp;
     try {
         resp = await fetch(NUMCAT_PROXY_URL, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
-                'Authorization': 'Bearer ' + SUPABASE_ANON_KEY,
-                // ★ [QUOTA-EDGE-LOG] 服务端据此把「哪个页面调的」写进 bidding_fetch_log，
-                //   额度对不上账时能直接点名，不用再靠推演。
-                'x-caller': (typeof location !== 'undefined' && location.pathname) || '-'
+                'Authorization': 'Bearer ' + SUPABASE_ANON_KEY
             },
             body: JSON.stringify(body)
         });

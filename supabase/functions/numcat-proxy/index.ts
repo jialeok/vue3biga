@@ -225,8 +225,14 @@ Deno.serve(async (req) => {
   const params = body.params || {};
   const pathOverride = body.path;
   const force = body.force === true;
-  // 调用方标识：优先显式请求头（前端会传页面路径），其次 Referer，最后 '-'
-  const caller = (req.headers.get('x-caller') || req.headers.get('referer') || '-').slice(0, 120);
+  // 调用方标识：⛔ 优先读 body.caller（前端放 body 里传，见 CORS-HDR-FIX 2026-12-03）。
+  //   绝不能要求前端用自定义请求头 x-caller —— Supabase 网关的 CORS 白名单
+  //   只有 `authorization, x-client-info, apikey, content-type`，
+  //   多一个自定义头就会让浏览器预检失败、请求根本发不出去。
+  //   这里仍保留 header 兜底，兼容旧客户端。
+  const caller = String(
+    (body && body.caller) || req.headers.get('x-caller') || req.headers.get('referer') || '-'
+  ).slice(0, 120);
 
   if (!apiname && !pathOverride) {
     return json({ code: -1, message: 'apiname or path is required', data: null }, 400);
