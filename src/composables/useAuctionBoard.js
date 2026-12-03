@@ -833,10 +833,30 @@ export function useAuctionBoard() {
     const m = itemsByIndex.value;
     return viewData.value.range20LeaderIndices.map(i => m.get(i)).filter(Boolean);
   });
+  // ★★ [REGULAR-ROWS-ROBUST 2026-12-03 用户报障「常规组区块整个不显示、上面计数却正常」] ★★
+  //
+  //  旧写法：`regularIndices.map(i => itemsByIndex.get(i)).filter(Boolean)`
+  //    它假定「Logic 给的索引」和「items 里的 it.index」必定一一对应。
+  //    一旦两者错位（items 被重排 / 索引来自另一套基准 / 某行 enrich 返回 null），
+  //    map 全部未命中 ⇒ filter(Boolean) 把它们**静默抹掉** ⇒ 屏幕上常规组一行不剩，
+  //    但 rowClassCounts.regular 仍然是 regularIndices.length ⇒ **计数有、行没有**（§10 红线）。
+  //
+  //  新写法：直接把 items 按「index 属于 regularIndices」筛出来。
+  //    · 不依赖 map 命中，索引口径只要「自洽」就能出结果；
+  //    · 顺序仍然是 items 的顺序（items = fullOrder = 最终渲染序），与旧行为一致；
+  //    · 数量对不上时 console.warn 留痕，⛔ 不再静默 —— 下次一眼能看出是数据错位还是真没数据。
   const regularItems = computed(() => {
-    if (!viewData.value.regularIndices) return [];
-    const m = itemsByIndex.value;
-    return viewData.value.regularIndices.map(i => m.get(i)).filter(Boolean);
+    const idxList = viewData.value.regularIndices;
+    if (!Array.isArray(idxList) || idxList.length === 0) return [];
+    const want = new Set(idxList);
+    const all = viewData.value.items || [];
+    const out = all.filter(it => it && want.has(it.index));
+    if (out.length !== want.size) {
+      // §10：能算出「应该有 N 行」却只拿到 M 行 ⇒ 必须留痕，⛔ 不许当成「就是没有」。
+      console.warn('[REGULAR-ROWS] 常规组行数不匹配：索引 ' + want.size + ' 个，实际取到 ' +
+        out.length + ' 行（items 共 ' + all.length + ' 行）。');
+    }
+    return out;
   });
   // ★ [RANGE30 2026-11-18 用户口径] 「30日涨幅前五补位」→ 独立小组件（AuctionRange30Leaders，第五组）。
   // 与上面 range20LeaderItems 逐字同构：只按 Logic 层给的索引取行对象，⛔ 不在视图层再排序。
