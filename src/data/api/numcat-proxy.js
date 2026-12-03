@@ -71,13 +71,20 @@ export async function numcatApiPost(apiname, fields, params, pathOverride, opts)
     const _forceFlag = (opts && opts.force === true);
     const body = { apiname: apiname, fields: fields, params: params || {} };
     if (pathOverride) body.path = pathOverride;
+    // ★ [QUOTA-EDGE-LOG 2026-12-03] force 必须【传到服务端】：
+    //   服务端对 apiname='daily'（补十日涨幅腿）有每日上限，force=手动按钮 ⇒ 放行。
+    //   ⛔ 以前 force 只在浏览器本地用来跳过 9:26 闸门，服务端根本不知道，等于没传。
+    if (_forceFlag) body.force = true;
     let resp;
     try {
         resp = await fetch(NUMCAT_PROXY_URL, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
-                'Authorization': 'Bearer ' + SUPABASE_ANON_KEY
+                'Authorization': 'Bearer ' + SUPABASE_ANON_KEY,
+                // ★ [QUOTA-EDGE-LOG] 服务端据此把「哪个页面调的」写进 bidding_fetch_log，
+                //   额度对不上账时能直接点名，不用再靠推演。
+                'x-caller': (typeof location !== 'undefined' && location.pathname) || '-'
             },
             body: JSON.stringify(body)
         });
@@ -112,6 +119,11 @@ export async function numcatApiPost(apiname, fields, params, pathOverride, opts)
     }
     if (data.code !== 200) {
         _logNumcatWebCall(apiname, params, false, data.code, data.message, _forceFlag);
+        // ★ [QUOTA-EDGE-LOG 2026-12-03] 服务端每日上限（只对 daily）：
+        //   这不是故障，是「额度要留给盘中」的保护。前端如实转述，⛔ 不要让用户以为是代码坏了。
+        if (data.code === 4290) {
+            throw new Error(data.message || ('前端「补十日涨幅腿」今日已达服务端上限'));
+        }
         // [FIX 2026-09-09] 猫抓免费额度每天仅 10 次，用尽后所有猫抓类按钮都会失败。
         // 此前只抛原始 message（"今日调用额度已用完"），用户无法判断是「代码坏了」还是「额度没了」，
         // 也不知道替代方案 → 这里补上可执行的处置建议。
