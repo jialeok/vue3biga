@@ -40,6 +40,28 @@ let _visibilityBound = false;
 // ★★ [BOOT-IDEMPOTENT 2026-10-31] 首屏引导只允许跑一次（见 onLoginSuccess 里的说明）
 let _bootStarted = false;
 
+// ★ [HISTORY-DAY-RETRY 2026-12-04 用户报障「所有历史日期的常规组都不显示」]
+//   切到历史日期只补那一天；弱网下第一次可能失败、或只拉到 metrics 影子行（正式索引为空）。
+//   旧实现把「试过一次」记成「已加载」，整场会话不再重试 ⇒ 常规组整块消失，而龙头组 / 20日补 /
+//   30日补走别的云表照样出现 ⇒ 看起来像「数据层坏了」。这里对【过去日 + 无正式行】做有限重试
+//   （最多 3 次、间隔 6s，用户切走即停）；当天交给 morning-sync 的 9:24~9:55 窗口。
+function _ensureHistoryDayWithRetry(v, attempt) {
+  ensureAuctionDateAndRefresh(v).then(function () {
+    const rows = (state._auctionMemCache && state._auctionMemCache[v]) || [];
+    const usable = rows.length > 0 && _isAuctionWatchlistIndexReady(v);
+    if (usable) return;
+    if (v >= beijingTodayStr()) return;          // 当天 / 未来日：等 9:25 抓取，不在这里重试
+    if (attempt >= 3) {
+      _dbgLog('[BOOTSTRAP] ' + v + ' 连续 ' + attempt + ' 次补拉仍无正式名单（网络失败或云端确实无数据）');
+      return;
+    }
+    if (useUiStore().currentDate !== v) return;  // 用户已切到别的日期
+    setTimeout(function () { _ensureHistoryDayWithRetry(v, attempt + 1); }, 6000);
+  }).catch(function (e) {
+    _dbgLog('[BOOTSTRAP] 按天补拉 ' + v + ' 失败: ' + (e && e.message || e));
+  });
+}
+
 // loginRef: App.vue 持有的 LoginOverlay 组件 ref，用于 forceLogout / showPassword 调用
 export function useAppBootstrap(loginRef) {
   const authReady = ref(false);
@@ -294,7 +316,9 @@ export function useAppBootstrap(loginRef) {
       const rows = (state._auctionMemCache && state._auctionMemCache[d]) || [];
       if (!_isAuctionWatchlistIndexReady(d)) return false;
       if (rows.length === 0) return true;
-      return _getAuctionWatchlistSet(d).size > 0;
+      if (_getAuctionWatchlistSet(d).size > 0) return true;
+      // 云端当前只有观察组继承壳（9:25 名单未生成）是合法状态，不要当成失败反复补拉。
+      return rows.every(function (r) { return r && r.obsAutoAdded === true; });
     }
     function _syncAuctionAliasAndEmit() {
       // 内存有行 ≠ 界面能看到：loadAllData() 挂出的 allData.auction 别名可能建立于数据到达之前。
@@ -407,12 +431,9 @@ export function useAppBootstrap(loginRef) {
       // 已置 true、永不再绑定 → 历史日补拉长期不生效。§6 单源：日期一律走 useUiStore()。
       watch(() => useUiStore().currentDate, (v) => {
         if (!v) return;
-        // ★ [SWITCH-EMPTY-RETRY 2026-12-03] 原来「有数组就直接 return」：窗口拉取失败时留下的
-        //   空壳数组会把这一天永久锁死（切过去只见注入壳行）。现在统一交给
-        //   ensureAuctionDateDataLoaded 判定：有数据 0 请求；空壳（未经云端确认）会重试一次。
-        ensureAuctionDateAndRefresh(v).catch(function (e) {
-          _dbgLog('[BOOTSTRAP] 按天补拉 ' + v + ' 失败: ' + (e && e.message || e));
-        });
+        // ★ [SWITCH-EMPTY-RETRY 2026-12-03] 不再「有数组就直接 return」；
+        // ★ [HISTORY-DAY-RETRY 2026-12-04] 过去日补拉失败时有限重试，保证历史日期能拿到正式名单。
+        _ensureHistoryDayWithRetry(v, 1);
       });
     }
   }

@@ -65,6 +65,8 @@ function _shiftOneDay(dateStr) {
 // ===== 老日期按天补拉（用户切到窗口外日期时的兜底）=====
 const _inflightDates = new Set();
 const _loadedOnce = new Set();
+/** ★ [LOADED-MEMO 2026-12-04] 每个日期最后一次补拉时间：半截数据重拉时的节流（§32 同一天 5s 内不重复打） */
+const _lastAttemptAt = new Map();
 /** ★ [EMPTY-RETRY 2026-12-03] 已经向云端确认过「这一天确实 0 行」的日期。
  *  只有确认过的空数组才算「已加载」；未确认的空数组可能是读失败被写的空壳，必须允许重试（§10）。 */
 const _emptyConfirmed = new Set();
@@ -81,28 +83,40 @@ const _poolInflight = new Map();
  */
 export async function ensureAuctionDateDataLoaded(date) {
     if (!date) return false;
-    if (_loadedOnce.has(date)) return false;
-    // ★★ [EMPTY-RETRY 2026-12-03] 原注释「空数组也说明云端确实没有数据」是错的：
-    //   读失败被写成空壳时，这个判断会让该日**永远**不再补拉 ⇒ 用户切到那天只见注入壳行、
-    //   常规组整块消失（§10「读取失败 ≠ 空数据」）。改为：非空数组才算已加载；
-    //   空数组只有经过一次真实云端确认后才记为已加载，避免真·空日天天重复请求。
+    // ★★ [LOADED-MEMO 2026-12-04 · 用户报障「所有历史日期的常规组都不显示，刷新才偶尔有」] ★★
+    //   旧实现第一行是 `if (_loadedOnce.has(date)) return false;` —— 这个「已加载」记账是
+    //   **会话级、永不失效**的，而它可能在下列半截状态就被写入：
+    //     · watchlist 读失败、metrics 读成功 ⇒ 只写进影子行（正式索引为空）；
+    //     · 云端瞬时返回 0 行 ⇒ 记成「空日」；
+    //     · 拉取被网络中断，但调用方仍按成功记一笔。
+    //   之后无论用户怎么切日期 / 重新进入看板，这一天都不会再拉 —— 常规组（只认正式名单）
+    //   整块消失，而龙头组 / 20 日补 / 30 日补走的是别的表，照样慢慢出现 ⇒ 「像数据层坏了」。
+    //   ✅ 按 §6「内存才是唯一事实」：记账与当前内存不一致 ⇒ 作废记账并允许重拉；
+    //      只有【有正式行且索引就绪】或【云端确认过的真·空日】才算真正已加载。
     const cached = state._auctionMemCache && state._auctionMemCache[date];
-    if (Array.isArray(cached)) {
-        // ★ [INDEX-CONSISTENCY 2026-12-04] 「有行」≠「可用」：正式成员索引从未就绪 ⇒ 那次拉取
-        //   只成功了一半（watchlist 查询失败 / 只写进 metrics 影子行）。继续短路会让这一天的
-        //   常规组永远空着（用户报「刷新也没用」）。例外：云端确认过的真·空日照旧短路。
-        const _formalIndexReady = _isAuctionWatchlistIndexReady(date);
-        if (cached.length > 0 && _formalIndexReady) {
-            _loadedOnce.add(date);
-            return false;
-        }
-        if (_emptyConfirmed.has(date)) {
-            _loadedOnce.add(date);
-            return false;
-        }
-        if (cached.length > 0) {
-            _dbgLog('[AUCTION-DATE-LOADER] date=' + date + ' 有内存行但正式索引未就绪 ⇒ 重新补拉（不静默当已加载）');
-        }
+    const _formalIndexReady = _isAuctionWatchlistIndexReady(date);
+    const _usableRows = Array.isArray(cached) && cached.length > 0 && _formalIndexReady;
+    const _confirmedEmpty = Array.isArray(cached) && cached.length === 0 && _emptyConfirmed.has(date);
+    // ★ [ONLY-OBS-SHELLS 2026-12-04] 「当天/某日云端当前只有观察组继承壳」是合法状态（9:25 名单
+    //   还没生成），不是半截失败 ⇒ 视为可用，避免每 5s 重拉一次（否则 refresh 事件会自激）。
+    const _onlyObsShells = Array.isArray(cached) && cached.length > 0 &&
+        cached.every(function (r) { return r && r.obsAutoAdded === true; });
+    if (_usableRows || _confirmedEmpty || _onlyObsShells) {
+        _loadedOnce.add(date);
+        return false;
+    }
+    if (_loadedOnce.has(date)) {
+        _dbgLog('[AUCTION-DATE-LOADER] date=' + date + ' 「已加载」记账与内存不一致（rows=' +
+            (Array.isArray(cached) ? cached.length : 'none') + ' indexReady=' + _formalIndexReady +
+            '）⇒ 作废，允许重拉');
+        _loadedOnce.delete(date);
+    }
+    if (Array.isArray(cached) && cached.length > 0) {
+        _dbgLog('[AUCTION-DATE-LOADER] date=' + date + ' 有内存行但正式索引未就绪 ⇒ 重新补拉（不静默当已加载）');
+        // 半截数据重拉节流：同一天 5s 内最多一次（切日期 + 刷新事件可能连着触发，§32）
+        const _now = Date.now();
+        if (_now - (_lastAttemptAt.get(date) || 0) < 5000) return false;
+        _lastAttemptAt.set(date, _now);
     }
     if (_inflightDates.has(date)) return false;
     _inflightDates.add(date);
@@ -255,4 +269,6 @@ export async function ensureAuctionDateAndRefresh(date) {
 export function _resetAuctionDateLoaderMemo() {
     _inflightDates.clear();
     _loadedOnce.clear();
+    _lastAttemptAt.clear();
+    _emptyConfirmed.clear();
 }

@@ -2389,8 +2389,13 @@ export function useAuctionBoard() {
     volumeNoteStock = '';
     volumeNoteRow = null;
     if (v) {
-      const ok = await ensurePreparedForCurrentDate('切日期');
-      if (!ok || seq !== _dateSwitchSeq) return;   // 期间又切了日期/另一个入口已接管 ⇒ 丢弃这次旧结果
+      // ★ [DATE-SWITCH-REFRESH 2026-12-04] 不再因为 ok=false 就 return：
+      //   ensurePreparedForCurrentDate 返回 false 可能只是「被并发的另一次 ensure 顶掉了序号」
+      //   （bootstrap 的按天补拉与看板 watcher 会同时触发），并不代表数据没到内存。
+      //   旧逻辑直接 return ⇒ 数据已经到了、却没人 refresh ⇒ 常规组整块空白，只有整页刷新才恢复
+      //   （用户原话「手机端之前刷新下就有了」）。这里只要日期没再切走，一律 refresh 一次（幂等）。
+      await ensurePreparedForCurrentDate('切日期');
+      if (seq !== _dateSwitchSeq) return;   // 期间又切了日期/另一个入口已接管 ⇒ 丢弃这次旧结果
     }
     if (seq !== _dateSwitchSeq) return;
     refresh();
