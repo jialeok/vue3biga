@@ -33,13 +33,6 @@ import { getStockCode } from '../data/stock-code-map.js';
 import { isHighLimitBoard } from '../logic/auction/limit-up.js';
 import { pushStockTopicsToCloud } from '../data/stock-topics.js';
 import { prepareAuctionData } from '../logic/auction/view-helpers.js';
-// ★★ [DATE-SWITCH-PRELOAD 2026-12-03 用户报障「切到历史日期后常规组整块消失」] ★★
-//   切日期的 watcher 原来只做同步 prepareAuctionData + refresh：
-//   prepareAuctionData 只读内存 state._auctionMemCache[date]，而首屏只预拉最近 30 天，
-//   10-20 这类更早的日期内存里根本没有 ⇒ renderList 只剩龙头/观察/20日补的注入壳行
-//   ⇒ 常规组 0 行（用户截图正好 6+1+4=11 行，数据库里那天却是 77 行）。
-//   ⇒ 必须在渲染前先 ensure 该日名单已进内存。
-import { ensureAuctionDateDataLoaded } from '../logic/auction/auction-pull-window.js';
 // [TWO-MODES 2026-10-02 用户口径] 题材 / 一字两个 toggle 的排序口径词表（§6 唯一真相）
 import { TOPIC_ORDER_VOL_RATIO, TOPIC_ORDER_YIZI } from '../logic/auction/topic-sort.js';
 import { computeAuctionViewDataIncremental } from '../logic/auction/incremental-view.js';
@@ -212,6 +205,16 @@ export function useAuctionBoard() {
   // [TWO-MODES 2026-10-02 用户口径] 两个题材 toggle 的勾选态。
   //   两个 toggle 共用 byTopic，靠 topicOrderBy 区分 ⇒ 勾选态必须在这里算好，
   //   ⛔ 模板里不许出现 `sortState.byTopic && sortState.topicOrderBy === 'yizi'` 这类比较（§21 模板零计算）。
+  // ★★ [YIZI-TOGGLE-REMOVED 2026-12-03 用户报障「手机上常规组不显示，别人却看得到」] ★★
+  //   一字看板下线后，「一字」toggle 也已从工具栏移除，但旧状态可能仍停在
+  //   `byTopic=true + topicOrderBy='yizi'`（例如另一个看板同步过来的口径、旧页面/旧缓存）。
+  //   该口径的表现：龙头组 / 观察组 / 20日补位 / 常规组【折叠成一条列表】——
+  //   屏幕上看不到「常规组」标题与分块，而默认口径的人看得到 ⇒ 双设备"显示不同步"。
+  //   ⇒ 开机自愈一次：只有停在已下线的「一字」口径时才关掉 byTopic；
+  //     ⛔ 不动「题材」toggle（volRatio）与默认口径，§11。
+  if (sortState.byTopic && sortState.topicOrderBy === TOPIC_ORDER_YIZI) {
+    sortState.byTopic = false;
+  }
   const yiziToggleOn = computed(() => !!sortState.byTopic && sortState.topicOrderBy === TOPIC_ORDER_YIZI);
   const topicToggleOn = computed(() => !!sortState.byTopic && sortState.topicOrderBy !== TOPIC_ORDER_YIZI);
   const expandedSet = ref(new Set());
@@ -794,14 +797,9 @@ export function useAuctionBoard() {
 
   const currentPage = ref(0);
   const showBackend = ref(false);
-  // ★★ [DEFAULT-EXPANDED 2026-12-03 用户报障「手机上打开早盘竞价/题材量比都加载不出来」] ★★
-  //   用户口径（本轮明确）：「以用户视角为准，有数据却显示不出，这个也是问题」——默认收起时
-  //   DOM 里 188 行明细全在、点击 header 立刻可见，但用户打开手机只看到一排标题栏+摘要数字
-  //   （合计 188 行 / 正式成员 187 / 常规组 177），主观上就是「没加载出来」。
-  //   ⇒ 核心看板默认【展开】，打开即见明细；仍保留 toggleBoard 手动收起能力（§34 纯 UI 态）。
-  //   内容区 v-show ⇒ 展开不影响 9:25 抓取 / 刷新 / 重算，也不新增任何请求（§32）。
-  //   ⚠️ 旧注释（2026-09-28「默认收起、不要改成 true」）已被本轮用户新口径取代；两份口径冲突时以最新为准。
-  const expanded = ref(true);
+  // [DEFAULT-COLLAPSED 2026-09-28] 看板默认【收起】（用户口径：打开 / 刷新页面不用再手动一个个关）。
+  //   纯 UI 展示态（§34）；内容区是 v-show ⇒ 收起不影响 9:25 抓取 / 刷新 / 重算；⛔ 不要改成 true。
+  const expanded = ref(false);
   let swipeStartX = 0;
   let swipeEndX = 0;
   let swipeStartY = 0;
@@ -845,30 +843,10 @@ export function useAuctionBoard() {
     const m = itemsByIndex.value;
     return viewData.value.range20LeaderIndices.map(i => m.get(i)).filter(Boolean);
   });
-  // ★★ [REGULAR-ROWS-ROBUST 2026-12-03 用户报障「常规组区块整个不显示、上面计数却正常」] ★★
-  //
-  //  旧写法：`regularIndices.map(i => itemsByIndex.get(i)).filter(Boolean)`
-  //    它假定「Logic 给的索引」和「items 里的 it.index」必定一一对应。
-  //    一旦两者错位（items 被重排 / 索引来自另一套基准 / 某行 enrich 返回 null），
-  //    map 全部未命中 ⇒ filter(Boolean) 把它们**静默抹掉** ⇒ 屏幕上常规组一行不剩，
-  //    但 rowClassCounts.regular 仍然是 regularIndices.length ⇒ **计数有、行没有**（§10 红线）。
-  //
-  //  新写法：直接把 items 按「index 属于 regularIndices」筛出来。
-  //    · 不依赖 map 命中，索引口径只要「自洽」就能出结果；
-  //    · 顺序仍然是 items 的顺序（items = fullOrder = 最终渲染序），与旧行为一致；
-  //    · 数量对不上时 console.warn 留痕，⛔ 不再静默 —— 下次一眼能看出是数据错位还是真没数据。
   const regularItems = computed(() => {
-    const idxList = viewData.value.regularIndices;
-    if (!Array.isArray(idxList) || idxList.length === 0) return [];
-    const want = new Set(idxList);
-    const all = viewData.value.items || [];
-    const out = all.filter(it => it && want.has(it.index));
-    if (out.length !== want.size) {
-      // §10：能算出「应该有 N 行」却只拿到 M 行 ⇒ 必须留痕，⛔ 不许当成「就是没有」。
-      console.warn('[REGULAR-ROWS] 常规组行数不匹配：索引 ' + want.size + ' 个，实际取到 ' +
-        out.length + ' 行（items 共 ' + all.length + ' 行）。');
-    }
-    return out;
+    if (!viewData.value.regularIndices) return [];
+    const m = itemsByIndex.value;
+    return viewData.value.regularIndices.map(i => m.get(i)).filter(Boolean);
   });
   // ★ [RANGE30 2026-11-18 用户口径] 「30日涨幅前五补位」→ 独立小组件（AuctionRange30Leaders，第五组）。
   // 与上面 range20LeaderItems 逐字同构：只按 Logic 层给的索引取行对象，⛔ 不在视图层再排序。
@@ -2338,31 +2316,7 @@ export function useAuctionBoard() {
   }
 
   // A3-03：日期切换只用一个 watch 统一处理（清空展开/趋势缓存 + 准备数据 + 刷新），避免重复触发
-  // ★★ [DATE-SWITCH-PRELOAD 2026-12-03] 原实现是纯同步：prepareAuctionData 只读内存，
-  //   窗口外历史日内存里根本没有当日名单 ⇒ 只剩注入壳行 ⇒ 常规组整块消失（§10 把「未加载」当空）。
-  //   现在先 await 补拉该日名单，再 prepare + refresh；并用序号防快速连续切日期的竞态。
-  let _dateSwitchSeq = 0;
-  // ★★ [DATE-SWITCH-PRELOAD 2026-12-03] prepareAuctionData 的三个入口统一走这里：
-  //   ① 日期 watcher；② onMounted；③ auction-refresh 事件。
-  //   任何入口只要跳过 ensure，窗口外历史日都会「先渲染空名单再等别处补数」——
-  //   用户看到的就是顶部还有分组壳行、常规组整块消失。ensure 自身幂等 + 单飞，不会重复请求（§32）。
-  let _renderPrepSeq = 0;
-  async function ensurePreparedForCurrentDate(reason) {
-    const d = uiStore.currentDate;
-    if (!d) return false;
-    const seq = ++_renderPrepSeq;
-    try {
-      await ensureAuctionDateDataLoaded(d);
-    } catch (e) {
-      console.warn('[DATE-SWITCH] 名单补拉失败（页面仍按现有内存渲染）' +
-        (reason ? '｜' + reason : '') + ': ' + (e && e.message || e));
-    }
-    if (seq !== _renderPrepSeq || uiStore.currentDate !== d) return false;
-    prepareAuctionData(d);
-    return true;
-  }
-  watch(() => uiStore.currentDate, async (v) => {
-    const seq = ++_dateSwitchSeq;
+  watch(() => uiStore.currentDate, (v) => {
     expandedSet.value = new Set();
     trendHistory.value = {};
     trendPatchStore.value = {};   // [TREND-PATCH-STORE 2026-10-23] 补缺仓库与趋势缓存同生命周期
@@ -2370,11 +2324,7 @@ export function useAuctionBoard() {
     //   ⛔ 否则会把 A 日的编辑写进 B 日（同一股票名在两天都存在，按名字+日期定位才安全）。
     volumeNoteStock = '';
     volumeNoteRow = null;
-    if (v) {
-      const ok = await ensurePreparedForCurrentDate('切日期');
-      if (!ok || seq !== _dateSwitchSeq) return;   // 期间又切了日期/另一个入口已接管 ⇒ 丢弃这次旧结果
-    }
-    if (seq !== _dateSwitchSeq) return;
+    if (v) prepareAuctionData(v);
     refresh();
     // [VOL-COVER 2026-11-05] 切到当天时也检查一次（切回来往往就是因为"当天数据没补上"）
     ensureTodayVolumeFill('切日期');
@@ -2400,14 +2350,7 @@ export function useAuctionBoard() {
   );
 
   onMounted(() => {
-    const mountedDate = uiStore.currentDate;
-    if (mountedDate) {
-      // [DATE-SWITCH-PRELOAD] 挂载时若 currentDate 是历史日，先补名单再重绘一次；
-      //   ensure 是幂等的，30 天窗口内当天数据已经加载 ⇒ 0 请求。
-      ensurePreparedForCurrentDate('挂载').then((ok) => {
-        if (ok && uiStore.currentDate === mountedDate) refresh();
-      });
-    }
+    if (uiStore.currentDate) prepareAuctionData(uiStore.currentDate);
     refresh();
     loadCopiedStocks();
     // [VOL-COVER 2026-11-05] 竞价时段打开页面即检查一次「第一页竞价量」缺口
@@ -2477,13 +2420,8 @@ export function useAuctionBoard() {
     }
   }
 
-  async function onAuctionRefresh() {
-    const d = uiStore.currentDate;
-    if (d) {
-      const ok = await ensurePreparedForCurrentDate('刷新事件');
-      // 期间切了日期：这次事件属于旧日期，绝不把旧名单画到新日期上。
-      if (!ok && uiStore.currentDate !== d) return;
-    }
+  function onAuctionRefresh() {
+    if (uiStore.currentDate) prepareAuctionData(uiStore.currentDate);
     refresh();    // [SUSPEND 2026-10-13] 刷新事件顺带重判一次停牌：行数没变时上面的 watch 不会触发，
     // 但上游可能刚补出竞价终态（页面在 9:25 前打开的场景）→ 这里补一次
     // （suspend.js 内部有 3 分钟 TTL 节流 + 单飞，重复调用代价可控）。

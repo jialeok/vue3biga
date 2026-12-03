@@ -68,23 +68,12 @@
         <span class="auction-toggle-slider" />
       </label>
     </div>
-    <!-- ★ [TWO-MODES 2026-10-02 用户口径] 这个开关位原来是「平行」，现改名为「一字」：
-         打开后 = 题材视图（与「题材」toggle 显示完全一致）但题材【按竞价一字数量降序】排，
-         也就是「早期版本那个一字多的题材排在前面」的口径。
-         ⛔ 原来的「平行」已并入「竞/昨」（竞/昨 的 tier0 = 平行+diff>0 高光、tier1 = 仅平行），
-            不再有独立开关；所以这里不是新增，是【复用旧开关位】。
-         ⚠️ 与「题材」toggle 共用 sortState.byTopic，只以 topicOrderBy 区分 ⇒ 二者天然互斥。 -->
-    <div class="auction-toggle-item">
-      <span class="auction-toggle-label">一字</span>
-      <label class="auction-toggle-switch">
-        <input
-          type="checkbox"
-          :checked="yiziToggleOn"
-          @change="toggleTopicOrder('yizi')"
-        >
-        <span class="auction-toggle-slider" />
-      </label>
-    </div>
+    <!-- ★★ [YIZI-TOGGLE-REMOVED 2026-12-03 用户口径] 竞价一字看板已下线，这个「一字」toggle
+         也一并移除：保留它只会让早盘竞价看板进入「按一字排序的题材视图」——
+         该视图会把龙头组 / 观察组 / 20日补位 / 常规组【折叠成一条列表】，
+         于是「常规组」标题和分块消失；用户手机上停在这个口径时就出现
+         「我这里看不到常规组、别人却看得到」的显示不同步。
+         ⛔ 不再提供入口（题材 toggle 仍在，口径 = 平均竞价量比，四组照常分块）。 -->
   </div>
   <div class="auction-toolbar-row2">
     <div class="auction-toggle-item">
@@ -185,8 +174,11 @@
     >
       题材
     </div>
-    <!-- 【REMOVED 2026-12-03】原「补竞价一字」开关（AuctionYiziSupplementToggle）随【竞价一字看板】
-         整体下线（用户口径：「早盘竞价看板那个一字 toggle 也一起去掉它的功能」）。 -->
+    <!-- ★ 2026-09-20「补竞价一字」开关（= 用户说的表头 X 位）：
+         只在题材 toggle 打开时出现；打开后把「竞价一字」看板的一字板股票按题材补到列表末尾。
+         ⚠️ 本组件用绝对定位（见 auction-yizi-supplement.css）：不参与表头这行的 flex 换算，
+            否则表头三列会被同步压窄 → 表头文字与下面数据列整体错位。 -->
+    <AuctionYiziSupplementToggle />
   </div>
   <div
     v-if="showBackend"
@@ -315,6 +307,7 @@ import { apiStatusMap } from '../logic/ui-bridge.js';
 import AuctionHeaderSearch from './AuctionHeaderSearch.vue';
 import AuctionBoardTopicToggle from './AuctionBoardTopicToggle.vue';
 import AuctionBoardRange30Toggle from './AuctionBoardRange30Toggle.vue';
+import AuctionYiziSupplementToggle from './AuctionYiziSupplementToggle.vue';
 const board = inject('auctionBoard');
 const {
   uiStore, auctionStore, sortState, expandedSet, trendHistory, longPressMenuRef, coreTopicModalRef, editModalRef,
@@ -328,8 +321,8 @@ const {
   p2ToggleExpandAll, loadP2TrendHistory, loadP2TrendHistoryChunked, toggleP2Trend, getLastNTradingDays,
   loadCopiedStocks, saveCopiedStocks, copyAllTopicStocks, copyTopicStocks, deleteCopiedStock, clearAllCopiedStocks,
   openBackend, openEditModal, openCoreTopicModal, onHeaderClick, onHeaderDblClick, refresh, toggleSort, expandAll, collapseAll,
-  // [TWO-MODES 2026-10-02] 题材 / 一字两个 toggle 的口径切换入口 + 勾选态（互斥由 Logic 保证）
-  toggleTopicOrder, yiziToggleOn,
+  // ★ [YIZI-TOGGLE-REMOVED 2026-12-03] 「一字」toggle 已随一字看板下线，
+  //   这里不再解构 toggleTopicOrder / yiziToggleOn（题材 toggle 在独立组件里自取自用）。
   _computeTrendStats, loadTrendHistory, dailyAuctionMetrics, dailyMetricsList, switchPage,
   onSwipeStart, onSwipeEnd, handleSwipe, runBackend, onImportPaste, onReplaceConcept, onHistoryFill,
   onToggleSelect, onEditVolumeNote, _persistVolumeNote, saveVolumeNote, clearVolumeNote,
