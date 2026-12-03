@@ -528,8 +528,10 @@ export function useTopicVolRatioBoard() {
   const rulesLines = computed(() => buildTvrbRulesLines());
 
   // 纯展示态（§34）
-  // 看板默认【收起】（与决策看板 / 分笔看板一致：打开页面不用再手动一个个关）
-  const expanded = ref(false);
+  // ★★ [DEFAULT-EXPANDED 2026-12-03 用户报障「题材量比加载不出来」] 核心看板默认【展开】，
+  //   打开即见选股明细（用户口径：有数据却默认不显示 = 加载不出来）。保留 toggle 手动收起能力。
+  //   旧口径（2026-10-24「默认收起」）已被本轮用户新口径取代。
+  const expanded = ref(true);
   const rulesOpen = ref(false);
   // 「简洁」开关：打开后只留【题材行 + 股票行 + 行内标签】，隐藏解释性文字；
   // 默认【打开】（与决策看板一致，早盘快速浏览）。实际隐藏由 tvrb-compact 的 CSS 完成。

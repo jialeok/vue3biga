@@ -794,9 +794,14 @@ export function useAuctionBoard() {
 
   const currentPage = ref(0);
   const showBackend = ref(false);
-  // [DEFAULT-COLLAPSED 2026-09-28] 看板默认【收起】（用户口径：打开 / 刷新页面不用再手动一个个关）。
-  //   纯 UI 展示态（§34）；内容区是 v-show ⇒ 收起不影响 9:25 抓取 / 刷新 / 重算；⛔ 不要改成 true。
-  const expanded = ref(false);
+  // ★★ [DEFAULT-EXPANDED 2026-12-03 用户报障「手机上打开早盘竞价/题材量比都加载不出来」] ★★
+  //   用户口径（本轮明确）：「以用户视角为准，有数据却显示不出，这个也是问题」——默认收起时
+  //   DOM 里 188 行明细全在、点击 header 立刻可见，但用户打开手机只看到一排标题栏+摘要数字
+  //   （合计 188 行 / 正式成员 187 / 常规组 177），主观上就是「没加载出来」。
+  //   ⇒ 核心看板默认【展开】，打开即见明细；仍保留 toggleBoard 手动收起能力（§34 纯 UI 态）。
+  //   内容区 v-show ⇒ 展开不影响 9:25 抓取 / 刷新 / 重算，也不新增任何请求（§32）。
+  //   ⚠️ 旧注释（2026-09-28「默认收起、不要改成 true」）已被本轮用户新口径取代；两份口径冲突时以最新为准。
+  const expanded = ref(true);
   let swipeStartX = 0;
   let swipeEndX = 0;
   let swipeStartY = 0;
