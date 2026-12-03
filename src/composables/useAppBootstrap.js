@@ -298,9 +298,24 @@ export function useAppBootstrap(loginRef) {
         _dbgLog('[BOOT-SELFHEAL] 首屏名单未就绪 / 当日 0 行 / 索引空集但有行（ready=' +
           _isAuctionWatchlistIndexReady(_bootDate) + ', rows=' + _bootRows.length +
           ', idxEmpty=' + _bootIdxEmpty + '），补拉单日 ' + _bootDate);
-        pullAuctionMarketDataForDate(_bootDate)
-          .then(function () { _emit('auction-refresh'); })
-          .catch(function (e) { _dbgLog('[BOOT-SELFHEAL] 补拉失败: ' + (e && e.message || e)); });
+        var _heal = function (attempt) {
+          pullAuctionMarketDataForDate(_bootDate)
+            .then(function () {
+              _emit('auction-refresh');
+              var after = (state._auctionMemCache && state._auctionMemCache[_bootDate]) || [];
+              // [SELFHEAL-RETRY 2026-12-03] 单日查询在手机弱网下仍可能瞬时失败：
+              //   第一次没拿回行就再等 5s 重试一次（只 1 次，§32 不做无上限轮询）。
+              if (after.length === 0 && attempt < 2) {
+                _dbgLog('[BOOT-SELFHEAL] 第 ' + attempt + ' 次补拉仍 0 行，5s 后重试');
+                setTimeout(function () { _heal(attempt + 1); }, 5000);
+              }
+            })
+            .catch(function (e) {
+              _dbgLog('[BOOT-SELFHEAL] 补拉失败(attempt ' + attempt + '): ' + (e && e.message || e));
+              if (attempt < 2) setTimeout(function () { _heal(attempt + 1); }, 5000);
+            });
+        };
+        _heal(1);
       }
       // [MORNING-SYNC 2026-09-11] 早盘自愈：9:25 worker 写完当天数据要 3~5 分钟，
       // 页面若更早打开就只能靠这一层把数据补回来（不再需要手点「连抓五天」）。

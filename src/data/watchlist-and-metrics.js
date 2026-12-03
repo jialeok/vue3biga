@@ -401,14 +401,13 @@ import { createQueryMemo } from './query-memo.js';
 
         async function _pullAuctionMarketDataForDateImpl(date, opts) {
             if (!state._auctionTableAvailable && !state._marketMetricsTableAvailable) {
-                // 【§10】两张表都标记为不可用（启动早期 / 上次读取失败）→ 本次一次真实读取都没做。
-                // 此时绝不能静默 return：调用方（auction-pull-window.js#ensureAuctionDateDataLoaded）
-                // 会把这一天记忆成「已加载」，该日期就永久锁死在空白状态、再也不会重试。索引未就绪时抛错。
-                if (!_isAuctionWatchlistIndexReady(date)) {
-                    throw new Error('pullAuctionMarketDataForDate date=' + date +
-                        ' 两张表当前标记为不可用，本次未做任何读取（§10 不伪装成已加载）');
-                }
-                return;
+                // ★★ [SELFHEAL-UNLOCK 2026-12-03 用户报障「修了多次第一页还是空」] ★★
+                //   原实现：两张表的「可用」标记一旦被此前某次失败置 false，这里直接 return / throw，
+                //   于是一次都没再发请求 ⇒ 首屏自愈（单日小查询）也被同一把锁挡住，当天永远空白。
+                //   手机网络下 30 天窗口首个请求超时就会触发这条死锁（电脑网络快，复现不了）。
+                //   ⇒ 不再被历史失败锁死：单日查询很小，允许乐观重试；失败仍由下方 §10 双重成功标记兜住
+                //     （两查询全失败才 throw，绝不伪装成空名单）。
+                _dbgLog('[AUCTION-GUARD] 两表标记不可用（历史失败），仍乐观重试单日读取 date=' + date);
             }
             const sb = getSupabase();
             const cloudByStock = {};
