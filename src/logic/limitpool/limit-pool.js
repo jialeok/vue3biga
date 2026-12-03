@@ -51,10 +51,7 @@ import {
     buildTopicCache
 } from '../../data/stock-topics.js';
 import { buildTopicBlocks, parseTopicPaste } from './model.js';
-// ★ 2026-09-18 需求 1：「竞价一字」的接口自带题材会自动回填进共享题材库（只补空缺、不覆盖），
-//   本看板在这里触发一次，用户即使不打开一字看板也能拿到自动补的题材，
-//   从而不必再手动粘贴导入。失败静默（只记日志）——「这次没自动补」≠「看板坏了」。
-import { syncYiziTopicsIntoLibrary } from '../topics/topic-sync.js';
+// 【REMOVED 2026-12-03】原 `syncYiziTopicsIntoLibrary`（topics/topic-sync.js）随竞价一字看板整体下线。
 
 // ===== 看板状态（本模块唯一的响应式真相，供 composable/UI 读取）=====
 export const limitBoardState = reactive({
@@ -83,10 +80,8 @@ export const limitBoardState = reactive({
     aucLimitError: '',
     // 题材库就绪态：未就绪 → 题材分组不可信（UI 需要提示；但不落库，所以只是提示）
     topicLibraryReady: true,
-    // ★ 2026-09-18 需求 1：题材自动回填的只数**不存在这里** —— 它是全应用唯一真相，
-    //    由 logic/topics/topic-sync.js 的响应式计数持有，UI 侧用 getAutoFilledForDate(date) 读。
-    //    ⛔ 曾经在这里放过一份副本 `topicAutoFilled`，实测会陈旧（本板那次回填中止、另一板随后补上时，
-    //       副本永久停在 0 → 界面显示「没自动补」，与事实相反）→ 已按 §6 单一真相删除。
+    // 【REMOVED 2026-12-03】原「题材自动回填只数」（topicAutoFilled / getAutoFilledForDate）随
+    //   竞价一字看板整体下线：数据源 auction_yizi 快照已不再抓取，该只数恒为 0，故相关状态与提示一并移除。
     // 十日涨幅覆盖情况
     rangeReady: false,
     rangeError: '',
@@ -367,23 +362,12 @@ async function _load(date, force) {
         }
         limitBoardState.topicLibraryReady = libReady;
 
-        // ⑥-b ★ 需求 1（2026-09-18）：先尝试从「竞价一字」快照自动补题材进共享库，再分组。
-        //
-        // 为什么必须【在 ⑦ 之前】：
-        //   `_buildBlocks` 的题材取自 `_libraryTopics`（读共享库）→ 若回填放在分组之后，
-        //   本次补进来的题材要等下一次刷新才生效（用户看到「导入没用」的延迟感）。
-        //
-        // 为什么可以在这里做：库已就绪（⑥ 刚做过闸门）→ 写回安全（pushStockTopicsToCloud 的
-        //   「读云端已有 → 合并 → 写回」前提是库已加载，否则会把云端已有读成空集而覆盖丢数据）。
-        // ⚠️ 幂等：同一天本会话只跑一次（模块内去重）；重复打开看板不会反复写库。
-        // ⛔ 失败绝不写 error、绝不阻断 —— 自动补题材是**增强**，涨跌停看板本身的数据不依赖它。
-        // 📌 这里【不接收】回填只数：提示由 UI 直接读 topic-sync 的响应式单一真相
-        //    （getAutoFilledForDate），⛔ 不在本看板留副本（会陈旧，理由见 state 声明处）。
-        try {
-            await syncYiziTopicsIntoLibrary(date);
-        } catch (e) {
-            _dbgLog('[LIMIT-POOL] ' + date + ' 题材自动回填异常（不影响看板）: ' + (e && e.message || e));
-        }
+        // 【REMOVED 2026-12-03】原 ⑥-b「从竞价一字快照自动补题材进共享库」（syncYiziTopicsIntoLibrary）
+        //   随【竞价一字看板】整体下线 —— 该功能唯一的数据源是 Edge Function auction-yizi-fetch
+        //   写入的 auction_yizi. theme_kpl / theme_xgb，取数层删除后它必然永远读不到新数据
+        //   （留着只会天天打一次空查询、并谎报「已自动补 0 只」）。用户已确认「一起删，最彻底」。
+        //   ✅ 共享题材库 stock_topics 的已有数据【一字未动】；涨跌停看板取题材仍走 buildTopicCache，
+        //      手动粘贴导入（parseTopicPaste）也照旧。
 
         // ⑥-c ★ 2026-09-22 需求 2：竞价就涨停 → 股票名下方【实心红线】；竞价就跌停 → 【实心绿线】。
         //

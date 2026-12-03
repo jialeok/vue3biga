@@ -6,11 +6,10 @@
   保证行布局、列（竞价量 / 昨成交量 / 占比）、展开收起、四要素面板在三种分组下完全一致。
   本组件只决定「每个区块有哪些 item、区块之间怎么分隔」。
 
-  [YIZI-SUP 2026-09-20] 「补竞价一字」：把竞价一字看板的一字股【按题材融入】常规组的题材组内末尾。
-    改动只发生在【渲染序列】这一层，且只在「题材单独开启 + 开关打开」时生效（displayRows !== null）：
-      · 原有循环（v-else 分支）一个字节都没动；
-      · viewData / filteredRegularItems 本身不被改写（只是被读），排序、高光、增量缓存、统计数据全不受影响；
-      · 关闭开关 → displayRows 变 null → 立刻回到原样。
+  <!-- 【REMOVED 2026-12-03】原 [YIZI-SUP 2026-09-20]「补竞价一字」（把竞价一字看板的一字股按题材
+       融入常规组题材组内）已随【竞价一字看板】整体下线：组件、组合式、Logic（logic/auction/
+       yizi-supplement.js / yizi-topic-order.js）、Data（data/auction-yizi.js）、Edge Function
+       （auction-yizi-fetch）一并真删。删后本组件的渲染序列回到「观察组 → 龙头组 → 常规组」原样。
 
   [ROW-CLASS 2026-11-02 用户口径] 「四类行分账」：第一页最上方加一行 合计 / 正式成员 / 自动补，
   并给四个区块标题各带上数量（常规组原本【没有标题】，本次补上）。
@@ -137,46 +136,14 @@
     class="auction-obs-separator"
   />
 
-  <!-- ★ 2026-09-20「补竞价一字」状态 / 汇总一行（独立组件，§15）：
-       紧贴 sticky 表头之下（滚动时始终可见）→ §10 读失败 / 未到 9:25 / 当日无字 都看得见，⛔ 不静默。
-       开关关着时本组件自己什么都不渲染（v-if="active"）。 -->
-  <AuctionYiziSupplementStatus />
-
-  <!-- ★【题材单独开启 + 补竞价一字打开】→ 渲染「按题材融入」后的序列：
-       每个题材组 = 该组原有行（原样渲染）+ 按十日涨幅合并排名插位的补入行（带「补」标）。
-       组与组之间不插任何东西 → 视觉上就是「原列表每个题材组里多了几行带标行」。
-       组【间】顺序已由 logic/auction/yizi-topic-order.js 按「一字权重（含补入的）降序」重排
-       （⚠️ 只在开关打开时生效；开关一关本分支整体不渲染 → 组序与序号立刻回到既有原样）。 -->
-  <template v-if="displayRows">
-    <template
-      v-for="row in displayRows"
-      :key="row.key"
-      v-memo="row.memo"
-    >
-      <!-- 「未并入」尾段的说明行：题材不在当日列表里，无处可融（⛔ 不静默丢弃） -->
-      <div
-        v-if="row.kind === 'tail'"
-        class="auction-yizi-sup-tail-head"
-        @dblclick.stop
-      >
-        <span class="auction-yizi-sup-tail-title">未并入</span>
-        <span class="auction-yizi-sup-tail-count">{{ row.count }}只</span>
-        <span class="auction-yizi-sup-tail-hint">题材不在当日早盘竞价列表里，无对应题材组可并入（仅作参考）</span>
-      </div>
-      <AuctionEntityRow
-        v-else-if="row.kind === 'row'"
-        :item="row.item"
-        :idx="row.idx"
-      />
-      <AuctionYiziSupplementRow
-        v-else
-        :stock="row.stock"
-      />
-    </template>
-  </template>
-
-  <!-- 常规路径：题材未开 / 补竞价一字未开 → 原有循环（与改动前完全一致） -->
-  <template v-else>
+  <!-- 【REMOVED 2026-12-03】原「补竞价一字」状态行 + 按题材融入序列（AuctionYiziSupplementStatus /
+       AuctionYiziSupplementRow / displayRows 分支）随【竞价一字看板】整体下线。
+       用户口径：「竞价一字看板很少用到了，把整个看板 UI 和功能，去掉……包括获取数据层……
+       把多余的猫抓额度留给早盘竞价看板……早盘竞价看板那个一字 toggle 也一起去掉它的功能」。
+       ⛔ 不是 v-show 隐藏，是连组件、组合式、Logic、Data 取数一并真删。
+       ✅ 常规组 / 观察组 / 龙头组 / 20日补 / 30日补 五条渲染路径一字未动（见下方原循环）。 -->
+  <!-- 常规路径：原有循环（与改动前完全一致） -->
+  <template>
     <!-- [ROW-CLASS 2026-11-02 用户口径] 常规组标题（原本【没有标题】——四类里唯独它分不出来，
          用户「列表里面有正式成员、龙头组、观察组、20日补的，要分清楚啊」）。
          ⚠️ 只在 `split`（= 默认模式，四块真的分开渲染）时出现：
@@ -210,8 +177,6 @@ import AuctionRange20Leaders from './AuctionRange20Leaders.vue';
 // ★ [RANGE30 2026-11-18] 「30日涨幅前五补位」独立小组件（第五组，与 20 日补位并列）。
 import AuctionRange30Leaders from './AuctionRange30Leaders.vue';
 import AuctionEntityRow from './AuctionEntityRow.vue';
-import AuctionYiziSupplementRow from './AuctionYiziSupplementRow.vue';
-import AuctionYiziSupplementStatus from './AuctionYiziSupplementStatus.vue';
 const board = inject('auctionBoard');
 // 只解构本组件真正用到的东西：行本体（含展开面板、所有列、所有点击交互）已全部下沉到
 // AuctionEntityRow，三个区块在这里只决定「哪些 item、怎么分隔」。
@@ -243,13 +208,8 @@ const ladderSourceText = computed(() => {
   return s.short || '--';
 });
 
-// [YIZI-SUP 2026-09-20] 「补竞价一字」的状态与融入序列（provide 在 AuctionBoard.vue，与表头开关同源）。
-// ⚠️ 只读：本组件 ⛔ 不改 board 的任何东西，只是把常规组那一列的行序列换成「原有行 + 补入行」。
-// 趋势相关的三个东西只在下面的 row.memo 里用到（补入行会随展开态 / 曲线到货重渲染）。
-const {
-  active: yiziSupActive, segments: yiziSegments,
-  trendExpanded: yiziTrendExpanded, trendLoading: yiziTrendLoading, trendMap: yiziTrendMap
-} = inject('auctionYiziSupplement');
+// 【REMOVED 2026-12-03】原 `inject('auctionYiziSupplement')` 解构（补竞价一字的
+//   active / segments / trendExpanded / trendLoading / trendMap）随一字看板整体下线。
 
 // [TOPIC-TREND 2026-09-20] 题材统计条的五日趋势展开态（provide 在 AuctionBoard.vue）。
 // ⚠️ 只读：这里唯一要做的事是把它【塞进行级 v-memo 指纹】—— 与既有 expandedSet.has() 完全同一个理由：
@@ -257,59 +217,9 @@ const {
 const topicTrend = inject('auctionTopicTrend');
 const topicTrendExpanded = topicTrend.expanded;
 
-// [YIZI-SUP 2026-09-20] 把「分段序列」展平成一条渲染列表。
-//
-// ★ 为什么必须展平（不是偷懒）：分段序列天然是两层 v-for（组 → 行），而 Vue 的 v-memo **在嵌套
-//   v-for 里不成立** —— 内层列表的 memo 缓存槽位由编译产物写成固定下标
-//   （`_renderList(inner, fn, _cache, 0)`），每次外层迭代都复用同一个槽位，于是第二个题材组
-//   会拿第一个题材组的缓存做比较 → 行被错误跳过或复用（DOM 与数据不一致）。
-//   展平成一条 + 单层 v-for 后，每个元素各占一个缓存槽位，memo 语义与改动前逐项一致。
-//   （ESLint 的 vue/valid-v-memo 也把嵌套写法判为 error，方向一致。）
-//
-// 每个元素只带「渲染要用的东西」：kind（尾段说明 / 原有行 / 补入行）+ key + 预先算好的 memo 数组，
-// 模板因此零业务计算（§21），也不需要把 28 项指纹在模板里写两份。
-//
-// [YIZI-SUP v3 2026-09-20] 每段的 `entries` 已经是「原有行与补入行按题材内十日涨幅合并排名后的
-// 最终序列、序号 1..N 也已重排」（见 logic/auction/yizi-supplement.js#_mergeSegmentEntries），
-// 本组件只负责把它展平成一条渲染列表，⛔ 不再做任何排序/取号。
-const displayRows = computed(() => {
-  if (!yiziSupActive.value) return null;   // 开关关着 / 非题材单独模式 → 走原有循环
-  const out = [];
-  (yiziSegments.value || []).forEach(function(seg) {
-    const segKey = seg.key;
-    const entries = seg.entries || [];
-    // 「未并入」尾段：主行为空，只有一行说明 + 补入行（题材不在当日列表里，无处可融）
-    if (seg.isOrphan) {
-      out.push({ kind: 'tail', key: 'tail:' + segKey, count: entries.length, memo: [segKey, entries.length] });
-    }
-    entries.forEach(function(entry, idx) {
-      if (entry.kind === 'row') {
-        // idx 只在 item.seqNo 缺失时作回退显示；题材单独模式下 seqNo 恒 ≥1（见 view-helpers），故不影响显示
-        out.push({ kind: 'row', key: 'r' + entry.item.index, item: entry.item, idx: idx, memo: rowMemo(entry.item) });
-        return;
-      }
-      const s = entry.sup;
-      // 补入行的 memo：内容字段 + 本功能区自己的展示态（展开态 / 曲线到货）——
-      // 与 AuctionEntityRow 把 expandedSet/trendHistory 放进 memo 完全同一个理由：
-      // 漏掉它们 → 点序号展开趋势时整行不重渲染。
-      out.push({
-        kind: 'sup',
-        key: 's' + segKey + '-' + s.stock + '-' + s.mergedTopic,
-        stock: s,
-        memo: [
-          // [HIGH-LIMIT-BOARD 2026-09-21] s.code 决定浅灰删除线，漏进指纹 → 代码补上后行不重渲染
-          s.stock, s.code, s.seq, s.mergedTopic, s.continueText, s.topicsDisplay, s.topicBg,
-          yiziTrendExpanded.value.has(s.stock), yiziTrendLoading.value, yiziTrendMap.value
-        ]
-      });
-    });
-  });
-  return out;
-});
-
 // 行级 v-memo 指纹（原有行）：与改动前模板里那份 28 项内联表达式逐项一致（顺序、项数都没变）。
-// 抽成函数的原因：现在有【三条】渲染路径要用它（观察组 / 融入序列 / 常规组），
-// 在模板里写三份 = 改一处漏一处 → 高光 / 展开态 / 统计条陈旧的经典成因。
+// 抽成函数的原因：现在有【两条】渲染路径要用它（观察组 / 常规组），
+// 在模板里写两份 = 改一处漏一处 → 高光 / 展开态 / 统计条陈旧的经典成因。
 // ⚠️ expandedSet 是 ref，脚本里取 .value；sortState 是 reactive，直接读属性。
 function rowMemo(item) {
   return [

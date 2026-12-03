@@ -25,8 +25,11 @@
 @import './css/misc.css';
 @import './css/hotspot.css';
 @import './css/limit-board.css';
-@import './css/auction-yizi.css';
-@import './css/auction-yizi-supplement.css';
+/* [YIZI-BOARD-REMOVED 2026-12-03] 原 auction-yizi.css（竞价一字看板）与
+   auction-yizi-supplement.css（早盘竞价「补竞价一字」开关 / 融入行 / 未并入尾段）
+   随看板整体下线，两文件已真删。
+   ⛔ 注意区分：logic/topicvolratio/auction-yizi-tag.js 的「竞价一字涨停」标签
+   **仍然存在**（属题材量比选股展示，不读 auction_yizi 表），其样式在 topic-vol-ratio-board.css。 */
 @import './css/decision-board.css';
 /* [TICK-BOARD-REMOVED 2026-10-27] 原 tick-board.css → tick-panel.css：
    「分笔买卖」看板已整体下线，文件只剩【分笔成交面板】的样式（决策看板 / 题材量比看板两处共用）。 */

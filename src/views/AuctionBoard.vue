@@ -107,7 +107,6 @@
 <script setup>
 import { provide, defineExpose, computed } from 'vue';
 import { useAuctionBoard } from '../composables/useAuctionBoard.js';
-import { useAuctionYiziSupplement } from '../composables/useAuctionYiziSupplement.js';
 import { useAuctionTopicTrend } from '../composables/useAuctionTopicTrend.js';
 import AuctionBoardToolbar from '../components/AuctionBoardToolbar.vue';
 import AuctionBoardTable from '../components/AuctionBoardTable.vue';
@@ -123,12 +122,9 @@ import EditModal from '../components/EditModal.vue';
 // §P1-7 组合式逻辑统一在本根组件初始化一次，provide 给所有子组件共享同一响应式实例。
 const board = useAuctionBoard();
 provide('auctionBoard', board);
-// ★ 2026-09-20「补竞价一字」：显示层新功能，独立组合式 + 独立组件（§15 独立业务模块，
-//   不把开关态/展开态塞进 useAuctionBoard，避免与早盘竞价自己的状态混在一起）。
-//   它只【读】早盘竞价的列表名（用于去重）与题材 toggle 态，⛔ 不改早盘竞价的任何数据与逻辑。
-//   ⚠️ 显式传 board：Vue 的 inject 只看父级 provides，本层自己 provide 的东西 inject 不到。
-const yiziSupplement = useAuctionYiziSupplement(board);
-provide('auctionYiziSupplement', yiziSupplement);
+// 【REMOVED 2026-12-03】原「补竞价一字」组合式（useAuctionYiziSupplement + provide
+//   'auctionYiziSupplement'）随【竞价一字看板】整体下线：组件 / 逻辑 / 取数层一并真删。
+//   ⛔ 不是「关掉开关」，是本功能整体不存在了（表头 switch 与融入行都已移除）。
 // [TOPIC-TREND 2026-09-20] 题材统计条 → 点击展开五日趋势（名次 + 一字数量）。
 //   同样是「显示层新功能、独立组合式 + 独立组件」（§15），⛔ 不把展开态塞进 useAuctionBoard。
 //   它只读内存里既有的逐日早盘竞价行（logic/auction/topic-trend.js），⛔ 零请求、零写入。

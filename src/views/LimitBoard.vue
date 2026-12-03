@@ -103,12 +103,7 @@
         >
           {{ state.aucLimitError }}
         </div>
-        <div
-          v-if="topicAutoFillHint"
-          class="limit-note"
-        >
-          {{ topicAutoFillHint }}
-        </div>
+        <!-- 【REMOVED 2026-12-03】原「已自动为 N 只补全题材」提示：一字看板删除后数据源不存在，提示块一并移除。 -->
 
         <!-- 「无题材」过滤开关（与早盘竞价看板同款紧凑 switch）。默认关、无记忆，
              随日期切换自动归位；题材库未就绪时不可用（§10 未就绪 ≠ 空）。 -->
@@ -268,7 +263,6 @@ const {
   summaryText,
   fetchTimeHint,
   inheritHint,
-  topicAutoFillHint,
   rangeHint,
   sections,
   noTopicAvailable,

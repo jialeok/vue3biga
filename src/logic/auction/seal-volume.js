@@ -29,12 +29,50 @@
 import { getLimitPoolRow, hasLimitPoolDay, ensureLimitPoolDays } from '../../data/limit-pool.js';
 import { getPreviousTradingDay } from '../date/trading-day-helpers.js';
 // 封单额（亿 / 万）与变化量（+3.20亿）的格式化早就有【唯一实现】，直接复用（§6 单一真相）：
-//   · formatSealMoney       —— 「涨跌停」看板 / 「竞价一字」看板同款封单额展示；
-//   · formatSealMoneyDelta  —— 「竞价一字」看板的 9:25−9:20 封单额变化量（★ 用户指定 `+20亿` 格式）；
+//   · formatSealMoney       —— 「涨跌停」看板同款封单额展示；
+//   · formatSealMoneyDelta  —— 9:25−9:20 / 今日−昨日 封单额变化量（★ 用户指定 `+20亿` 格式）；
 //   · sealDeltaTone         —— 增加红 / 减少绿 / 无值灰（同一个口径，⛔ 不另写一套）。
 //   ⛔ 不在这里重写一遍 —— 同一个数值在两个看板显示成不同格式是最容易被用户抓到的低级错误。
 import { formatSealMoney } from '../topics/topic-block.js';
-import { formatSealMoneyDelta, sealDeltaTone } from '../yizi/model.js';
+
+// ★ [YIZI-BOARD-REMOVED 2026-12-03] 以下两个纯函数原本住在 `logic/yizi/model.js`（竞价一字看板）。
+//   一字看板整体下线时该文件被删除，但**这两个函数是封单额通用格式化，仍被本文件及决策看板 /
+//   题材量比看板的 `sealDeltaText` / `sealDeltaTone` 字段使用** ⇒ 原样搬到唯一使用者这里，
+//   ⛔ 不是重写、⛔ 不是改口径：分档规则、取整、颜色档位与原文逐字一致。
+//   （依赖方向也变干净了：logic/auction 不再反向依赖 logic/yizi。）
+
+/**
+ * 封单额变化量的展示文案（带正负号 + 亿/万/元 分档）。
+ * @param {number|null} delta 变化量（元）
+ * @returns {string} 空串 = 没有可用的变化量；'0' = 有效结论（两档完全一致）
+ */
+export function formatSealMoneyDelta(delta) {
+    if (delta === null || delta === undefined || !isFinite(delta)) return '';
+    // ★ 变化量 = 0 是【有效结论】（两档封单完全一致），必须显式渲染成 '0'。
+    //   ⛔ 不能沿用 formatSealMoney 的「0 → 空串」——那会让「没有变化」显示成「没有数据」。
+    if (delta === 0) return '0';
+    const abs = Math.abs(delta);
+    const sign = delta > 0 ? '+' : '-';
+    // 分档与 formatSealMoney 一致（亿 / 万），保证「同一笔金额的单值与变化量看着是同一量级」
+    if (abs >= 1e8) return sign + (abs / 1e8).toFixed(2) + '亿';
+    if (abs >= 1e4) return sign + (abs / 1e4).toFixed(0) + '万';
+    // ⚠️ abs < 1万 的兜底档（2026-09-18 补）：
+    //    若沿用「万」档，`(4321/1e4).toFixed(0)` = '0' → 页面会出现 **红色的「+0万」**，
+    //    「有变化」被显示成「0」，自相矛盾且看不出方向。这一档直接给「元」，
+    //    宁可字面长一点，也不能让数值与颜色互相打脸。
+    return sign + abs.toFixed(0) + '元';
+}
+
+/**
+ * 封单额变化量的色调（★ 中国股市习惯：增加 = 红、减少 = 绿）。
+ * 无值 / 0 → 'flat'（灰）——⛔ 不把「算不出来」渲染成「没变化」，两者含义完全不同。
+ * @param {number|null} delta
+ * @returns {'up'|'down'|'flat'}
+ */
+export function sealDeltaTone(delta) {
+    if (delta === null || delta === undefined || !isFinite(delta) || delta === 0) return 'flat';
+    return delta > 0 ? 'up' : 'down';
+}
 
 /** 趋势图窗口：与早盘竞价看板那几张趋势图保持一致（近 5 个交易日）。 */
 export const SEAL_TREND_DAYS = 5;

@@ -25,7 +25,8 @@
 # ============================================================================
 set -euo pipefail
 
-FUNCS=(bidding-a limit-pool-fetch auction-yizi-fetch)
+# [YIZI-BOARD-REMOVED 2026-12-03] auction-yizi-fetch 已随竞价一字看板整体下线，从部署清单移除。
+FUNCS=(bidding-a limit-pool-fetch)
 
 # 定位仓库根（本脚本在 supabase/deploy/ 下）
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

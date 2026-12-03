@@ -37,7 +37,7 @@ function _key(topic) {
  * @param {object} [board] useAuctionBoard() 的返回值（早盘竞价看板的 composable 实例）。
  *   只用来读「题材 toggle 是否还单独开着」这一个既成事实（行上有 groupTopic ⇒ 分组成立），
  *   ⚠️ 必须显式传入而不是 inject：本组合式在 AuctionBoard.vue（provide 的那一层）里被调用，
- *   自己 provide 的东西 inject 不到（与 useAuctionYiziSupplement 同一个坑）。
+ *   自己 provide 的东西 inject 不到（same-provide 无法 inject 的已知约束）。
  * @returns {object} 供 AuctionTopicStatsBar / AuctionTopicTrendPanel 使用的状态与回调
  */
 export function useAuctionTopicTrend(board) {

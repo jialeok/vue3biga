@@ -93,10 +93,19 @@
          数据 100% 照搬早盘竞价（同一份内存数据，连板/竞价涨幅/一字/收盘停板/十日涨幅/题材
          全部复用既有单一真相），不发请求、不落库 —— 收盘覆盖涨幅后晋级成败自动跟着翻。 -->
     <LadderBoard v-show="boardView === 'trading'" />
-    <!-- 「竞价一字」看板：独立看板组件（在涨跌停看板之下、早盘竞价看板之上；
-         数据来自猫抓数据【另一只小号】的 daily_auc_fd，独立 Edge Function auction-yizi-fetch
-         每交易日北京 09:25 抓取，与早盘竞价看板彻底解耦） -->
-    <AuctionYiziBoard v-show="boardView === 'trading'" />
+    <!-- 【REMOVED 2026-12-03】原「竞价一字」看板（AuctionYiziBoard）整体下线 ⛔ 不是隐藏。
+         用户口径：「竞价一字看板很少用到了，把整个看板 UI 和功能，去掉 UI 和获取数据额度……
+         彻底去掉，包括它的功能，主要把多余的猫爪额度留给早盘竞价看板……包括获取数据层」。
+         ⇒ ① 看板组件、它的组合式（useAuctionYizi）、Logic（logic/yizi/ 五个文件）、
+              Data（data/auction-yizi.js / data/yizi-trend.js）、Edge Function
+              （supabase/functions/auction-yizi-fetch/）一并真删；
+            ② 早盘竞价看板的「补竞价一字」toggle 读的正是这张表，同批移除；
+            ③ 题材自动回填（logic/topics/topic-sync.js）消费该表的 theme_kpl/theme_xgb，
+              数据源被砍后必失效 ⇒ 同批删除（用户已确认「一起删，最彻底」）。
+         ⛔ 数据层零影响：auction_yizi 表与已有历史数据【保留不删】（用户确认）；
+            早盘竞价 / 常规组 / 观察组 / 龙头组 / 20日补 / 30日补 / 决策 / 题材量比 全部照旧。
+         ✅ 一字【标签】（logic/topicvolratio/auction-yizi-tag.js）不受影响：它只用
+            limit-up.js#getAuctionLimitState 判 aucLimitUp，⛔ 不读 auction_yizi 表。 -->
     <AuctionBoard v-show="boardView === 'trading'" />
     <!-- 「决策」看板：独立看板组件（紧跟在早盘竞价看板【下面】）
          它不抓数据、不落库，只是把早盘竞价已有的题材分组 / 竞价一字 / 十日涨幅 /
@@ -238,7 +247,7 @@ import JiwangBoard from './JiwangBoard.vue';
 import EmotionBoard from './EmotionBoard.vue';
 import LimitBoard from './LimitBoard.vue';
 import LadderBoard from './LadderBoard.vue';
-import AuctionYiziBoard from './AuctionYiziBoard.vue';
+// 【REMOVED 2026-12-03】AuctionYiziBoard（竞价一字看板）已整体下线，import 同批移除。
 import StatsBoard from './StatsBoard.vue';
 // [REMOVED 2026-10-26] StarStatsBoard（题材星标签统计 / 甜甜圈扇形图）已整块下线，见模板注释。
 import WeekendStatsBoard from './WeekendStatsBoard.vue';

@@ -19,9 +19,8 @@ import {
     isPoolFetchTimeReached,
     importTopicsFromPaste
 } from '../logic/limitpool/limit-pool.js';
-// ★ 需求 1（§6 单一真相）：题材自动回填只数从 topic-sync 的响应式计数直接读，
-//    ⛔ 不再经看板 state 转抄一份（副本会在「本板回填中止、另一板随后补上」时陈旧）。
-import { getAutoFilledForDate } from '../logic/topics/topic-sync.js';
+// 【REMOVED 2026-12-03】原 `getAutoFilledForDate`（topics/topic-sync.js，题材自动回填只数）
+//   随竞价一字看板整体下线 —— 它的数据源就是 auction_yizi 快照。
 import { formatRangePct, rangeTone, filterNoTopicBlocks } from '../logic/limitpool/model.js';
 
 export function useLimitBoard() {
@@ -87,18 +86,9 @@ export function useLimitBoard() {
         return null;
     }
 
-    // ★ 2026-09-18 需求 1：题材自动回填提示。
-    // 「竞价一字」接口自带题材 → 加载时「只补空缺」写进共享题材库 → 本看板自动拿到，
-    // 不必再手动粘贴导入。只在真的补了才提示（=0 时静默）。
-    // ⚠️ 只数取 state.date（= 当前**已发布**的那一天，与屏上行数据同一天），
-    //    从 topic-sync 读（响应式单一真相）→ 另一个看板先补上时本板也会立刻显示，
-    //    与「谁先加载」无关。⛔ 不读 state 里的副本（曾经的陈旧根因）。
-    const topicAutoFillHint = computed(() => {
-        if (!hasAnyData.value) return '';
-        const n = getAutoFilledForDate(state.date) || 0;
-        if (n <= 0) return '';
-        return '已自动为 ' + n + ' 只股票补全题材（取自一字接口 → 写入共享题材库，三个看板共享；只补空缺、不覆盖已有题材）';
-    });
+    // 【REMOVED 2026-12-03】原 topicAutoFillHint（「已自动为 N 只股票补全题材」）随
+    //   竞价一字看板整体下线：题材自动回填的数据源（auction_yizi 快照）已删，
+    //   该提示永远为 0 ⇒ 连同 UI 提示块一并移除（⛔ 不留恒为空的死 computed）。
 
     // 十日涨幅覆盖提示（有池子但覆盖不全时，让用户知道涨幅列可能显示 '-'）
     const rangeHint = computed(() => {
@@ -216,7 +206,6 @@ export function useLimitBoard() {
         summaryText,
         fetchTimeHint,
         inheritHint,
-        topicAutoFillHint,
         rangeHint,
         sections,
         noTopicAvailable,
