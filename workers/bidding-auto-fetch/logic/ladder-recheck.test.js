@@ -68,7 +68,7 @@ describe('pickNumcatTargets', () => {
   it('无行→整行补；有行缺量比→补量比+空字段；已有量比→完全不碰', () => {
     const metrics = [
       { name: 'B', code: '600002', auc_vol_ratio: '', volume: '123', yest_volume: '' },
-      { name: 'C', code: '600003', auc_vol_ratio: '3.21' }
+      { name: 'C', code: '600003', auc_vol_ratio: '3.21', volume: '88', yest_volume: '777' }
     ];
     const t = pickNumcatTargets(ladder, metrics);
     expect(t.symbols).toEqual(['600001', '600002', '600004']);
@@ -84,8 +84,22 @@ describe('pickNumcatTargets', () => {
   });
 
   it('全都有量比 ⇒ symbols 为空（调用方据此跳过，绝不白烧 1 次猫抓额度）', () => {
-    const metrics = ladder.map(x => ({ name: x.name, code: x.code, auc_vol_ratio: '1.00' }));
+    const metrics = ladder.map(x => ({ name: x.name, code: x.code, auc_vol_ratio: '1.00', volume: '5', yest_volume: '50' }));
     expect(pickNumcatTargets(ladder, metrics).symbols).toEqual([]);
+  });
+
+  // ★ [VOL-HEAL 2026-12-03 用户报障「12-02 没获取到昨日成交量」]
+  //   12-02 现场：竞价量比 222/222 齐全，但竞价量/昨日成交量只剩 1 行 ——
+  //   旧判据「有量比 ⇒ 不碰」导致 9:26/9:27 两趟兜底 0 请求，整天补不回来。
+  it('★★ 有量比但竞价量/昨日成交量为空或 0 ⇒ 仍进补抓（12-02 残状态）', () => {
+    const metrics = [
+      { name: '甲', code: '600200', auc_vol_ratio: '2.00', volume: '', yest_volume: '' },
+      { name: '乙', code: '600201', auc_vol_ratio: '2.00', volume: '0', yest_volume: '0.00' },
+      { name: '丙', code: '600202', auc_vol_ratio: '2.00', volume: '12', yest_volume: '345' }
+    ];
+    const t = pickNumcatTargets(null, metrics, { includeAllRows: true });
+    expect(t.symbols).toEqual(['600200', '600201']);
+    expect(t.ratioOnly.map(x => x.name)).toEqual(['甲', '乙']);
   });
 
   it('过滤非法 code、按 code 去重；量比 null / undefined / 空白都算缺失', () => {
@@ -102,7 +116,7 @@ describe('pickNumcatTargets', () => {
   it('★★ ladder 为空 + includeAllRows ⇒ 当日已有行但缺量比的票仍进入补抓', () => {
     const metrics = [
       { name: '青岛食品', code: '001219', auc_vol_ratio: '' },
-      { name: '海洋王', code: '002724', auc_vol_ratio: '1.94' },
+      { name: '海洋王', code: '002724', auc_vol_ratio: '1.94', volume: '3', yest_volume: '30' },
     ];
     const off = pickNumcatTargets(null, metrics);
     expect(off.symbols).toEqual([]);                 // 没开开关 ⇒ 一个都不补（旧行为）
@@ -138,7 +152,7 @@ describe('pickNumcatTargets', () => {
     ];
     const metrics = [
       { name: '甲', code: '600100', auc_vol_ratio: '' },
-      { name: '乙', code: '600101', auc_vol_ratio: '4.44' }
+      { name: '乙', code: '600101', auc_vol_ratio: '4.44', volume: '6', yest_volume: '66' }
     ];
     const t = pickNumcatTargets(null, metrics, { extraCandidates: wl });
     expect(t.symbols).toEqual(['600100']);

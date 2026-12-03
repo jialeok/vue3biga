@@ -81,7 +81,7 @@ describe('[RANGE20-RATIO-HEAL] 9:26 skipped 路径也必须补竞价量比', () 
   it('★★ 11-11 青岛食品原型：名单足量 + 补位票有行无量比 ⇒ 发 1 次猫抓并只补这一列', async () => {
     state.metrics = [
       { name: '青岛食品', code: '001219', auc_vol_ratio: '', auc_pct_chg: '-0.52%', auc_turnover: '0.80', volume: '151' },
-      { name: '海洋王', code: '002724', auc_vol_ratio: '1.94', auc_pct_chg: '+0.08%', auc_turnover: '0.34', volume: '77' },
+      { name: '海洋王', code: '002724', auc_vol_ratio: '1.94', auc_pct_chg: '+0.08%', auc_turnover: '0.34', volume: '77', yest_volume: '777' },
     ];
     state.numcatPayload = numcatOf([{ code: '001219', ratio: '1.85' }]);
     const logs = [];
@@ -110,10 +110,10 @@ describe('[RANGE20-RATIO-HEAL] 9:26 skipped 路径也必须补竞价量比', () 
 
   it('★★ 9:25 全抓全 ⇒ 名单足量路径 0 次猫抓请求、0 额度（§32）', async () => {
     // 全抓全 = 名单成员在 metrics 里都有行且都有量比（11-19 前的 mock 缺这层 ⇒ 误伤新候选源）
-    state.metrics = state.watchlist.map(w => ({ name: w.name, code: w.code, auc_vol_ratio: '1.00' }))
+    state.metrics = state.watchlist.map(w => ({ name: w.name, code: w.code, auc_vol_ratio: '1.00', volume: '5', yest_volume: '50' }))
       .concat([
-        { name: '海洋王', code: '002724', auc_vol_ratio: '1.94' },
-        { name: '青岛食品', code: '001219', auc_vol_ratio: '1.85' },
+        { name: '海洋王', code: '002724', auc_vol_ratio: '1.94', volume: '3', yest_volume: '30' },
+        { name: '青岛食品', code: '001219', auc_vol_ratio: '1.85', volume: '2', yest_volume: '20' },
       ]);
     const logs = [];
     const out = await runLadderRecheck({}, { today: TODAY, logs });

@@ -1316,12 +1316,31 @@ function buildTodayCoverage(rows) {
     });
     return n;
   };
+  // ★ [VOL-COVERAGE 2026-12-03 用户报障「昨天12月2日没获取到昨日成交量」]
+  //   12-02 的日志「竞价量 1 / 222、抢筹幅度 0」但完整性汇总仍打 ✅ —— 用户整天看不到
+  //   竞价量 / 昨日成交量 / 抢筹幅度。⇒ 这四列必须和竞价量比一样进覆盖率与汇总。
+  //   注意：volume=竞价量(万)、yest_volume=昨日成交量(万)，两者都来自上游 auc_vol；
+  //   auc_vol=0 时解析器会「留空不写 0」（见 parseNumcatToMetrics 的假 0 守卫）。
+  const countPositive = (f) => {
+    let n = 0;
+    list.forEach(m => {
+      if (!m) return;
+      const v = (m[f] === undefined || m[f] === null) ? '' : String(m[f]).trim();
+      if (v === '' || v === '0' || v === '0.00' || Number(v) === 0) return;
+      n++;
+    });
+    return n;
+  };
   return {
     total: list.length,
     ratioFilled: count('auc_vol_ratio'),
     umVolFilled: count('um_vol'),
     openBidFilled: count('open_bid_pct'),
-    volumeFilled: count('volume')
+    volumeFilled: count('volume'),
+    yestVolFilled: count('yest_volume'),
+    // 竞价量/昨日成交量用「>0」口径：0 就等同上游未结算（假 0 已被解析器留空，这里兜脏历史行）
+    volumePositive: countPositive('volume'),
+    yestVolPositive: countPositive('yest_volume')
   };
 }
 
@@ -1374,6 +1393,26 @@ function buildCompletenessSummary(today, missingDatesAfterNumcat, phantomDates, 
     } else if (ratioFilled / ratioTotal < 0.6) {
       summaryParts.push('⚠️ 今天竞价量比仅 ' + ratioFilled + '/' + ratioTotal + ' 只非空（<60%，上游可能是残响应）');
     }
+  }
+  // ⑦ [VOL-COVERAGE 2026-12-03 用户报障] 竞价量 / 昨日成交量 / 抢筹幅度 整片为空也必须 ❌。
+  //   12-02 现场：auc_vol 全为 0（上游未结算）⇒ 解析器留空不写；日志只有一句 ⚠️，
+  //   完整性汇总照样 ✅，用户整天看到「竞价量 / 昨日成交量」空白却不知道要补。
+  const volTotal = Number(x.todayVolumeTotal);
+  const volPositive = Number(x.todayVolumePositive);
+  if (isFinite(volTotal) && volTotal > 0 && isFinite(volPositive)) {
+    if (volPositive === 0) {
+      summaryParts.push('❌ 今天竞价量(volume，含昨日成交量) 0/' + volTotal +
+        ' 整列为空 —— 上游 auc_vol 未结算（假 0 已被留空）⇒ 9:26 ladder26 / 9:27 snapshot 会重抓；' +
+        '仍为空需手动 /fetch?point=morning 或点「获取当天竞价量」');
+    } else if (volPositive / volTotal < 0.3) {
+      summaryParts.push('⚠️ 今天竞价量仅 ' + volPositive + '/' + volTotal +
+        ' 只 >0（<30%，上游 auc_vol 可能未结算完；昨日成交量同步受影响）');
+    }
+  }
+  const obpTotal = Number(x.todayOpenBidTotal);
+  const obpFilled = Number(x.todayOpenBidFilled);
+  if (isFinite(obpTotal) && obpTotal > 0 && isFinite(obpFilled) && obpFilled === 0) {
+    summaryParts.push('⚠️ 今天抢筹幅度(open_bid_pct) 0/' + obpTotal + ' 整列为空（上游未就绪；9:26/9:27 会再抓）');
   }
   // ⑥ [COVERAGE 2026-11-28] 窗口只回 1 个交易日 —— 11-27 那份残响应的另一特征。
   const returnedDates = Number(x.numcatDatesReturned);
@@ -1545,7 +1584,8 @@ export async function runMorning(env) {
   const todayCov = buildTodayCoverage(metricsByDate[today]);
   logs.push('今天列覆盖率（' + todayCov.total + ' 行）: 竞价量比 ' + todayCov.ratioFilled +
     '｜未匹配量 ' + todayCov.umVolFilled + '｜抢筹幅度 ' + todayCov.openBidFilled +
-    '｜竞价量 ' + todayCov.volumeFilled);
+    '｜竞价量 ' + todayCov.volumeFilled + '（>0: ' + todayCov.volumePositive + '）' +
+    '｜昨日成交量 ' + todayCov.yestVolFilled + '（>0: ' + todayCov.yestVolPositive + '）');
   if (todayCov.total > 0 && todayCov.ratioFilled === 0) {
     logs.push('❌ 今天竞价量比整列为空（0/' + todayCov.total + '）⇒ 题材量比选股侧会报错、当天选不出票；' +
       '上游本次大概率是残响应（见下方 9:26/9:27 兜底与 P3 补漏日志）');
@@ -1620,6 +1660,11 @@ export async function runMorning(env) {
       // [COVERAGE 2026-11-28] 今天关键列的覆盖率 + 本次真正回了几个交易日
       todayRatioFilled: todayCov.ratioFilled,
       todayRatioTotal: todayCov.total,
+      // [VOL-COVERAGE 2026-12-03] 竞价量 / 昨日成交量 / 抢筹幅度 也必须进完整性汇总
+      todayVolumePositive: todayCov.volumePositive,
+      todayVolumeTotal: todayCov.total,
+      todayOpenBidFilled: todayCov.openBidFilled,
+      todayOpenBidTotal: todayCov.total,
       numcatDatesReturned: expectedDates.length - missingDatesAfterNumcat.length
     }
   );

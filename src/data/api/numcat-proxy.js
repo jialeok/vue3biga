@@ -8,8 +8,30 @@ import { _dbgLog } from '../debug-log.js';
 const NUMCAT_PROXY_URL = 'https://tonqfgeyxnnwicjopshn.supabase.co/functions/v1/numcat-proxy';
 
 
+// ★★ [QUOTA-MORNING-GUARD 2026-12-03 用户报障「早上额度就被用完」] ★★
+//   猫抓免费额度每天只有 10 次（北京时间 0 点重置），而云端 worker 9:25 早盘抓取
+//   必须占用其中 2 次（daily_auc + daily）。此前网页端（题材量比看板的区间涨幅自愈、
+//   龙头历史回填等）会在 0:00–9:25 之间悄悄把额度花光，9:25 worker 一调就 403，
+//   整天的竞价量 / 昨日成交量 / 竞价量比 / 抢筹幅度全空 —— 用户看到的现象。
+//   ⇒ 9:26 前，【自动】猫抓请求一律拒绝（明确报错，不静默）；用户手动点的按钮
+//   传 `{ force: true }` 放行（用户知情、且会看到额度提示）。
+const QUOTA_RESERVE_UNTIL_MIN = 9 * 60 + 26;
+function _bjMinutesNow() {
+    const now = new Date();
+    const bj = new Date(now.getTime() + 8 * 3600 * 1000);
+    return bj.getUTCHours() * 60 + bj.getUTCMinutes();
+}
+function _isQuotaReservedNow() {
+    return _bjMinutesNow() < QUOTA_RESERVE_UNTIL_MIN;
+}
+
 // 调用猫抓 numcat-proxy（POST），返回 data 字段
-export async function numcatApiPost(apiname, fields, params, pathOverride) {
+// opts.force=true ⇒ 用户手动触发，跳过「9:26 前额度保留」保护
+export async function numcatApiPost(apiname, fields, params, pathOverride, opts) {
+    if (!(opts && opts.force === true) && _isQuotaReservedNow()) {
+        throw new Error('猫抓额度保留中：9:25 云端早盘抓取优先使用猫抓额度（每天仅 10 次），' +
+            '9:26 后自动恢复。若要现在手动抓取，请点页面上的手动按钮（会消耗额度）。');
+    }
     const body = { apiname: apiname, fields: fields, params: params || {} };
     if (pathOverride) body.path = pathOverride;
     let resp;

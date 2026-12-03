@@ -73,6 +73,33 @@ describe('9:25 组B 诊断的跨函数契约（防 ReferenceError 整轮崩）',
 //   ② 覆盖率（今天有行但量比 0 只）必须是 ❌ 判据，不能只打日志；
 //   ③ 覆盖率要进 result ⇒ 由 index.js 写进 bidding_fetch_log.detail。
 // ============================================================================
+// ============================================================================
+// [VOL-COVERAGE 2026-12-03 用户报障「昨天12月2日没获取到昨日成交量」]
+// 现场：12-02 日志「竞价量 1/222、抢筹幅度 0」，但完整性汇总仍 ✅；
+//   9:26 ladder 又以「竞价量比齐全」⇒ 0 请求，整天补不回来。
+// 契约：
+//   ① 覆盖率必须同时统计 竞价量(volume>0) / 昨日成交量(yest_volume>0)；
+//   ② 竞价量整列为空 ⇒ 完整性汇总 ❌（不能只打 ⚠️ 一行）；
+//   ③ 覆盖率要进 result（bidding_fetch_log 可见）。
+// ============================================================================
+describe('[VOL-COVERAGE 2026-12-03] 竞价量/昨日成交量 空列必须 ❌', () => {
+  it('① 覆盖率同时统计 volume / yest_volume 的 >0 行数', () => {
+    expect(SRC).toContain('volumePositive');
+    expect(SRC).toContain('yestVolPositive');
+    expect(SRC).toContain("countPositive('volume')");
+    expect(SRC).toContain("countPositive('yest_volume')");
+  });
+
+  it('② 竞价量整列为空 ⇒ 完整性汇总 ❌', () => {
+    expect(SRC).toContain('❌ 今天竞价量(volume，含昨日成交量)');
+  });
+
+  it('③ 覆盖率写进 result', () => {
+    expect(RUN_MORNING).toContain('todayVolumePositive: todayCov.volumePositive');
+    expect(RUN_MORNING).toContain('todayOpenBidFilled: todayCov.openBidFilled');
+  });
+});
+
 describe('[NARROW-RETRY 2026-11-28] 残响应不许抹掉量比整列', () => {
   it('① 重试必须走 mergeNumcatData 列级并集（⛔ 不许整体替换）', () => {
     expect(SRC).toContain('export function mergeNumcatData');

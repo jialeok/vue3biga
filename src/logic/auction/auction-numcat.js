@@ -114,7 +114,8 @@ export async function fetchFiveDaysAuctionFromNumcat(btn) {
         const params = { symbols: symbols, startdate: startYMD, enddate: endYMD };
         setApiStatus('numcatApiStatus', '正在请求猫抓接口（' + allCodesSet.size + ' 只股票，连抓' + dates.length + '天，竞价量+昨成交量+涨幅）...', true);
         const fields = 'symbol,name,tradedate,auc_vol,auc_to_pre_vol_pct,auc_pct_chg';
-        const result = await numcatApiPost('daily_auc', fields, params);
+        // ★ [QUOTA-MORNING-GUARD 2026-12-03] 用户手动按钮 ⇒ force，跳过 9:26 前的额度保留
+        const result = await numcatApiPost('daily_auc', fields, params, null, { force: true });
         const fieldList = result.fields || [];
         const items = result.items || [];
         const symbolIdx = fieldList.indexOf('symbol');
@@ -155,7 +156,7 @@ export async function fetchFiveDaysAuctionFromNumcat(btn) {
             }
             aucByDate[tradedate][code] = entry;
         });
-        const dailyResult = await numcatApiPost('daily', 'symbol,tradedate,pct_chg', params);
+        const dailyResult = await numcatApiPost('daily', 'symbol,tradedate,pct_chg', params, null, { force: true });
         const dailyFieldList = dailyResult.fields || [];
         const dailyItems = dailyResult.items || [];
         const dSymbolIdx = dailyFieldList.indexOf('symbol');
@@ -318,7 +319,9 @@ export async function fillTopicsFromNumcat(btn) {
         // 传非交易日会返回"未找到选股数据"）
         const data = await numcatApiPost('screening',
             'symbol,theme_names_kpl',
-            { symbols: codes.join(',') }
+            { symbols: codes.join(',') },
+            null,
+            { force: true }   // ★ [QUOTA-MORNING-GUARD 2026-12-03] 用户手动按钮
         );
 
         const fields = data.fields || [];
@@ -453,7 +456,8 @@ export async function fetchMonitorWarningFromNumcat(btn) {
                 startdate: startdate,
                 enddate: enddate
             },
-            '/reference-proxy/stock/point-monitor'
+            '/reference-proxy/stock/point-monitor',
+            { force: true }   // ★ [QUOTA-MORNING-GUARD 2026-12-03] 用户手动按钮
         );
 
         const fields = data.fields || [];
@@ -629,7 +633,8 @@ export async function fetchAuctionFromNumcat(btn, opts) {
         setApiStatus('numcatApiStatus', '正在请求猫抓接口（' + allCodesSet.size + ' 只股票，' + dayCountText + todayFieldHint + '）...', true);
 
         const fields = 'symbol,name,tradedate,auc_vol,auc_pct_chg';
-        const result = await numcatApiPost('daily_auc', fields, params);
+        // ★ [QUOTA-MORNING-GUARD 2026-12-03] 用户手动按钮
+        const result = await numcatApiPost('daily_auc', fields, params, null, { force: true });
 
         // 解析返回数据
         // result.fields: ['symbol','name','tradedate','auc_vol','auc_pct_chg']

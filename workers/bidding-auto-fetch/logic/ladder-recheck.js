@@ -84,6 +84,15 @@ function hasValue(v) {
   return v !== null && v !== undefined && String(v).trim() !== '';
 }
 
+// ★ [VOL-HEAL 2026-12-03 用户报障「12-02 没获取到昨日成交量」]
+//   volume(竞价量)/yest_volume(昨日成交量) 的 0 与空等价：都代表上游 auc_vol 未结算。
+//   ⛔ 不能把「有 0」当成「已补齐」，否则 9:26/9:27 的兜底会 0 请求，白白错过重抓窗口。
+function isZeroish(v) {
+  if (v === null || v === undefined || String(v).trim() === '') return true;
+  const n = Number(v);
+  return isFinite(n) && n === 0;
+}
+
 /**
  * 纯函数：算出这一趟需要猫抓补哪些票。
  *   · 库里今天连行都没有 ⇒ 需要写【整行】；
@@ -113,7 +122,10 @@ export function pickNumcatTargets(ladder, metricsRows, opts) {
     if (!name || !/^\d{6}$/.test(code) || seenCode.has(code)) return;
     const m = existing !== undefined ? existing : byName.get(name);
     checked++;
-    if (m && hasValue(m.auc_vol_ratio)) return;      // 已有量比 ⇒ 完全不碰（幂等）
+    // ★ [VOL-HEAL 2026-12-03] 旧判据「已有量比 ⇒ 不碰」会把「量比齐全但竞价量/昨日成交量
+    //   整片为空」的残状态当成已补齐（12-02 现场：量比 222/222、竞价量 1/222）。
+    //   ⇒ 只有「量比 + 竞价量>0 + 昨日成交量>0」三者都有值，才算齐全；缺任一就重抓 1 次。
+    if (m && hasValue(m.auc_vol_ratio) && !isZeroish(m.volume) && !isZeroish(m.yest_volume)) return;
     seenCode.add(code);
     symbols.push(code);
     if (!m) fullRows.push({ name: name, code: code });
@@ -183,7 +195,13 @@ export function buildAucMetricsWriteRows(parsedToday, today, nowIso, targets) {
   });
   (targets.ratioOnly || []).forEach(function (t) {
     const m = byName.get(t.name);
-    if (!m || !hasValue(m.auc_vol_ratio)) return;
+    // ★ [VOL-HEAL 2026-12-03] 目标也可能是「量比有、竞价量/昨日成交量缺」的行：
+    //   这时上游返回的 auc_vol 必须能写进去，否则重抓一趟还是不修。三列任一新值即可写行。
+    if (!m) return;
+    const gotRatio = hasValue(m.auc_vol_ratio);
+    // ⛔ 猫抓没回量比 ⇒ 一行都不写（旧口径保留：⛔ 不拿同花顺顶替、不写残行）；
+    //   12-02 的 VOL-HEAL 场景是「量比有、竞价量缺」⇒ gotRatio=true 仍可写。
+    if (!gotRatio) return;
     // ★ [FULLFIELDS 2026-11-19] 旧实现只带 auc_vol_ratio 一列 ⇒ 11-19 事故里已有行的
     //   yest_volume / change_pct 全空却永远补不上（昨成交量列 / 当天涨幅列整天空白）。
     //   现改为「量比 + 该行【当前为空】的 FULL_FIELDS 字段」：
@@ -197,17 +215,25 @@ export function buildAucMetricsWriteRows(parsedToday, today, nowIso, targets) {
       date: today,
       stock: t.name,
       scope: 'auction',
-      auc_vol_ratio: m.auc_vol_ratio,
       updated_at: nowIso,
       updated_by: 'auto-fetch-worker',
     };
+    // ★ [VOL-HEAL 2026-12-03] 量比有值才带（上游残响应时可能缺这列，⛔ 不写 undefined）
+    if (gotRatio) row.auc_vol_ratio = m.auc_vol_ratio;
     // ⛔ 没有 existing（拿不到行内现状）⇒ 绝不敢写其它字段：只能补量比一列
     //    （merge-duplicates 是 SET col=EXCLUDED.col，盲写会把 worker 已写好的值抹掉，§11）。
     if (existing) {
       FULL_FIELDS.forEach(function (k) {
-        if (k === 'auc_vol_ratio') return;               // 上面已带
-        if (hasValue(existing[k])) return;               // 行内已有值 ⇒ 绝不覆盖（§11）
-        if (hasValue(m[k])) row[k] = m[k];               // 猫抓确实给了值才带（空值不写库）
+        if (k === 'auc_vol_ratio') return;               // 上面已处理
+        // ★ [VOL-HEAL 2026-12-03] volume / yest_volume 的旧 0 视作空：
+        //   12-02 就是「有行、有量比、竞价量留空/0」的残状态，必须允许用本次真值覆盖 0。
+        const zeroable = (k === 'volume' || k === 'yest_volume');
+        if (zeroable) {
+          if (!isZeroish(existing[k])) return;           // 已有 >0 真值 ⇒ 绝不覆盖（§11）
+        } else if (hasValue(existing[k])) return;        // 其它字段：已有值 ⇒ 绝不覆盖（§11）
+        if (!hasValue(m[k])) return;                     // 猫抓没给值 ⇒ 不写空
+        if (zeroable && isZeroish(m[k])) return;         // 猫抓还是 0 ⇒ 不拿 0 覆盖（假 0 守卫）
+        row[k] = m[k];
       });
     }
     rows.push(row);
@@ -256,7 +282,7 @@ export async function fillAucFromNumcat(env, today, ladder, logs) {
     // ★ [WL-CANDIDATES 2026-11-19] 日志必须如实区分「真齐全」与「根本没候选」——
     //   11-19 的「量比齐全」就是一条掩盖了空转的假话（§10）。
     out.skipped = targets.checked > 0
-      ? '当日 ' + targets.checked + ' 只候选竞价量比齐全 → 0 次猫抓请求'
+      ? '当日 ' + targets.checked + ' 只候选「竞价量比 + 竞价量 + 昨日成交量」齐全 → 0 次猫抓请求'
       : '当日无带 6 位 code 的候选（metrics 行与正式名单均为空）→ 0 次猫抓请求';
     logs.push('[ladder26] ✅ ' + out.skipped);
     return out;
