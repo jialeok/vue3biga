@@ -448,20 +448,42 @@ export function getTodayGroupList(dataSource='auction', date) {
     // → has() 恒 false → 只剩 obsAutoAdded 行 → 通常为空数组 → 早盘竞价看板/题材分组页整块空白。
     // 降级口径与同模块 _getAuctionFormalRowsForDate（watchlist-and-metrics.js:74）完全一致：
     // 退化为「原始列表（仅剔除无名行）」，宁可显示影子行也不静默清空。
-    const watchlistSet = _getAuctionWatchlistSet(currentDate);
+    let watchlistSet = _getAuctionWatchlistSet(currentDate);
     const _indexReadyRaw = _isAuctionWatchlistIndexReady(currentDate);
-    // ★★ [INDEX-EMPTY-FALLBACK 2026-12-03 用户报障「第一页空、第二页有票」] ★★
-    //   `_isAuctionWatchlistIndexReady` 只判「key 是否存在」，空集也算就绪。
-    //   手机网络下 30 天窗口可能只拉到早期日期（或空日分支写入空集）⇒ 索引「已就绪但为空」
-    //   ⇒ 下面按名单过滤会把当日所有行（含影子行）全部过滤掉 ⇒ 第一页整块空白，
-    //   而第二页走 market_metrics 仍有票 ⇒ 双页不一致。
-    //   ⇒ 索引为空集且当日【确实有行】时，视同「未就绪」走 §10 退化（返回原始列表，不静默清空），
-    //     同时由首屏自愈补拉单日名单，下次刷新即恢复「正式成员 / 常规组」正确口径。
+    // ★★ [INDEX-DERIVE 2026-12-04 用户报障「第一页常规组一直不显示」根治] ★★
+    //   旧行为（[INDEX-EMPTY-FALLBACK 2026-12-03]）：索引「就绪但空集」时退化成「不过滤」。
+    //   问题是：① 每次渲染都退化，口径始终不是「正式成员」；② 退化列表混进影子行，
+    //   常规组数量虚增；③ 只要索引一直空着，用户就只能靠「刷新后恰好重新拉到名单」恢复。
+    //
+    //   根因：auction_watchlist 的**行**已经到了内存，但正式成员**索引**因为某次拉取
+    //   只成功了一半（名单查询失败 / 空日分支先写了空集），两者长期不一致 —— 于是
+    //   「观察组/龙头组（按 obs 行算）有、常规组（按索引算）整个没有」。
+    //
+    //   真正符合 §6/§10 的修法：**用已到内存的行反推正式成员索引并就地写入**（幂等自愈），
+    //   正式成员 = 非影子行( shadowRow!==true ) 且 非观察组继承行( obsAutoAdded!==true )。
+    //   不新增任何请求，不依赖刷新；下一次渲染起就恢复正确口径。
+    let _indexDerived = false;
+    if (_indexReadyRaw && watchlistSet.size === 0 && list.length > 0) {
+        const _derivedNames = [];
+        list.forEach(function(r) {
+            if (!r || !r.stock) return;
+            if (r.shadowRow === true) return;       // market_metrics 影子行不是正式成员
+            if (r.obsAutoAdded === true) return;    // 观察组继承行不计入正式索引
+            _derivedNames.push(String(r.stock).trim());
+        });
+        if (_derivedNames.length > 0) {
+            _setAuctionWatchlistForDate(currentDate, _derivedNames);
+            watchlistSet = _getAuctionWatchlistSet(currentDate);
+            _indexDerived = true;
+            _dbgLog('[AUCTION-GUARD] getTodayGroupList(' + dataSource + ') date=' + currentDate +
+                ' 索引「就绪但空集」→ 按内存行重建正式成员索引 ' + _derivedNames.length + ' 只（自愈，常规组恢复）');
+        }
+    }
     const _indexEmptyButHasRows = _indexReadyRaw && watchlistSet.size === 0 && list.length > 0;
-    const indexReady = _indexReadyRaw && !_indexEmptyButHasRows;
+    const indexReady = (_indexReadyRaw && !_indexEmptyButHasRows) || _indexDerived;
     if (_indexEmptyButHasRows) {
         _dbgLog('[AUCTION-GUARD] getTodayGroupList(' + dataSource + ') date=' + currentDate +
-            ' 正式成员索引「就绪但空集」→ §10 退化返回原始列表 ' + list.length + ' 行（等待单日名单自愈）');
+            ' 正式成员索引「就绪但空集」且无可反推的正式行 → §10 退化返回原始列表 ' + list.length + ' 行');
     }
     if (!indexReady && list.length > 0) {
         _dbgLog('[AUCTION-GUARD] getTodayGroupList(' + dataSource + ') date=' + currentDate +

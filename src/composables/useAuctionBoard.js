@@ -2356,6 +2356,21 @@ export function useAuctionBoard() {
     const seq = ++_renderPrepSeq;
     try {
       await ensureAuctionDateDataLoaded(d);
+      // ★ [PREV-DAY 2026-12-04 用户报障「历史日期的龙头组 / 观察组加载很慢或不出」] ★
+      //   观察组 = 前一交易日的「竞昨高光全集」逐字继承（row-groups/obs-group.js →
+      //   getJingYestHighlightSetForDate(prevDate)），龙头组名册同理按【展示日 D-1】评选 ——
+      //   两者都只从内存读。旧逻辑切到历史日期时只补当天，前一日若在 30 天窗口外就是空的
+      //   ⇒ 这两块永远算不出来（看着像"加载慢"，其实是缺继承源）。
+      //   ensure 幂等 + 单飞：前一日已在内存时 0 请求（§32）。
+      try {
+        const prev = getPreviousTradingDay(d);
+        if (prev && prev !== d) {
+          const prevRows = getAuctionData()[prev];
+          if (!Array.isArray(prevRows)) await ensureAuctionDateDataLoaded(prev);
+        }
+      } catch (e) {
+        _dbgLog('[DATE-SWITCH] 前一日继承源补拉失败（观察组/龙头组可能缺行）: ' + (e && e.message || e));
+      }
     } catch (e) {
       console.warn('[DATE-SWITCH] 名单补拉失败（页面仍按现有内存渲染）' +
         (reason ? '｜' + reason : '') + ': ' + (e && e.message || e));

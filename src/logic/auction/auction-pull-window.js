@@ -15,7 +15,8 @@
 //
 // 【§11 删除安全声明】本模块只影响「读」的范围。所有写路径都是按日期的 patch/upsert，
 // 因此「内存里没有某天」绝不会导致云端那天的行被删除。
-import { pullAuctionMarketDataForDate } from '../../data/watchlist-and-metrics.js';
+import { pullAuctionMarketDataForDate, _isAuctionWatchlistIndexReady } from '../../data/watchlist-and-metrics.js';
+import { pullAuctionFromTable } from '../../data/auction-data.js';
 import { state } from '../app-state.js';
 import { _emit } from '../../stores/eventBus.js';
 import { _dbgLog } from '../../data/debug-log.js';
@@ -54,6 +55,13 @@ export function getAuctionRecentSinceDate() {
     return local.toISOString().slice(0, 10);
 }
 
+/** [POOL-RANGE 2026-12-04] 日期 +1 天（YYYY-MM-DD），把「闭区间最后一天」转成 range 的 until 开区间 */
+function _shiftOneDay(dateStr) {
+    const t = new Date(String(dateStr) + 'T00:00:00Z');
+    t.setUTCDate(t.getUTCDate() + 1);
+    return t.toISOString().slice(0, 10);
+}
+
 // ===== 老日期按天补拉（用户切到窗口外日期时的兜底）=====
 const _inflightDates = new Set();
 const _loadedOnce = new Set();
@@ -80,9 +88,20 @@ export async function ensureAuctionDateDataLoaded(date) {
     //   空数组只有经过一次真实云端确认后才记为已加载，避免真·空日天天重复请求。
     const cached = state._auctionMemCache && state._auctionMemCache[date];
     if (Array.isArray(cached)) {
-        if (cached.length > 0 || _emptyConfirmed.has(date)) {
+        // ★ [INDEX-CONSISTENCY 2026-12-04] 「有行」≠「可用」：正式成员索引从未就绪 ⇒ 那次拉取
+        //   只成功了一半（watchlist 查询失败 / 只写进 metrics 影子行）。继续短路会让这一天的
+        //   常规组永远空着（用户报「刷新也没用」）。例外：云端确认过的真·空日照旧短路。
+        const _formalIndexReady = _isAuctionWatchlistIndexReady(date);
+        if (cached.length > 0 && _formalIndexReady) {
             _loadedOnce.add(date);
             return false;
+        }
+        if (_emptyConfirmed.has(date)) {
+            _loadedOnce.add(date);
+            return false;
+        }
+        if (cached.length > 0) {
+            _dbgLog('[AUCTION-DATE-LOADER] date=' + date + ' 有内存行但正式索引未就绪 ⇒ 重新补拉（不静默当已加载）');
         }
     }
     if (_inflightDates.has(date)) return false;
@@ -139,10 +158,40 @@ export async function ensureAuctionDatesLoaded(dates, opts) {
         uniq.push(d);
     }
     // 已在内存的日期直接跳过（0 请求）；_loadedOnce 只对「内存里确实没有数组」的日期记账
+    // ★ [INDEX-CONSISTENCY 2026-12-04] 有数组但正式成员索引未就绪也算「缺」：候选池要的是
+    //   正式名单，半截数据（只有 metrics 影子行）会直接让 20/30 日补位算成 0。
     const miss = uniq.filter(function (d) {
-        return !(state._auctionMemCache && Array.isArray(state._auctionMemCache[d]));
+        if (!(state._auctionMemCache && Array.isArray(state._auctionMemCache[d]))) return true;
+        return !_isAuctionWatchlistIndexReady(d);
     });
     if (miss.length === 0) return { asked: 0, loaded: 0, notLoaded: 0 };
+
+    // ★★ [POOL-RANGE 2026-12-04 用户报障「历史日期的 20日补 / 30日补加载很慢」] ★★
+    //   旧实现逐天 ensureAuctionDateDataLoaded：每天 watchlist + metrics + hot = 最多 90 条请求，
+    //   手机弱网下就是「一块一块慢慢挤出来」。候选池只要这些天的名单 ⇒ 一次【区间读】，
+    //   请求数从 O(天数) 降到 O(页数)（§32）。
+    if (miss.length >= 3) {
+        const sorted = miss.slice().sort();
+        const since = sorted[0];
+        const until = _shiftOneDay(sorted[sorted.length - 1]);
+        try {
+            await pullAuctionFromTable({ sinceDate: since, untilDate: until, concurrency: 2 });
+        } catch (e) {
+            _dbgLog('[POOL-WINDOW-LOAD] ' + (o.label || '') + ' 区间补拉失败 ' + since + '~' + until +
+                ': ' + (e && e.message || e));
+        }
+        // 本会话对这些日期只尝试一次（失败也记账，§32 不在每次渲染重打一轮）
+        sorted.forEach(function (d) { _poolTried.add(d); });
+        const loadedRange = miss.filter(function (d) {
+            return state._auctionMemCache && Array.isArray(state._auctionMemCache[d]) &&
+                _isAuctionWatchlistIndexReady(d);
+        }).length;
+        const notLoadedRange = miss.length - loadedRange;
+        _dbgLog('[POOL-WINDOW-LOAD] ' + (o.label || '') + ' 缺 ' + miss.length + ' 天 ⇒ 区间读 ' +
+            since + '~' + until + '，就绪 ' + loadedRange + ' 天' +
+            (notLoadedRange > 0 ? '，无数据/未就绪 ' + notLoadedRange + ' 天' : ''));
+        return { asked: miss.length, loaded: loadedRange, notLoaded: notLoadedRange };
+    }
     const conc = Math.max(1, Math.min(6, Number(o.concurrency) || 4));
     let loaded = 0;
     let cursor = 0;

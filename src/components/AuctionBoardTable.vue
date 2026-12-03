@@ -6,7 +6,7 @@
   保证行布局、列（竞价量 / 昨成交量 / 占比）、展开收起、四要素面板在三种分组下完全一致。
   本组件只决定「每个区块有哪些 item、区块之间怎么分隔」。
 
-  <!-- 【REMOVED 2026-12-03】原 [YIZI-SUP 2026-09-20]「补竞价一字」（把竞价一字看板的一字股按题材
+  【REMOVED 2026-12-03】原 [YIZI-SUP 2026-09-20]「补竞价一字」（把竞价一字看板的一字股按题材
        融入常规组题材组内）已随【竞价一字看板】整体下线：组件、组合式、Logic（logic/auction/
        yizi-supplement.js / yizi-topic-order.js）、Data（data/auction-yizi.js）、Edge Function
        （auction-yizi-fetch）一并真删。删后本组件的渲染序列回到「观察组 → 龙头组 → 常规组」原样。
@@ -155,6 +155,17 @@
     >
       常规组<span class="auction-group-count">{{ rowClassCounts.regular }} 只</span>
       <span class="auction-group-hint">9:25 正式名单里、未进入上面各组的行</span>
+    </div>
+    <!-- ★ [REGULAR-EMPTY-HINT 2026-12-04 用户报障「常规组整个不显示，像坏了」] ★
+         分块模式下常规组为 0 时旧模板【什么都不渲染】：用户只看到观察组/龙头组，无法区分
+         「当天 9:25 名单还没生成」和「加载失败」（§10：别把"没有"伪装成"没发生"）。
+         这里显式给出 0 只 + 原因；9:25 数据一到、正式成员索引重建后自动变回正常列表。 -->
+    <div
+      v-else-if="rowClassCounts.split"
+      class="auction-group-label auction-regular-group-label auction-regular-empty"
+    >
+      常规组<span class="auction-group-count">0 只</span>
+      <span class="auction-group-hint">当日 9:25 正式名单尚未生成（自动抓取后出现）</span>
     </div>
     <template
       v-for="(item, idx) in filteredRegularItems"
