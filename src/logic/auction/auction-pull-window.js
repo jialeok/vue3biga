@@ -57,6 +57,9 @@ export function getAuctionRecentSinceDate() {
 // ===== 老日期按天补拉（用户切到窗口外日期时的兜底）=====
 const _inflightDates = new Set();
 const _loadedOnce = new Set();
+/** ★ [EMPTY-RETRY 2026-12-03] 已经向云端确认过「这一天确实 0 行」的日期。
+ *  只有确认过的空数组才算「已加载」；未确认的空数组可能是读失败被写的空壳，必须允许重试（§10）。 */
+const _emptyConfirmed = new Set();
 /** [POOL-WINDOW-LOAD] 候选池窗口里「已经尝试补拉过」的日期（⛔ 失败也记账，避免重复请求） */
 const _poolTried = new Set();
 /** [POOL-WINDOW-LOAD] 正在补拉的日期 -> Promise（并发调用共享同一次请求，§32） */
@@ -71,15 +74,24 @@ const _poolInflight = new Map();
 export async function ensureAuctionDateDataLoaded(date) {
     if (!date) return false;
     if (_loadedOnce.has(date)) return false;
-    // 内存已有数组（哪怕是空数组也说明这一天云端确实没有数据，不再重复请求）
-    if (state._auctionMemCache && Array.isArray(state._auctionMemCache[date])) {
-        _loadedOnce.add(date);
-        return false;
+    // ★★ [EMPTY-RETRY 2026-12-03] 原注释「空数组也说明云端确实没有数据」是错的：
+    //   读失败被写成空壳时，这个判断会让该日**永远**不再补拉 ⇒ 用户切到那天只见注入壳行、
+    //   常规组整块消失（§10「读取失败 ≠ 空数据」）。改为：非空数组才算已加载；
+    //   空数组只有经过一次真实云端确认后才记为已加载，避免真·空日天天重复请求。
+    const cached = state._auctionMemCache && state._auctionMemCache[date];
+    if (Array.isArray(cached)) {
+        if (cached.length > 0 || _emptyConfirmed.has(date)) {
+            _loadedOnce.add(date);
+            return false;
+        }
     }
     if (_inflightDates.has(date)) return false;
     _inflightDates.add(date);
     try {
         await pullAuctionMarketDataForDate(date);
+        // 拉完看结果：非空 = 正常；仍是空数组 = 云端确实 0 行（本次已真实确认过）。
+        const now = state._auctionMemCache && state._auctionMemCache[date];
+        if (Array.isArray(now) && now.length === 0) _emptyConfirmed.add(date);
         _loadedOnce.add(date);
         return true;
     } catch (e) {

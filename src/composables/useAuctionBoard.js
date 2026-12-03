@@ -33,6 +33,13 @@ import { getStockCode } from '../data/stock-code-map.js';
 import { isHighLimitBoard } from '../logic/auction/limit-up.js';
 import { pushStockTopicsToCloud } from '../data/stock-topics.js';
 import { prepareAuctionData } from '../logic/auction/view-helpers.js';
+// ★★ [DATE-SWITCH-PRELOAD 2026-12-03 用户报障「切到历史日期后常规组整块消失」] ★★
+//   切日期的 watcher 原来只做同步 prepareAuctionData + refresh：
+//   prepareAuctionData 只读内存 state._auctionMemCache[date]，而首屏只预拉最近 30 天，
+//   10-20 这类更早的日期内存里根本没有 ⇒ renderList 只剩龙头/观察/20日补的注入壳行
+//   ⇒ 常规组 0 行（用户截图正好 6+1+4=11 行，数据库里那天却是 77 行）。
+//   ⇒ 必须在渲染前先 ensure 该日名单已进内存。
+import { ensureAuctionDateDataLoaded } from '../logic/auction/auction-pull-window.js';
 // [TWO-MODES 2026-10-02 用户口径] 题材 / 一字两个 toggle 的排序口径词表（§6 唯一真相）
 import { TOPIC_ORDER_VOL_RATIO, TOPIC_ORDER_YIZI } from '../logic/auction/topic-sort.js';
 import { computeAuctionViewDataIncremental } from '../logic/auction/incremental-view.js';
@@ -2326,7 +2333,31 @@ export function useAuctionBoard() {
   }
 
   // A3-03：日期切换只用一个 watch 统一处理（清空展开/趋势缓存 + 准备数据 + 刷新），避免重复触发
-  watch(() => uiStore.currentDate, (v) => {
+  // ★★ [DATE-SWITCH-PRELOAD 2026-12-03] 原实现是纯同步：prepareAuctionData 只读内存，
+  //   窗口外历史日内存里根本没有当日名单 ⇒ 只剩注入壳行 ⇒ 常规组整块消失（§10 把「未加载」当空）。
+  //   现在先 await 补拉该日名单，再 prepare + refresh；并用序号防快速连续切日期的竞态。
+  let _dateSwitchSeq = 0;
+  // ★★ [DATE-SWITCH-PRELOAD 2026-12-03] prepareAuctionData 的三个入口统一走这里：
+  //   ① 日期 watcher；② onMounted；③ auction-refresh 事件。
+  //   任何入口只要跳过 ensure，窗口外历史日都会「先渲染空名单再等别处补数」——
+  //   用户看到的就是顶部还有分组壳行、常规组整块消失。ensure 自身幂等 + 单飞，不会重复请求（§32）。
+  let _renderPrepSeq = 0;
+  async function ensurePreparedForCurrentDate(reason) {
+    const d = uiStore.currentDate;
+    if (!d) return false;
+    const seq = ++_renderPrepSeq;
+    try {
+      await ensureAuctionDateDataLoaded(d);
+    } catch (e) {
+      console.warn('[DATE-SWITCH] 名单补拉失败（页面仍按现有内存渲染）' +
+        (reason ? '｜' + reason : '') + ': ' + (e && e.message || e));
+    }
+    if (seq !== _renderPrepSeq || uiStore.currentDate !== d) return false;
+    prepareAuctionData(d);
+    return true;
+  }
+  watch(() => uiStore.currentDate, async (v) => {
+    const seq = ++_dateSwitchSeq;
     expandedSet.value = new Set();
     trendHistory.value = {};
     trendPatchStore.value = {};   // [TREND-PATCH-STORE 2026-10-23] 补缺仓库与趋势缓存同生命周期
@@ -2334,7 +2365,11 @@ export function useAuctionBoard() {
     //   ⛔ 否则会把 A 日的编辑写进 B 日（同一股票名在两天都存在，按名字+日期定位才安全）。
     volumeNoteStock = '';
     volumeNoteRow = null;
-    if (v) prepareAuctionData(v);
+    if (v) {
+      const ok = await ensurePreparedForCurrentDate('切日期');
+      if (!ok || seq !== _dateSwitchSeq) return;   // 期间又切了日期/另一个入口已接管 ⇒ 丢弃这次旧结果
+    }
+    if (seq !== _dateSwitchSeq) return;
     refresh();
     // [VOL-COVER 2026-11-05] 切到当天时也检查一次（切回来往往就是因为"当天数据没补上"）
     ensureTodayVolumeFill('切日期');
@@ -2360,7 +2395,14 @@ export function useAuctionBoard() {
   );
 
   onMounted(() => {
-    if (uiStore.currentDate) prepareAuctionData(uiStore.currentDate);
+    const mountedDate = uiStore.currentDate;
+    if (mountedDate) {
+      // [DATE-SWITCH-PRELOAD] 挂载时若 currentDate 是历史日，先补名单再重绘一次；
+      //   ensure 是幂等的，30 天窗口内当天数据已经加载 ⇒ 0 请求。
+      ensurePreparedForCurrentDate('挂载').then((ok) => {
+        if (ok && uiStore.currentDate === mountedDate) refresh();
+      });
+    }
     refresh();
     loadCopiedStocks();
     // [VOL-COVER 2026-11-05] 竞价时段打开页面即检查一次「第一页竞价量」缺口
@@ -2430,8 +2472,13 @@ export function useAuctionBoard() {
     }
   }
 
-  function onAuctionRefresh() {
-    if (uiStore.currentDate) prepareAuctionData(uiStore.currentDate);
+  async function onAuctionRefresh() {
+    const d = uiStore.currentDate;
+    if (d) {
+      const ok = await ensurePreparedForCurrentDate('刷新事件');
+      // 期间切了日期：这次事件属于旧日期，绝不把旧名单画到新日期上。
+      if (!ok && uiStore.currentDate !== d) return;
+    }
     refresh();    // [SUSPEND 2026-10-13] 刷新事件顺带重判一次停牌：行数没变时上面的 watch 不会触发，
     // 但上游可能刚补出竞价终态（页面在 9:25 前打开的场景）→ 这里补一次
     // （suspend.js 内部有 3 分钟 TTL 节流 + 单飞，重复调用代价可控）。
