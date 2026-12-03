@@ -13,6 +13,8 @@ import { normalizeAucVolume } from './metrics-normalize.js';
 // ★★ [STALE-WATCHLIST 2026-11-20] 历史日期被一次性迁移灌进来的「陈旧名单行」全局过滤（§6 唯一实现）。
 //   ⛔ 不能只按某几个日期 / 某个 source 修：脏行横跨 100+ 天、4 个批次、4 种 source。
 import { filterStaleWatchlistRows } from '../logic/auction/stale-watchlist-row.js';
+// ★ [INDEX-EMPTY-GUARD] 名单读失败时索引落盘判据（纯函数，见该文件注释）
+import { resolveWatchlistIndexWrite } from './watchlist-index-guard.js';
 let _invalidateTopicCacheFn = null;
 export function _setInvalidateTopicCacheFn(fn) { _invalidateTopicCacheFn = fn; }
         // ============================================================
@@ -310,13 +312,24 @@ async function _pullAuctionFromTableImpl(opts) {
             }
 
             // 通过 guard API 按日期写入，保留未在云端返回的本地日期（日期隔离）
+            // ★ [INDEX-EMPTY-GUARD] 名单读失败时【只写指标行、不写空索引】：
+            //   否则 market_metrics 的 201 行全部 shadowRow=true + 空的已就绪索引
+            //   ⇒ getTodayGroupList 逐行过滤成 0 ⇒ 看板只剩注入壳行，且不会自愈。
+            const _watchlistReadOk = !watchlistError;
+            if (!_watchlistReadOk) {
+                _dbgLog('[AUCTION-GUARD] ⚠️ pullAuctionFromTable auction_watchlist 读取失败 → ' +
+                    '本次只写指标行，不写空正式成员索引（§10 读取失败 ≠ 空名单）');
+            }
             Object.keys(cloudByDate).forEach(function(d) {
                 const rows = Object.values(cloudByDate[d]);
                 setAuctionDateData(d, rows, 'pullAuctionFromTable');
-                // 方案2：覆盖该日期的正式成员索引（未在云端返回的日期保留原索引）
-                state._auctionWatchlistIndex[d] = newWatchlistIndex[d] || new Set();
+                // 方案2：只有名单真的读成功才覆盖索引；失败时保留旧索引 / 保持未就绪。
+                const _hadIndex = Object.prototype.hasOwnProperty.call(state._auctionWatchlistIndex, d);
+                const _decision = resolveWatchlistIndexWrite(_watchlistReadOk, _hadIndex, newWatchlistIndex[d]);
+                if (_decision.mode === 'replace') state._auctionWatchlistIndex[d] = _decision.set;
+                else if (_decision.mode === 'absent') delete state._auctionWatchlistIndex[d];
                 // 返回值只含正式成员行，供调用方做长度检查
-                const watchlistSet = state._auctionWatchlistIndex[d];
+                const watchlistSet = state._auctionWatchlistIndex[d] || new Set();
                 rows.forEach(function(r) {
                     if (r && r.stock && watchlistSet.has(r.stock.trim())) {
                         if (!result[d]) result[d] = [];

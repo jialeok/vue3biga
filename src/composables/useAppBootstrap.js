@@ -276,6 +276,17 @@ export function useAppBootstrap(loginRef) {
       _emit('bidding-refresh');
       _emit('board-refresh');
       _emit('jiwang-refresh');
+      // ★★ [INDEX-EMPTY-GUARD 2026-12-03] 首屏名单自愈：
+      //   30 天窗口的 auction_watchlist 在手机网络下可能分页失败（market_metrics 却成功）。
+      //   此时窗口拉取只写指标影子行、不写空索引（§10），这里用【单日小查询】补回正式名单索引，
+      //   恢复「正式成员 187 / 常规组 172」的正确口径，不再让用户整天停在降级列表。
+      const _bootDate = getCurrentDate();
+      if (_bootDate && !_isAuctionWatchlistIndexReady(_bootDate)) {
+        _dbgLog('[BOOT-SELFHEAL] 首屏名单索引未就绪，补拉单日 ' + _bootDate);
+        pullAuctionMarketDataForDate(_bootDate)
+          .then(function () { _emit('auction-refresh'); })
+          .catch(function (e) { _dbgLog('[BOOT-SELFHEAL] 补拉失败: ' + (e && e.message || e)); });
+      }
       // [MORNING-SYNC 2026-09-11] 早盘自愈：9:25 worker 写完当天数据要 3~5 分钟，
       // 页面若更早打开就只能靠这一层把数据补回来（不再需要手点「连抓五天」）。
       startMorningSync();
