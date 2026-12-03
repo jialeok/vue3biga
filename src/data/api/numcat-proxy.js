@@ -25,13 +25,50 @@ function _isQuotaReservedNow() {
     return _bjMinutesNow() < QUOTA_RESERVE_UNTIL_MIN;
 }
 
+// ★★ [QUOTA-AUDIT 2026-12-03 用户追问「具体是哪个项目花的额度」] ★★
+//   云端 worker 的猫抓调用都写 `bidding_fetch_log`，但网页端走 numcat-proxy 的调用
+//   此前【一点日志都没有】⇒ 额度被谁花掉查不到。这里补一条「谁在什么时候调了什么接口」
+//   的落库留痕（fire-and-forget，失败不影响主请求）：job='numcat-proxy-web'。
+//   次日对照 9:25 是否 403，即可点名具体调用方；若 0 条却仍被扣额度 ⇒ 是仓库外的项目共用 key。
+function _logNumcatWebCall(apiname, params, ok, code, message, force) {
+    try {
+        const now = new Date();
+        const bj = new Date(now.getTime() + 8 * 3600 * 1000);
+        const pad = n => String(n).padStart(2, '0');
+        const ymd = bj.getUTCFullYear() + '-' + pad(bj.getUTCMonth() + 1) + '-' + pad(bj.getUTCDate());
+        const hm = pad(bj.getUTCHours()) + ':' + pad(bj.getUTCMinutes());
+        const p = params || {};
+        const detail = {
+            apiname: apiname,
+            code: code,
+            message: String(message || '').slice(0, 160),
+            force: force === true,
+            symbols_count: p.symbols ? String(p.symbols).split(',').filter(Boolean).length : 0,
+            startdate: p.startdate || '',
+            enddate: p.enddate || '',
+            page: (typeof location !== 'undefined' && location.pathname) || ''
+        };
+        fetch('https://tonqfgeyxnnwicjopshn.supabase.co/rest/v1/bidding_fetch_log', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'apikey': SUPABASE_ANON_KEY,
+                'Authorization': 'Bearer ' + SUPABASE_ANON_KEY
+            },
+            body: JSON.stringify({ run_date: ymd, time_point: hm, job: 'numcat-proxy-web', ok: ok === true, detail: detail })
+        }).catch(function() {});
+    } catch (e) {}
+}
+
 // 调用猫抓 numcat-proxy（POST），返回 data 字段
 // opts.force=true ⇒ 用户手动触发，跳过「9:26 前额度保留」保护
 export async function numcatApiPost(apiname, fields, params, pathOverride, opts) {
     if (!(opts && opts.force === true) && _isQuotaReservedNow()) {
+        _logNumcatWebCall(apiname, params, false, 'quota-reserved', '9:26 前自动调用被拦（额度保留给云端 9:25）', false);
         throw new Error('猫抓额度保留中：9:25 云端早盘抓取优先使用猫抓额度（每天仅 10 次），' +
             '9:26 后自动恢复。若要现在手动抓取，请点页面上的手动按钮（会消耗额度）。');
     }
+    const _forceFlag = (opts && opts.force === true);
     const body = { apiname: apiname, fields: fields, params: params || {} };
     if (pathOverride) body.path = pathOverride;
     let resp;
@@ -51,6 +88,7 @@ export async function numcatApiPost(apiname, fields, params, pathOverride, opts)
     if (!resp.ok) {
         let errBody = '';
         try { errBody = await resp.text(); } catch (e) {}
+        _logNumcatWebCall(apiname, params, false, 'http-' + resp.status, errBody, _forceFlag);
         _dbgLog('[NUMCAT-HTTP-ERR] ' + apiname + ': HTTP ' + resp.status + ' ' + resp.statusText + ' body=' + errBody.slice(0, 200));
         if (resp.status === 404) {
             throw new Error('numcat-proxy Edge Function 未部署（HTTP 404）。请在 Supabase Dashboard 部署 numcat-proxy 并设置 NUMCAT_API_KEY');
@@ -73,6 +111,7 @@ export async function numcatApiPost(apiname, fields, params, pathOverride, opts)
         throw new Error('numcat-proxy 返回非 JSON 响应：' + rawBody.slice(0, 100));
     }
     if (data.code !== 200) {
+        _logNumcatWebCall(apiname, params, false, data.code, data.message, _forceFlag);
         // [FIX 2026-09-09] 猫抓免费额度每天仅 10 次，用尽后所有猫抓类按钮都会失败。
         // 此前只抛原始 message（"今日调用额度已用完"），用户无法判断是「代码坏了」还是「额度没了」，
         // 也不知道替代方案 → 这里补上可执行的处置建议。
@@ -82,5 +121,6 @@ export async function numcatApiPost(apiname, fields, params, pathOverride, opts)
         }
         throw new Error(data.message || ('numcat 接口错误 code=' + data.code));
     }
+    _logNumcatWebCall(apiname, params, true, 200, '', _forceFlag);
     return data.data;
 }
