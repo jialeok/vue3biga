@@ -15,7 +15,8 @@ import {
   RANGE20_TOTAL_DRAGON_TOP_N,
   TOTAL_DRAGON_LABELS,
   totalDragonLabel,
-  assignTotalDragonRanks
+  assignTotalDragonRanks,
+  assignTotalDragonRanksByPct
 } from './range20-top5-label.js';
 
 /** 造行：只带本模块要读的两个字段（别的字段与判定无关）；code 用于「只算主板」的板块判定 */
@@ -141,5 +142,28 @@ describe('assignTotalDragonRanks · 非主板不占名次', () => {
     expect(assignTotalDragonRanks(items)).toBe(2);
     expect(items[0].totalDragonLabel).toBe('总龙一');
     expect(items[1].totalDragonLabel).toBe('总龙二');
+  });
+});
+
+// ★ [TOP5-WITH-TOPIC 2026-12-04] 题材 + 20日涨幅：items 顺序 = 按题材分组，不是涨幅降序。
+//   名次必须按【数值】算，⛔ 不能按数组下标 —— 否则「总龙一」会发给第一个题材里的第一只。
+describe('assignTotalDragonRanksByPct（按数值排名，与渲染顺序解耦）', () => {
+  it('分组乱序 ⇒ 仍按 20日涨幅发名次；旧残留被显式清零', () => {
+    const items = [
+      { stock: 'A', rangePct20: 5, code: '600001', totalDragonRank: 5, totalDragonLabel: '总龙五' },
+      { stock: 'B', rangePct20: 30, code: '600002' },
+      { stock: 'C', rangePct20: 20, code: '600003' },
+      { stock: 'D', rangePct20: 99, code: '300001' },   // 创业板：不占名次
+      { stock: 'E', rangePct20: null, code: '600005' }  // 缺值：不占名次
+    ];
+    const n = assignTotalDragonRanksByPct(items, 5);
+    expect(n).toBe(3);
+    expect(items.map(x => x.totalDragonLabel)).toEqual(['总龙三', '总龙一', '总龙二', '', '']);
+    expect(items.map(x => x.totalDragonRank)).toEqual([3, 1, 2, 0, 0]);
+  });
+
+  it('空输入 / 全缺值 ⇒ 打标 0 只，不抛异常', () => {
+    expect(assignTotalDragonRanksByPct([], 5)).toBe(0);
+    expect(assignTotalDragonRanksByPct([{ stock: 'X', rangePct20: null, code: '600000' }], 5)).toBe(0);
   });
 });

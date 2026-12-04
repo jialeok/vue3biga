@@ -85,3 +85,50 @@ export function assignTotalDragonRanks(items, topN) {
   }
   return rank;
 }
+
+/**
+ * ★ [TOP5-WITH-TOPIC 2026-12-04 用户口径] 按【数值】给前 N 只打「总龙N」标。
+ *
+ * 与上面的按位置打标的区别（也是它存在的唯一理由）：
+ *   · 按位置版要求「items 的顺序已经 = 20日涨幅降序」—— 只有【单独开 20日涨幅】时成立；
+ *   · 题材 + 20日涨幅 时，items 的顺序是【按题材分组】的，下标 0..4 只是第一个题材的前五只，
+ *     再按位置打标就会把「总龙一」发给一个 20 日涨幅并不靠前的票（错的标签比没标签更糟，§10）。
+ *   ⇒ 本函数自己按 `rangePct20` 数值排名，与渲染顺序彻底解耦：板块分组 / 折叠 / 注入行都不影响名次。
+ *
+ * 纪律与按位置版完全一致：缺值跳过且不占名次、非主板不占名次、只标前 N、其余显式清零。
+ *
+ * @param {Array<{rangePct20:number|null, code?:string,
+ *                totalDragonRank?:number, totalDragonLabel?:string}>} items
+ * @param {number} [topN] 打标只数，缺省 5
+ * @returns {number} 实际打标只数
+ */
+export function assignTotalDragonRanksByPct(items, topN) {
+  const raw = (topN === null || topN === undefined) ? RANGE20_TOTAL_DRAGON_TOP_N : Number(topN);
+  const cap = (isFinite(raw) && raw > 0) ? Math.floor(raw) : RANGE20_TOTAL_DRAGON_TOP_N;
+  const list = items || [];
+  // ① 先显式清零（items 会经增量视图缓存复用，残留名次会串到别的模式，§11）
+  for (let i = 0; i < list.length; i++) {
+    const it = list[i];
+    if (it) { it.totalDragonRank = 0; it.totalDragonLabel = ''; }
+  }
+  // ② 收集候选：有值 + 主板（或板块未知）
+  const cand = [];
+  for (let i = 0; i < list.length; i++) {
+    const it = list[i];
+    if (!it) continue;
+    const v = it.rangePct20;
+    if (v === null || v === undefined || isNaN(v)) continue;      // §10 缺值不占名次
+    if (!isMainBoardRankEligible(it.code)) continue;               // 非主板不占名次
+    cand.push({ it: it, v: Number(v), i: i });
+  }
+  // ③ 数值降序；同值按原始顺序稳定
+  cand.sort(function(a, b) { return (b.v - a.v) || (a.i - b.i); });
+  // ④ 只发前 N 名
+  const n = Math.min(cap, cand.length);
+  for (let k = 0; k < n; k++) {
+    const rank = k + 1;
+    cand[k].it.totalDragonRank = rank;
+    cand[k].it.totalDragonLabel = totalDragonLabel(rank);
+  }
+  return n;
+}

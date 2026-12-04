@@ -82,10 +82,10 @@ import { getPrevSoldInheritedSet } from './inherited-sold.js';
 import { isSuspended } from './suspend.js';
 // [RANGE20-TOTAL-DRAGON 2026-10-20 用户口径] 「20日涨幅」toggle 专属显示层：前五标「总龙一…总龙五」。
 //   纯函数独立成模块（可单测），⛔ 与其它 toggle 的显示口径无关 —— 其它模式一律不标。
-import { assignTotalDragonRanks, RANGE20_TOTAL_DRAGON_TOP_N } from './range20-top5-label.js';
+import { assignTotalDragonRanksByPct, RANGE20_TOTAL_DRAGON_TOP_N } from './range20-top5-label.js';
 // ★ [MARKET-DRAGON 2026-11-18 用户口径] 「30日涨幅」toggle 专属的「市龙一…市龙五」名次
 //   （与上面「总龙N」同构，但口径是 30 个交易日窗口 —— 两套名次独立，详见该模块头注释）。
-import { assignMarketDragonRanks, MARKET_DRAGON_TOP_N } from './market-dragon-top5-label.js';
+import { assignMarketDragonRanksByPct, MARKET_DRAGON_TOP_N } from './market-dragon-top5-label.js';
 // [PRESENCE 2026-10-23 用户口径] 「涨幅前十 · 在列次数」标签（「5次在列」「首次在列」）：
 //   判定/文案全在 presence-label.js（纯函数、可单测），次数来自预计算表 auction_presence
 //   （Data 层 auction-presence.js，⛔ 本层不发请求，只同步读会话缓存）。
@@ -1341,8 +1341,14 @@ export function computeAuctionViewData(dataSource, sortStateOverride) {
   // ⚠️ 不叠加题材单独模式：那时列表已按题材分组，顺序不再是 20 日涨幅降序，
   //   此时打「总龙N」会把名次标错（§10 宁缺勿错：宁可没有标签，也不给错误的龙头名次）。
   // ==========================================================================
-  if (sortState.byRangePct20 && !topicOnlyMode) {
-    assignTotalDragonRanks(items, RANGE20_TOTAL_DRAGON_TOP_N);
+  // ★★ [TOP5-WITH-TOPIC 2026-12-04 用户口径] 「题材 + 20日涨幅」也要打总龙标，且必须按【数值】排名：
+  //   题材模式下 items 是「按题材分组」的顺序，下标 0..4 只是第一个题材的前五只，
+  //   按位置打标会把「总龙一」发给 20 日涨幅并不靠前的票（错标比不标更糟，§10）。
+  //   ⇒ 改用 assignTotalDragonRanksByPct：自己按 rangePct20 数值排名，与渲染顺序解耦；
+  //     缺值跳过不占名次、非主板不占名次、其余显式清零（与原纪律逐条一致）。
+  //   ⚠️ 不再加 `!topicOnlyMode` 闸门 —— 那正是「题材+20日时总龙标签消失」的原因。
+  if (sortState.byRangePct20) {
+    assignTotalDragonRanksByPct(items, RANGE20_TOTAL_DRAGON_TOP_N);
   }
 
   // ==========================================================================
@@ -1362,8 +1368,10 @@ export function computeAuctionViewData(dataSource, sortStateOverride) {
   //   ⇒ 用户要求的「其它 toggle 保留原样、其它票不标」是结构性保证，不靠模板再判一次。
   // ⚠️ 题材单独模式下顺序是「按题材分组」而非涨幅降序 ⇒ 不打标（§10 宁可没有标签，也不给错名次）。
   // ==========================================================================
-  if (sortState.byRangePct30 && !topicOnlyMode) {
-    assignMarketDragonRanks(items, MARKET_DRAGON_TOP_N);
+  // ★★ [TOP5-WITH-TOPIC 2026-12-04 用户口径] 与总龙同款：题材 + 30日涨幅 时也打市龙标，
+  //   按 rangePct30【数值】排名（理由同上：分组后的下标 0..4 已不是全列表前五）。
+  if (sortState.byRangePct30) {
+    assignMarketDragonRanksByPct(items, MARKET_DRAGON_TOP_N);
   }
 
   // ==========================================================================

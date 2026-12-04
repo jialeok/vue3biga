@@ -278,3 +278,27 @@ describe('buildTopicSizeMap（题材 → 当日股票数）', () => {
     expect(buildTopicSizeMap(new Map()).size).toBe(0);
   });
 });
+
+// ★ [TOPIC+RANGE 2026-12-04 用户口径] 题材 + 20日/30日：组内必须保持「传入顺序」
+//   （view-helpers 传进来的 renderOrder 已按该涨幅全局降序），组间仍按题材口径。
+//   这条锁住用户要的「题材分类不变，组内按 20日/30日 由高到低」。
+describe('sortByTopicGroups 叠加主排序（题材 + 涨幅）', () => {
+  it('组内保持传入顺序（= 20日涨幅降序），组间仍按题材组排序', () => {
+    const list = [
+      { stock: '甲1' }, { stock: '甲2' }, { stock: '甲3' },
+      { stock: '乙1' }, { stock: '乙2' }
+    ];
+    const topicOf = { 甲1: '电子', 甲2: '电子', 甲3: '电子', 乙1: '电力', 乙2: '电力' };
+    // 传入顺序 = 20日涨幅降序：乙1 > 甲2 > 甲1 > 乙2 > 甲3
+    const order = [3, 1, 0, 4, 2];
+    const out = sortByTopicGroups(
+      order, list, () => 0,
+      (i) => topicOf[list[i].stock],
+      null,           // rankFn = null（叠加主排序时 view-helpers 就是这么传的）
+      null,           // yiZiOf
+      () => true      // countableOf
+    );
+    // 组间：电子(3 只) > 电力(2 只)；组内保持 20日 顺序
+    expect(out.map(i => list[i].stock)).toEqual(['甲2', '甲1', '甲3', '乙1', '乙2']);
+  });
+});

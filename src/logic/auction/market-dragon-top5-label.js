@@ -95,3 +95,44 @@ export function assignMarketDragonRanks(items, topN) {
   }
   return rank;
 }
+
+/**
+ * ★ [TOP5-WITH-TOPIC 2026-12-04 用户口径] 按【数值】给前 N 只打「市龙N」标。
+ *
+ * 与按位置版的区别：题材 + 30日涨幅 时 items 的顺序是「按题材分组」的，
+ * 下标 0..4 只是第一个题材的前五只，按位置打标会发错名次（§10：错的标签比没标签更糟）。
+ * 本函数自己按 `rangePct30` 数值排名，与渲染顺序彻底解耦。
+ *
+ * 纪律不变：缺值跳过且不占名次、非主板不占名次、只标前 N、其余显式清零。
+ *
+ * @param {Array<{rangePct30:number|null, code?:string,
+ *                marketDragonRank?:number, marketDragonLabel?:string}>} items
+ * @param {number} [topN] 打标只数，缺省 5
+ * @returns {number} 实际打标只数
+ */
+export function assignMarketDragonRanksByPct(items, topN) {
+  const raw = (topN === null || topN === undefined) ? MARKET_DRAGON_TOP_N : Number(topN);
+  const cap = (isFinite(raw) && raw > 0) ? Math.floor(raw) : MARKET_DRAGON_TOP_N;
+  const list = items || [];
+  for (let i = 0; i < list.length; i++) {
+    const it = list[i];
+    if (it) { it.marketDragonRank = 0; it.marketDragonLabel = ''; }
+  }
+  const cand = [];
+  for (let i = 0; i < list.length; i++) {
+    const it = list[i];
+    if (!it) continue;
+    const v = it.rangePct30;
+    if (v === null || v === undefined || isNaN(v)) continue;
+    if (!isMainBoardRankEligible(it.code)) continue;
+    cand.push({ it: it, v: Number(v), i: i });
+  }
+  cand.sort(function(a, b) { return (b.v - a.v) || (a.i - b.i); });
+  const n = Math.min(cap, cand.length);
+  for (let k = 0; k < n; k++) {
+    const rank = k + 1;
+    cand[k].it.marketDragonRank = rank;
+    cand[k].it.marketDragonLabel = marketDragonLabel(rank);
+  }
+  return n;
+}

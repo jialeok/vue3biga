@@ -18,7 +18,8 @@ import {
   MARKET_DRAGON_TOP_N,
   MARKET_DRAGON_LABELS,
   marketDragonLabel,
-  assignMarketDragonRanks
+  assignMarketDragonRanks,
+  assignMarketDragonRanksByPct
 } from './market-dragon-top5-label.js';
 
 const ROOT = process.cwd();
@@ -104,10 +105,10 @@ describe('[MARKET-DRAGON] 打名次：按当前顺序，缺值与非主板不占
   });
 });
 
-describe('[MARKET-DRAGON] 接线锁：只在 30日涨幅 toggle 下赋值 + 模板/指纹都要带上', () => {
-  it('view-helpers：byRangePct30 打开且非题材单独模式才打标', () => {
+describe('[MARKET-DRAGON] 接线锁：30日涨幅 toggle 下按数值打标（题材叠加也生效）', () => {
+  it('view-helpers：byRangePct30 打开即按数值打标（不再排除题材模式）', () => {
     expect(norm(VIEW)).toContain(
-      'if (sortState.byRangePct30 && !topicOnlyMode) { assignMarketDragonRanks(items, MARKET_DRAGON_TOP_N); }'
+      'if (sortState.byRangePct30) { assignMarketDragonRanksByPct(items, MARKET_DRAGON_TOP_N); }'
     );
   });
 
@@ -123,5 +124,22 @@ describe('[MARKET-DRAGON] 接线锁：只在 30日涨幅 toggle 下赋值 + 模�
 
   it('★ AuctionBoardTable：名次必须进 v-memo 指纹（名次是异步到货的，漏了就永远不出现）', () => {
     expect(norm(TABLE)).toContain('item.marketDragonRank,');
+  });
+});
+
+// ★ [TOP5-WITH-TOPIC 2026-12-04] 题材 + 30日涨幅：items 顺序 = 按题材分组，不是涨幅降序。
+//   名次按【数值】算，⛔ 不能按数组下标（否则市龙一会发给第一个题材里的第一只）。
+describe('assignMarketDragonRanksByPct（按数值排名，与渲染顺序解耦）', () => {
+  it('分组乱序 ⇒ 仍按 30日涨幅发名次；旧残留被显式清零', () => {
+    const items = [
+      { stock: 'A', rangePct30: 1, code: '600001', marketDragonRank: 4, marketDragonLabel: '市龙四' },
+      { stock: 'B', rangePct30: 80, code: '600002' },
+      { stock: 'C', rangePct30: 60, code: '600003' },
+      { stock: 'D', rangePct30: 200, code: '688001' }   // 科创板：不占名次
+    ];
+    const n = assignMarketDragonRanksByPct(items, 5);
+    expect(n).toBe(3);
+    expect(items.map((x) => x.marketDragonLabel)).toEqual(['市龙三', '市龙一', '市龙二', '']);
+    expect(items[0].marketDragonRank).toBe(3);
   });
 });
