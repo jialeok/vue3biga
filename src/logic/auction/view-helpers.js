@@ -1397,7 +1397,7 @@ export function computeAuctionViewData(dataSource, sortStateOverride) {
   // ==========================================================================
   if (sortState.byRangePct || sortState.byRangePct20) {
     const _presenceWindow = sortState.byRangePct20 ? PRESENCE_WINDOW_20 : PRESENCE_WINDOW_10;
-    const _presenceRec = topicOnlyMode ? null : getPresenceForDate(currentDate, _presenceWindow);
+    const _presenceRec = sortState.byTopic ? null : getPresenceForDate(currentDate, _presenceWindow);
     assignPresenceLabels(items, PRESENCE_TOP_N, {
       windowDays: _presenceWindow,
       // counts = null ⇒ 全表不标（数据未到 / 表还没建），⛔ 绝不把「不知道」显示成「未在列」

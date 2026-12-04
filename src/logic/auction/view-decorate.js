@@ -113,7 +113,16 @@ export function applyTopicStatsAndSeqNo(items, o) {
   const primaryTopicOfForColor = o.primaryTopicOfForColor;
   let topicStatsMap = null;
 
-  if (o.topicOnlyMode && primaryTopicOfForColor) {
+  // ★★ [TOPIC+RANGE-HEADER 2026-12-04 用户口径] 「题材 + 20日/30日」必须和「题材单独」长得一样：
+  //   每个题材块要有表头（题材名/数量/一字/平均量比…）。
+  //   旧闸门是 `topicOnlyMode`（= 题材且无任何主排序），所以叠加涨幅后统计条整块消失，
+  //   用户看到的就是「一个整体列表、没有题材归类」。
+  //   但分组本身在 `sortState.byTopic` 打开时就一直生效（sortByTopicGroups），
+  //   ⇒ 表头的判据也应该是 byTopic，而不是 topicOnlyMode；组内顺序由上层给（20/30日降序）。
+  //   ⚠️ topicOnlyMode 仍作为等价判据保留：真实链路里它必然伴随 byTopic，
+  //      但它是「题材视图」的语义标记，单测/诊断会单独传它，不能因此丢表头。
+  const _groupedView = (o.sortState && o.sortState.byTopic) || o.topicOnlyMode;
+  if (_groupedView && primaryTopicOfForColor) {
     // ★ [TOPIC-AUCTION-LEG 2026-11-01] 统计条里的「龙头 + 十日涨幅」必须与龙位/组内顺序
     //   用【同一把尺子】：竞价口径打开时同样换成 9:26 那一份，否则会出现
     //   「组内第一行（龙一）不是统计条写的那个龙头」—— 正是三套口径各说各话的老坑。
