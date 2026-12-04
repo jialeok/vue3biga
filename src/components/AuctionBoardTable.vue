@@ -91,6 +91,13 @@
       class="auction-row-counts-item auction-row-counts-regular"
       :class="{ 'is-pending': rowClassCounts.regular === 0 }"
     >常规组 {{ rowClassCounts.regular }}</span>
+    <!-- ★ [REGULAR-CHIP-ALWAYS 2026-12-04] 折叠模式下四组并成一条列表、没有独立常规组区块，
+         但「常规组」这三个字也不许从分账行里消失（用户报障「连字都没有了」）⇒ 显示「常规组 合并」。 -->
+    <span
+      v-else
+      class="auction-row-counts-item auction-row-counts-regular is-pending"
+      title="当前模式把四组折叠成一条列表，常规组已并入下方列表"
+    >常规组 合并</span>
   </div>
 
   <!-- [DRAGON-GROUP 2026-09-14] 龙头组：第一页最上方独立区块（观察组之上），用蚂蚁线与观察组隔开。
@@ -143,52 +150,17 @@
        把多余的猫抓额度留给早盘竞价看板……早盘竞价看板那个一字 toggle 也一起去掉它的功能」。
        ⛔ 不是 v-show 隐藏，是连组件、组合式、Logic、Data 取数一并真删。
        ✅ 常规组 / 观察组 / 龙头组 / 20日补 / 30日补 五条渲染路径一字未动（见下方原循环）。 -->
-  <!-- 常规路径：原有循环（与改动前完全一致） -->
-  <template>
-    <!-- [ROW-CLASS 2026-11-02 用户口径] 常规组标题（原本【没有标题】——四类里唯独它分不出来，
-         用户「列表里面有正式成员、龙头组、观察组、20日补的，要分清楚啊」）。
-         ⚠️ 只在 `split`（= 默认模式，四块真的分开渲染）时出现：
-           题材 / 十日 / 20日 / 竞昨模式下这一条列表是【四组折叠后的合集】，
-           此时挂「常规组」标题会谎报口径（§10：没分开就别假装分开了）。 -->
-    <div
-      v-if="rowClassCounts.split && filteredRegularItems.length > 0"
-      class="auction-group-label auction-regular-group-label"
-    >
-      常规组<span class="auction-group-count">{{ rowClassCounts.regular }} 只</span>
-      <span class="auction-group-hint">9:25 正式名单里、未进入上面各组的行</span>
-    </div>
-    <!-- ★ [REGULAR-EMPTY-HINT 2026-12-04 用户报障「常规组整个不显示，像坏了」] ★
-         分块模式下常规组为 0 时旧模板【什么都不渲染】：用户只看到观察组/龙头组，无法区分
-         「当天 9:25 名单还没生成」和「加载失败」（§10：别把"没有"伪装成"没发生"）。
-         这里显式给出 0 只 + 原因；9:25 数据一到、正式成员索引重建后自动变回正常列表。 -->
-    <div
-      v-else-if="rowClassCounts.split"
-      class="auction-group-label auction-regular-group-label auction-regular-empty"
-    >
-      常规组<span class="auction-group-count">0 只</span>
-      <span class="auction-group-hint">当日 9:25 正式名单尚未生成（自动抓取后出现）</span>
-    </div>
-    <!-- ★ [REGULAR-MERGED-HINT 2026-12-04 用户报障「常规组这几个字也没有了」] ★
-         题材 / 十日 / 20日 / 30日 / 竞昨模式下，四组会被折叠成【一条列表】，
-         旧模板这时一个「常规组」字样都不渲染 ⇒ 用户以为显示层被删了。
-         这里补一行说明：字要在，且要说清「被合并」，⛔ 不谎报成独立分块（§10）。 -->
-    <div
-      v-else
-      class="auction-group-label auction-regular-group-label auction-regular-merged"
-    >
-      常规组<span class="auction-group-hint">当前模式已与其他组合并到下方列表（关闭题材 / 涨幅 / 竞昨开关可恢复分块）</span>
-    </div>
-    <template
-      v-for="(item, idx) in filteredRegularItems"
-      :key="item.index"
-      v-memo="rowMemo(item)"
-    >
-      <AuctionEntityRow
-        :item="item"
-        :idx="idx"
-      />
-    </template>
-  </template>
+  <!-- ★ [REGULAR-GROUP-REDESIGN 2026-12-04 用户报障「只显示龙头/观察/20日补/30日补，常规组连字都没有」]
+       原实现把「标题 + 空态 + 合并提示 + 行列表」四段内联在 v-if / v-else-if / v-else 链里，
+       条件组合一多就出现「哪一支都没命中 ⇒ 一个字都不渲染」的黑洞。
+       现在收敛成独立组件 AuctionRegularGroup：三种模式（split / empty / merged）**都渲染标题**，
+       ⛔ 结构上不再存在「常规组整块消失」的可能。 -->
+  <AuctionRegularGroup
+    :items="filteredRegularItems"
+    :count="rowClassCounts.regular"
+    :mode="rowClassCounts.split ? (filteredRegularItems.length > 0 ? 'split' : 'empty') : 'merged'"
+    :row-memo="rowMemo"
+  />
 </template>
 
 <script setup>
@@ -198,6 +170,8 @@ import AuctionDragonGroup from './AuctionDragonGroup.vue';
 import AuctionRange20Leaders from './AuctionRange20Leaders.vue';
 // ★ [RANGE30 2026-11-18] 「30日涨幅前五补位」独立小组件（第五组，与 20 日补位并列）。
 import AuctionRange30Leaders from './AuctionRange30Leaders.vue';
+// ★ [REGULAR-GROUP-REDESIGN 2026-12-04] 常规组独立区块（三种模式都渲染标题，结构上不会整块消失）。
+import AuctionRegularGroup from './AuctionRegularGroup.vue';
 import AuctionEntityRow from './AuctionEntityRow.vue';
 const board = inject('auctionBoard');
 // 只解构本组件真正用到的东西：行本体（含展开面板、所有列、所有点击交互）已全部下沉到
