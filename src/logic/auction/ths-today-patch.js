@@ -221,7 +221,11 @@ const AUTO_OPEN_MIN = 9 * 60 + 25;    // 北京 09:25（竞价终态最早出现
 const AUTO_CLOSE_MIN = 15 * 60;       // 北京 15:00（收盘后交给收盘覆盖链路）
 const AUTO_MAX_TIMES = 3;             // 每日期每会话最多 3 次（名单分 2~3 批到货：9:25 worker / 页面注入 / 观察组壳行）
 const AUTO_MIN_GAP_MS = 30 * 1000;   // 只在「缺口指纹完全相同」时用于节流（见函数内注释）
-/** date -> { attempts:number, at:number } */
+// ★★ [YEST-HEAL 2026-12-04] 昨量只能由 K 线腿产出（快照腿没有这个字段），
+//   而 K 线腿是「每只票一次上游请求」的重活 ⇒ 独立预算、独立指纹、更长的间隔。
+const AUTO_YEST_MAX_TIMES = 2;
+const AUTO_YEST_GAP_MS = 60 * 1000;
+/** date -> { attempts:number, at:number, sig:string, yestAttempts:number, yestAt:number, yestSig:string } */
 const _autoState = new Map();
 
 /**
@@ -244,35 +248,72 @@ export async function autoFillTodayAuctionVolume(date, opts) {
   const mins = _beijingMinutes();
   if (mins < AUTO_OPEN_MIN) return { ok: false, skipped: '9:25 之前（快照还不是今天）' };
   if (mins >= AUTO_CLOSE_MIN) return { ok: false, skipped: '已收盘（交给收盘覆盖链路）' };
-  const st = _autoState.get(d) || { attempts: 0, at: 0, sig: '' };
-  if (st.attempts >= AUTO_MAX_TIMES) return { ok: false, skipped: '本会话已自动补过 ' + st.attempts + ' 次' };
+  const st = _autoState.get(d) || { attempts: 0, at: 0, sig: '', yestAttempts: 0, yestAt: 0, yestSig: '' };
   try {
     const roster = await _resolveRoster(d, extraStocks);
     const existing = await readAuctionMetrics(d);
     const byStock = new Map();
     existing.forEach(function(r) { const k = String((r && r.stock) || '').trim(); if (k) byStock.set(k, r); });
-    const missing = roster.filter(function(t) {
+    const missingVol = roster.filter(function(t) {
       const cur = byStock.get(t.stock);
       return !cur || _isEmpty(cur.volume);
     });
-    if (missing.length === 0) {
-      _autoState.set(d, { attempts: st.attempts, at: st.at, sig: '' });
-      _dbgLog('[THS-PATCH] 自动补：展示名单 ' + roster.length + ' 只，竞价量已齐，无需补');
-      return { ok: true, skipped: '无缺口', missing: 0 };
+    // ★★ [YEST-HEAL 2026-12-04 用户报障「每天早上都没有昨日成交量」] ★★
+    //   快照腿（onlyVolume）只产出竞价量/换手率，【昨日成交量只有 K 线腿能产出】（见 ③）。
+    //   旧逻辑只判 volume 缺口：竞价量补齐后直接判「无缺口」返回 ⇒ 昨量整列永远是 '-'。
+    //   12-04 现场：worker 的 numcat auc_vol=0（上游未就绪）⇒ volume 全空，页面自动补只补竞价量，
+    //   yest_volume 227 行全空；即使竞价量补上了，昨量也没人补。
+    //   ⇒ 把昨量当成独立缺口：缺才跑 K 线腿（0 猫抓额度），⛔ 绝不动其他字段。
+    const missingYest = roster.filter(function(t) {
+      const cur = byStock.get(t.stock);
+      return !cur || _isEmpty(cur.yest_volume);
+    });
+    if (missingVol.length === 0 && missingYest.length === 0) {
+      _autoState.set(d, { attempts: st.attempts, at: st.at, sig: '', yestAttempts: st.yestAttempts, yestAt: st.yestAt, yestSig: '' });
+      _dbgLog('[THS-PATCH] 自动补：展示名单 ' + roster.length + ' 只，竞价量与昨量已齐，无需补');
+      return { ok: true, skipped: '无缺口', missing: 0, yestMissing: 0 };
     }
-    // ★ 节流判据是「缺口**指纹**」，不是时间（2026-11-05 E2E 实测踩到）：
-    //   页面 6s 时名单 76 只（缺口 0），到 15s 观察组壳行注入后变 78 只（缺口 2）。
-    //   用「30s 内不许再跑」会把这次真正要补的调用挡掉 ⇒ 那 2 只永远是 '-'。
-    //   现在：缺口集合一样才节流（同一批没补上的别反复打），缺口集合变了立刻放行（§32 仍然不空转）。
-    const sig = missing.map(function(x) { return x.stock; }).sort().join(',');
-    if (st.sig === sig && (Date.now() - st.at) < AUTO_MIN_GAP_MS) {
-      return { ok: true, skipped: '同一批缺口 ' + (AUTO_MIN_GAP_MS / 1000) + 's 内不重复补', missing: missing.length };
+    const sig = missingVol.map(function(x) { return x.stock; }).sort().join(',');
+    const yestSig = missingYest.map(function(x) { return x.stock; }).sort().join(',');
+    let patchedTotal = 0;
+
+    // ① 竞价量缺口 → 快照腿（轻，最多 3 次）
+    if (missingVol.length > 0) {
+      if (st.attempts >= AUTO_MAX_TIMES) {
+        _dbgLog('[THS-PATCH] 自动补竞价量已达本会话上限 ' + st.attempts + ' 次，跳过');
+      } else if (st.sig === sig && (Date.now() - st.at) < AUTO_MIN_GAP_MS) {
+        _dbgLog('[THS-PATCH] 同一批竞价量缺口 ' + (AUTO_MIN_GAP_MS / 1000) + 's 内不重复补');
+      } else {
+        st.attempts += 1;
+        st.at = Date.now();
+        st.sig = sig;
+        _autoState.set(d, st);
+        _dbgLog('[THS-PATCH] 自动补：展示名单 ' + roster.length + ' 只，缺竞价量 ' + missingVol.length
+          + ' 只（第 ' + st.attempts + ' 次）→ 走快照腿' + (missingVol.length <= 8 ? '：' + missingVol.map(function(x) { return x.stock; }).join(',') : ''));
+        const r = await patchTodayAuctionFromThs(d, { onlyVolume: true, extraStocks: extraStocks });
+        patchedTotal += (r && r.patchedRows) || 0;
+      }
     }
-    _autoState.set(d, { attempts: st.attempts + 1, at: Date.now(), sig: sig });
-    _dbgLog('[THS-PATCH] 自动补：展示名单 ' + roster.length + ' 只，缺竞价量 ' + missing.length
-      + ' 只（第 ' + (st.attempts + 1) + ' 次）→ 走快照腿' + (missing.length <= 8 ? '：' + missing.map(function(x) { return x.stock; }).join(',') : ''));
-    const r = await patchTodayAuctionFromThs(d, { onlyVolume: true, extraStocks: extraStocks });
-    return { ok: !!(r && r.ok), missing: missing.length, patchedRows: (r && r.patchedRows) || 0, filled: r && r.filled };
+
+    // ② 昨量缺口 → K 线腿（重，最多 2 次、60s 间隔；只写 yest_volume）
+    if (missingYest.length > 0) {
+      if (st.yestAttempts >= AUTO_YEST_MAX_TIMES) {
+        _dbgLog('[THS-PATCH] 自动补昨量已达本会话上限 ' + st.yestAttempts + ' 次，跳过');
+      } else if (st.yestSig === yestSig && (Date.now() - st.yestAt) < AUTO_YEST_GAP_MS) {
+        _dbgLog('[THS-PATCH] 同一批昨量缺口 ' + (AUTO_YEST_GAP_MS / 1000) + 's 内不重复补');
+      } else {
+        st.yestAttempts += 1;
+        st.yestAt = Date.now();
+        st.yestSig = yestSig;
+        _autoState.set(d, st);
+        _dbgLog('[THS-PATCH] 自动补昨量：展示名单 ' + roster.length + ' 只，缺昨量 ' + missingYest.length
+          + ' 只（第 ' + st.yestAttempts + ' 次）→ 走 K 线腿（0 猫抓额度）');
+        const r2 = await patchTodayAuctionFromThs(d, { onlyYest: true, extraStocks: extraStocks });
+        patchedTotal += (r2 && r2.patchedRows) || 0;
+      }
+    }
+
+    return { ok: true, missing: missingVol.length, yestMissing: missingYest.length, patchedRows: patchedTotal };
   } catch (e) {
     // 自动补是加分项：失败只留痕，⛔ 绝不影响看板本身的加载（§10 读失败语义仍由各自链路负责）
     _dbgLog('[THS-PATCH] 自动补失败（不影响看板）: ' + (e && e.message || e));
@@ -290,8 +331,9 @@ export function _resetAutoFillForTest() {
  *
  * @param {string} [date] 目标日（缺省 = 北京今天）；⛔ 只接受今天
  * @param {{onProgress?:(stage:string,done:number,total:number)=>void, requestTimeoutMs?:number,
- *          onlyVolume?:boolean, extraStocks?:Array<{stock:string, code?:string}>}} [opts]
+ *          onlyVolume?:boolean, onlyYest?:boolean, extraStocks?:Array<{stock:string, code?:string}>}} [opts]
  *        `onlyVolume=true` = 只走快照腿补竞价量（跳过 K 线腿）。自动补用的就是这条轻量路径。
+ *        `onlyYest=true`   = 只走 K 线腿补昨日成交量（跳过快照腿，⛔ 其他字段一律不写）。
  *        `extraStocks` = 调用方当前真正渲染的行（补进名单，见 _resolveRoster ②.5）。
  * @returns {Promise<{ok:boolean, date:string, roster:number, patchedRows:number, filled:{pct:number,vol:number,turnover:number}, reason?:string, logs:string[]}>}
  */
@@ -394,6 +436,12 @@ export async function patchTodayAuctionFromThs(date, opts) {
     //    ⛔ 竞价量比（auc_vol_ratio）刻意不在其中：同花顺口径与猫爪不同源，补了就是错数据。
     report('snapshot', 0, targets.length);
     let snapByName = new Map();
+    // ★ [YEST-HEAL 2026-12-04] onlyYest = 只补昨日成交量：⛔ 不发快照请求（快照腿没有昨量字段），
+    //   由 K 线腿产出 yest_volume（0 猫抓额度）。其余字段一律不写，避免覆盖竞价口径。
+    if (o.onlyYest) {
+      report('snapshot', targets.length, targets.length);
+      log('只补昨量模式：跳过快照腿（昨量由 K 线腿产出）');
+    } else {
     try {
       const snap = await _fetchSnapshot(targets.map(function(t) { return tickerToThscode(t.code); }));
       const snapYmd = snap.timestamp > 0
@@ -421,6 +469,7 @@ export async function patchTodayAuctionFromThs(date, opts) {
     } catch (e) {
       snapFailed = true;
       log('❌ 快照腿失败（竞价量/换手本次补不上）: ' + (e && e.message || e));
+    }
     }
 
     // ⑤ 组装：只放「库里为空 + 上游拿到了」的字段
@@ -454,13 +503,13 @@ export async function patchTodayAuctionFromThs(date, opts) {
       }
 
       // 涨幅
-      if (!cur || _isEmpty(cur.change_pct)) {
+      if (!o.onlyYest && (!cur || _isEmpty(cur.change_pct))) {
         const v = fmtPct(k.changePct);
         if (v !== null) { row.change_pct = v; filled.pct++; }
         else if (klineScope) unresolved.add('涨幅');
       }
       // 竞价涨幅：快照终态值优先（K线 open 换算是兜底）
-      if (!cur || _isEmpty(cur.auc_pct_chg)) {
+      if (!o.onlyYest && (!cur || _isEmpty(cur.auc_pct_chg))) {
         const fromSnap = snap && snap.auction_pct != null && isFinite(Number(snap.auction_pct))
           ? Number(snap.auction_pct) : null;
         const v = fmtPct(fromSnap !== null ? fromSnap : k.aucPctChg);
@@ -474,7 +523,7 @@ export async function patchTodayAuctionFromThs(date, opts) {
         else if (klineScope) unresolved.add('昨成交量');
       }
       // 竞价量（手 → 万股）
-      if (!cur || _isEmpty(cur.volume)) {
+      if (!o.onlyYest && (!cur || _isEmpty(cur.volume))) {
         const raw = snap && snap.auction_volume != null && isFinite(Number(snap.auction_volume))
           ? Number(snap.auction_volume) / 100 : null;
         const v = fmtIntVol(raw);
@@ -502,7 +551,7 @@ export async function patchTodayAuctionFromThs(date, opts) {
       //   workers/bidding-auto-fetch/data/fuyao-api.js 的 [SNAPSHOT-EXTRAS] 注记）
       // ⛔ um_vol / open_bid_pct 不在同花顺快照能力内（auction_unmatched 带符号，
       //    与库内 um_vol 语义不同源）⇒ 按 §40 留空，绝不猜。
-      if (!cur || _isEmpty(cur.auc_turnover)) {
+      if (!o.onlyYest && (!cur || _isEmpty(cur.auc_turnover))) {
         const raw = snap && snap.auction_turnover_pct != null && isFinite(Number(snap.auction_turnover_pct))
           ? Number(snap.auction_turnover_pct) : null;
         const v = fmtRatio(raw);
@@ -534,7 +583,8 @@ export async function patchTodayAuctionFromThs(date, opts) {
 
     // ⑥ 写库（只 upsert，⛔ 不 delete）
     const written = await upsertAuctionMetrics(rows);
-    log('✅ 补写 ' + written + ' 行（其中涨幅 ' + filled.pct + '、竞价量 ' + filled.vol + '、换手 ' + filled.turnover + '）');
+    log('✅ 补写 ' + written + ' 行（其中涨幅 ' + filled.pct + '、竞价量 ' + filled.vol + '、换手 ' + filled.turnover + '）'
+      + (o.onlyYest ? '｜只补昨量模式：仅写 yest_volume，其余字段不动' : ''));
     log('ℹ️ 竞价量比(auc_vol_ratio) 按口径不补 —— 只认猫爪，额度不足时留空');
     report('done', written, rows.length);
     return { ok: true, date: d, roster: roster.length, patchedRows: written, filled: filled, logs: logs };

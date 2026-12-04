@@ -2490,7 +2490,7 @@ export function useAuctionBoard() {
       const r = await autoFillTodayAuctionVolume(d, { displayStocks: displayStocks });
       if (my !== _volFillSeq) return;                 // 期间切了日期 ⇒ 丢弃
       if (r && r.ok && r.patchedRows > 0) {
-        _dbgLog('[VOL-COVER] ' + d + ' 自动补竞价量 ' + r.patchedRows + ' 行（' + (reason || '') + '）⇒ 重读内存');
+        _dbgLog('[VOL-COVER] ' + d + ' 自动补量能 ' + r.patchedRows + ' 行（竞价量/昨量，' + (reason || '') + '）⇒ 重读内存');
         // 写库后必须重读，否则第一页读到的还是旧内存（§6 单一真相：库是权威，内存只是缓存）
         await pullAuctionMarketDataForDate(d);
         if (uiStore.currentDate === d) { prepareAuctionData(d); refresh(); }

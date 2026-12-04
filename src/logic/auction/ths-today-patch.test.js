@@ -424,20 +424,37 @@ describe('autoFillTodayAuctionVolume — 自动补的闸门', () => {
 
   it('竞价量已齐 ⇒ 判「无缺口」，不发快照请求', async () => {
     setBeijing('2026-10-26T09:30:00+08:00');
-    readAuctionMetrics.mockResolvedValue([{ stock: '票A', volume: '388' }]);
+    readAuctionMetrics.mockResolvedValue([{ stock: '票A', volume: '388', yest_volume: '6137' }]);
     const r = await autoFillTodayAuctionVolume(TODAY);
     expect(r.ok).toBe(true);
     expect(r.missing).toBe(0);
+    expect(r.yestMissing).toBe(0);
     expect(fuyaoApiGet).not.toHaveBeenCalled();
   });
 
-  it('有缺口 ⇒ 只走快照腿（⛔ 不跑 K 线腿，省上游请求）', async () => {
+  it('竞价量缺口 ⇒ 只走快照腿（昨量已齐时 ⛔ 不跑 K 线腿）', async () => {
     setBeijing('2026-10-26T09:30:00+08:00');
+    readAuctionMetrics.mockResolvedValue([{ stock: '票A', yest_volume: '6137' }]);
     const r = await autoFillTodayAuctionVolume(TODAY);
     expect(r.ok).toBe(true);
     expect(r.patchedRows).toBeGreaterThan(0);
     expect(fetchFuyaoDailyPctForPatch).not.toHaveBeenCalled();
     expect(fuyaoApiGet).toHaveBeenCalled();
+  });
+
+  it('昨量缺口 ⇒ 走 K 线腿只补 yest_volume（⛔ 不碰竞价量/换手，快照腿也不发）', async () => {
+    setBeijing('2026-10-26T09:30:00+08:00');
+    readAuctionMetrics.mockResolvedValue([{ stock: '票A', code: '600001', volume: '388', auc_turnover: '2.27' }]);
+    const r = await autoFillTodayAuctionVolume(TODAY);
+    expect(r.ok).toBe(true);
+    expect(r.yestMissing).toBe(1);
+    expect(fetchFuyaoDailyPctForPatch).toHaveBeenCalled();
+    expect(fuyaoApiGet).not.toHaveBeenCalled();          // onlyYest：快照腿跳过
+    const rows = upsertAuctionMetrics.mock.calls[0][0];
+    const a = rows.find(function(x) { return x.stock === '票A'; });
+    expect(a.yest_volume).toBe('6137');                  // 61370000 股 → 6137 万股
+    expect(a.volume).toBeUndefined();                    // ⛔ 不覆盖已有竞价量
+    expect(a.auc_turnover).toBeUndefined();              // ⛔ 不覆盖换手
   });
 
   it('§32：同一批缺口 30s 内不重复补（连调不会重复烧请求）', async () => {
@@ -489,7 +506,10 @@ describe('补数目标的最后一块：调用方「当前渲染的行」', () =
       timestamp: TS_TODAY, data_status: 'final',
       item: [{ thscode: '600003.SH', auction_pct: 0.5, auction_volume: 4560 }],
     });
-    readAuctionMetrics.mockResolvedValue([{ stock: '票A', volume: '388' }]);  // 正式名单那只已齐
+    readAuctionMetrics.mockResolvedValue([
+      { stock: '票A', volume: '388', yest_volume: '6137' },
+      { stock: '票C', yest_volume: '2000' }
+    ]);  // 正式名单那只已齐（昨量也已齐）
     const r = await autoFillTodayAuctionVolume(TODAY, { displayStocks: [{ stock: '票C', code: '600003' }] });
     expect(r.missing).toBe(1);
     expect(r.patchedRows).toBe(1);
