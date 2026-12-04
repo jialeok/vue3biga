@@ -26,6 +26,10 @@
       <div>
         <div class="auction-title">
           <span>早盘竞价</span>
+          <span
+            class="auction-title-ver"
+            title="当前页面加载的构建版本（= sw 缓存版本）。报障时请提供这个数字。"
+          >{{ BUILD_VER }}</span>
           <span style="margin-left: 8px; font-weight: 600;">强度：<span style="color: #ffffff;">{{ todayStrengthText }}</span></span>
         </div>
         <div class="auction-subtitle" />
@@ -106,6 +110,7 @@
 
 <script setup>
 import { provide, defineExpose, computed } from 'vue';
+import { BUILD_VER } from '../build-ver.js';
 import { useAuctionBoard } from '../composables/useAuctionBoard.js';
 import { useAuctionTopicTrend } from '../composables/useAuctionTopicTrend.js';
 import AuctionBoardToolbar from '../components/AuctionBoardToolbar.vue';
@@ -156,6 +161,20 @@ defineExpose({
 </script>
 
 <style>
+/* [BUILD-VER 2026-12-04] 页头版本徽标：手机上看不到控制台，这个数字就是「当前跑的是哪一版」的
+   唯一可靠答案（用户报障时直接读它，不必再猜缓存/网络）。 */
+.auction-title-ver {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 4px;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 400;
+  line-height: 14px;
+  vertical-align: middle;
+  color: rgba(255, 255, 255, 0.85);
+}
 .auction-row {
   display: flex;
   align-items: center;
