@@ -58,6 +58,56 @@ export async function saveTradingDayOverride(dateStr, isHoliday, updatedBy) {
 }
 
 /**
+ * [HOLIDAY-CLOBBER 2026-12-06 用户报障「顶栏标的假期红点，切到别的日期再切回来就变白」]
+ *
+ * 判据：云端 `user_data.data.holidays / tradingDays`（历史 blob 字段）**是否允许回写本机 localStorage**。
+ *
+ * 【为什么需要这个判据 / 故障链】
+ *   真相源自 2026-09-29 起已经是 `trading_day_overrides` 表（见本文件文件头），
+ *   localStorage 里的 holidays/tradingDays 只是它的**本机缓存**（由 saveData() 写）。
+ *   而 `logic/workflows/auction-sync-pull.js` 的 blob 回写段原来【无条件】拿云端 blob 覆盖这个缓存：
+ *     · 用户标 2-16~2-23 春节假期 → 表写入成功（6 条 updated_by='frontend' 行）、本机缓存也写成功；
+ *     · 之后任意一次 pullFromCloud（bootstrap / 每次 Realtime 推送 / 手动拉云）把 blob 里的
+ *       `["2026-01-01","2026-01-02"]` 覆盖回去 ⇒ 2 月红点整片变白，且 `allData.holidays` 重建后
+ *       只剩这两天 ⇒ 下次 push 又把这残缺值写回 blob，形成自我固化的闭环。
+ *   结论：blob 里这两个字段是**遗留冗余**，⛔ 永远不允许覆盖本机已有的日历缓存。
+ *
+ * 【保留的唯一用途】本机完全没有这份缓存时（新设备 / 清过缓存 / 首次运行）用它做一次冷启动兜底，
+ *   随后启动同步 pullTradingDayOverrides() 会以表为准重建（并顺手把 blob 独有项补传上表）。
+ *
+ * @param {string|null|undefined} localRaw localStorage.getItem() 的原始字符串
+ * @returns {boolean} true = 本机没有这份缓存，允许用 blob 值播种
+ */
+export function shouldMirrorLegacyCalendarBlob(localRaw) {
+  return localRaw === null || localRaw === undefined;
+}
+
+/** 允许被 blob 播种的日历缓存键（也是 App 日历的着色依据） */
+export const LEGACY_CALENDAR_BLOB_KEYS = ['holidays', 'tradingDays'];
+
+/**
+ * 纯函数：算出「本次 pullFromCloud 之后，云端 blob 里哪些日历键允许写进本机 localStorage」。
+ *
+ * 调用点：`logic/workflows/auction-sync-pull.js`（blob 回写段）。抽成纯函数是为了能单测 ——
+ * 这段逻辑一旦退回「无条件覆盖」，假期就会被 Realtime 推送反复冲掉（见 shouldMirrorLegacyCalendarBlob 注释）。
+ *
+ * @param {object} cloudObj 云端 `user_data.data`
+ * @param {(key:string)=>string|null} readLocal 读本机缓存原文（localStorage.getItem 的等价物）
+ * @returns {Array<{key:string, value:*}>} 需要写入的键值；空数组 = 一条都不写（正常稳态）
+ */
+export function pickLegacyCalendarMirrors(cloudObj, readLocal) {
+  const out = [];
+  if (!cloudObj || typeof cloudObj !== 'object') return out;
+  LEGACY_CALENDAR_BLOB_KEYS.forEach(function (key) {
+    if (cloudObj[key] === undefined) return;
+    const raw = typeof readLocal === 'function' ? readLocal(key) : null;
+    if (!shouldMirrorLegacyCalendarBlob(raw)) return;
+    out.push({ key: key, value: cloudObj[key] });
+  });
+  return out;
+}
+
+/**
  * 启动同步：以云端覆盖表为准，算出该应用的 holidays / tradingDays 全量。
  *
  * 【迁移保护 / §10 宁缺勿错】本地 localStorage 里可能存在「云端表还没有」的标注

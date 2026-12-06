@@ -20,6 +20,7 @@ import { syncStockTopicsFromAuction } from '../auction/stock-sync.js';
 import { useUiStore } from '../../stores/uiStore.js';
 import { _cloudBlobExtras } from './auction-sync-helpers.js';
 import { getAuctionRecentSinceDate } from '../auction/auction-pull-window.js';
+import { pickLegacyCalendarMirrors } from '../../data/trading-day-overrides.js';
 // ★★ [BOOT-PARALLEL 2026-10-31] 首屏分期调度（§33）唯一实现：把「首屏不需要结果」的任务
 //    （一次性对账 / 标签清洗 / blob 回写）排到首屏画完之后，不再占关键路径。
 import { whenFirstPaint, whenIdle } from '../boot/boot-phases.js';
@@ -322,16 +323,26 @@ import { whenFirstPaint, whenIdle } from '../boot/boot-phases.js';
                 // 违反 §8「核心业务数据不得落 localStorage」。现各模块已迁移到「云端专用表 + 内存缓存(_xxxMemCache)」，
                 // loadAllData 优先读内存缓存、不再从这些 localStorage key 读（src/data/supabase-client.js:199-214），
                 // 故下方不再镜像 stocks/auction/bidding/rank/multi/hotspot/pattern/tagTitles/jiwang（云端已是唯一真相源）。
-                // 仅 holidays / tradingDays 无对应内存缓存、仍由 loadAllData 从 localStorage 兜底读取（见 supabase-client.js:205），
-                // 予以保留写入（非 §8 违规，无合适云端表，且被读回作为数据源）。
-                const moduleKeys = ['stocks', 'auction', 'jiwang', 'rank', 'multi', 'hotspot', 'pattern', 'bidding', 'tagTitles', 'holidays', 'tradingDays'];
+                // 仅 holidays / tradingDays 无对应内存缓存、仍由 loadAllData 从 localStorage 兜底读取（见 supabase-client.js:205）。
+                // ⚠️ [HOLIDAY-CLOBBER 2026-12-06] 它们**已经有云端真相源** = `trading_day_overrides` 表
+                //   （data/trading-day-overrides.js，启动时 pullTradingDayOverrides() 重建本机缓存）。
+                //   blob 里的同名两字段是遗留冗余 ⇒ 只能"本机没有时播种"，⛔ 绝不能覆盖（下方判据）。
                 const DV = 'v42';
-                const _localStorageFallbackKeys = ['holidays', 'tradingDays'];
-                moduleKeys.forEach(key => {
-                    if (_localStorageFallbackKeys.indexOf(key) !== -1 && cloudObj[key] !== undefined) {
-                        localStorage.setItem('stockApp_' + DV + '_' + key, JSON.stringify(cloudObj[key]));
-                    }
-                });
+                // 🔴 [HOLIDAY-CLOBBER 2026-12-06 用户报障「顶栏标的假期，切个日期回来红点就没了」]
+                //   原来这里是【无条件】写：`localStorage.setItem(lsKey, JSON.stringify(cloudObj[key]))`。
+                //   后果不是"偶尔丢"而是**必然丢**：pullFromCloud 会在 bootstrap、**每一次 Realtime 推送**
+                //   （_on('data:cloud-changed')）、手动拉云时执行，而云端 blob 的 holidays 常年是残缺旧值
+                //   （实测 owner blob = ["2026-01-01","2026-01-02"]，而 trading_day_overrides 表里
+                //   2-16~2-23 六条春节假期都在，updated_by='frontend'）。
+                //   于是"标好 → 任意一次拉云 → 本机缓存被覆盖成残缺值 → allData 重建 → 红点全白"，
+                //   再经 pushToCloud 把残缺值写回 blob，形成自我固化的闭环（用户看到的"根本没存起来"）。
+                //   真相源已是 trading_day_overrides 表（data/trading-day-overrides.js 文件头），
+                //   本机这份只是缓存 ⇒ ⛔ 不允许被 blob 覆盖，只允许"本机没有时冷启动播种"（§10 未知≠空）。
+                //   准入判据收在 Data 层纯函数里（可单测），本节只负责落盘（§5）。
+                pickLegacyCalendarMirrors(cloudObj, function (key) { return localStorage.getItem('stockApp_' + DV + '_' + key); })
+                    .forEach(function (m) {
+                        localStorage.setItem('stockApp_' + DV + '_' + m.key, JSON.stringify(m.value));
+                    });
                 // ⚠️ [BOOT-PARALLEL 2026-10-31] 这个标记只在【真的读到云端 blob】时才写：
                 //   读失败就写它，等于告诉 loadAllData「已经迁移过了」，会跳过 v41 → v42 的迁移 —— 丢数据风险。
                 if (cloudObj) localStorage.setItem('stockApp_' + DV + '__migrated', '1');
