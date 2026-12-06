@@ -126,6 +126,14 @@ export const state = reactive({
     __auctionStoreFallback: null,
     _allDataLastRebuildAt: null, // §6：allData 缓存重建时间戳（仅观测用，非真相源）
     _allDataRebuildCount: 0, // §6：allData 缓存重建计数（仅观测用，非真相源）
+    // ★★ [CALENDAR-CACHE 2026-12-06] 交易日历一等内存缓存（与 _auctionMemCache / _stocksMemCache 同级）。
+    //   背景：holidays / tradingDays 是唯一还靠 localStorage 的日历数据，而 loadAllData 重建时
+    //   会重新读盘（键缺失/坏 JSON 静默变 []）或直接硬编码 []，导致 allData=null（每次 Realtime
+    //   推送 / 手动拉云都会触发）就等于清空假期 ⇒ 用户标的红点必丢。
+    //   改成缓存单元后：只从 localStorage 播种一次，此后引用固定，重建只是重新指回同一数组。
+    //   §6：它仍是**缓存**，真相源 = Supabase `trading_day_overrides` 表（data/trading-day-overrides.js）。
+    _holidaysMemCache: null,
+    _tradingDaysMemCache: null,
     _auctionFullRowCache_DELETED: {},
     unlocked: false,
     _coreTopicsCloudLoaded: false,

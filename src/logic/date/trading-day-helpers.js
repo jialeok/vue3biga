@@ -1,4 +1,6 @@
 import { loadAllData } from '../../data/supabase-client.js';
+import { replaceInPlace } from '../../data/calendar-cache.js';
+import { state } from '../app-state.js';
 
 const _prevTdMemo = new Map();
 
@@ -15,9 +17,14 @@ let _tradingDaysCache = null;
 
 export function getHolidays() {
   const data = loadAllData();
-  if (data !== _holidaysRef) {
+  // ★★ [CALENDAR-CACHE 2026-12-06] 字段缺失时**指回缓存单元**，⛔ 不能 `= []` 新建数组：
+  //    新建会让 allData.holidays 与 state._holidaysMemCache 分裂，下一次重建又把缓存里的
+  //    旧内容（正确值）覆盖回空数组，症状就是「明明标好了，切个日期就没了」。
+  if (data !== _holidaysRef || !Array.isArray(data.holidays)) {
     _holidaysRef = data;
-    if (!data.holidays) data.holidays = [];
+    if (!Array.isArray(data.holidays)) {
+      data.holidays = Array.isArray(state._holidaysMemCache) ? state._holidaysMemCache : [];
+    }
     _holidaysCache = data.holidays;
   }
   return _holidaysCache;
@@ -25,9 +32,11 @@ export function getHolidays() {
 
 export function getTradingDays() {
   const data = loadAllData();
-  if (data !== _tradingDaysRef) {
+  if (data !== _tradingDaysRef || !Array.isArray(data.tradingDays)) {
     _tradingDaysRef = data;
-    if (!data.tradingDays) data.tradingDays = [];
+    if (!Array.isArray(data.tradingDays)) {
+      data.tradingDays = Array.isArray(state._tradingDaysMemCache) ? state._tradingDaysMemCache : [];
+    }
     _tradingDaysCache = data.tradingDays;
   }
   return _tradingDaysCache;
@@ -137,11 +146,12 @@ export function isWeekend(dateStr) {
  */
 export function toggleHoliday(dateStr) {
   if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
-  const data = loadAllData();
-  if (!data.holidays) data.holidays = [];
-  if (!data.tradingDays) data.tradingDays = [];
-  const hol = data.holidays;
-  const td = data.tradingDays;
+  // ★★ [CALENDAR-CACHE 2026-12-06] 一律经 getHolidays()/getTradingDays() 取**缓存单元里的同一个数组**，
+  //    ⛔ 不再从 loadAllData() 现取再 `if (!x) data.x = []` 兜底：新建数组会与 state._holidaysMemCache
+  //    分裂，下一次 allData=null 重建就把用户刚标的这条丢掉（用户第二次报障的形态）。
+  //    两个 getter 内部保证返回的永远是缓存单元持有的那个数组引用。
+  const hol = getHolidays();
+  const td = getTradingDays();
   const isHol = !isTradingDay(dateStr);
   if (isHol) {
     const hi = hol.indexOf(dateStr);
@@ -174,8 +184,13 @@ export function toggleHoliday(dateStr) {
  */
 export function replaceHolidayCaches(holidays, tradingDays) {
   const data = loadAllData();
-  data.holidays = Array.isArray(holidays) ? holidays.slice() : [];
-  data.tradingDays = Array.isArray(tradingDays) ? tradingDays.slice() : [];
+  // ★★ [CALENDAR-CACHE 2026-12-06] 必须**原地替换**，⛔ 不能 `data.holidays = holidays.slice()`：
+  //    这两个数组现在同时被 state._holidaysMemCache / _tradingDaysMemCache 持有（data/calendar-cache.js）。
+  //    赋新数组 ⇒ 缓存单元还指着旧数组 ⇒ 下一次 `state.allData = null; loadAllData()` 又把旧内容翻出来，
+  //    表现为「从云端表拉回来是对的，切个日期又回到没有假期的状态」（本次用户第二次报障的形态）。
+  //    原地替换保住引用 ⇒ getHolidays() 的引用缓存、allData 里的别名、Vue computed 全部同步生效。
+  replaceInPlace(data.holidays, Array.isArray(holidays) ? holidays : []);
+  replaceInPlace(data.tradingDays, Array.isArray(tradingDays) ? tradingDays : []);
   // 引用已换 → 逼 getHolidays/getTradingDays 下次调用重新取值（它们按 allData 引用做缓存）
   _holidaysRef = null;
   _holidaysCache = null;

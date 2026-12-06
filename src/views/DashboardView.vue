@@ -15,7 +15,7 @@
         class="date-selector"
         @click="openDatePicker"
       >
-        <div class="date-text">
+        <div class="date-text" data-role="current-date">
           {{ currentDate }}
         </div>
         <div style="font-size:11px;margin-top:4px">
@@ -27,6 +27,8 @@
           <span
             class="market-status"
             :class="isTradingDayNow ? 'market-open' : 'market-closed'"
+            data-role="market-status"
+            :data-trading="isTradingDayNow ? '1' : '0'"
           >{{ isTradingDayNow ? '市' : '休' }}</span>
         </div>
       </div>
@@ -205,6 +207,20 @@
             </div>
           </template>
         </div>
+        <!-- ★★ [CALENDAR-OBS 2026-12-06] 可观测事实：日历数据版本 + 本机认得几条假期。
+             用户第二次报障「还是不行」时，双方都拿不到可观测事实（页面没有版本标识，
+             只能猜「是不是浏览器缓存」）。这一行让判断变成看图：
+               · `CAL-12-06c` 这个 tag 变了 = 你拿到的是新构建（不是旧缓存）；
+               · 「已标假期 N 天」= 内存里真实有几条 —— 标了春节 6+2 天就该 ≥ 8；
+                 若标完是 0，是**数据没进去**；若数字对但格子仍白，是**渲染没跟上**。
+             ⛔ 不是装饰：它读取的正是 isTradingDay / pickerDays 用的同一份 getHolidays()。 -->
+        <div
+          class="calendar-badge"
+          data-role="calendar-badge"
+          style="font-size:11px;color:#999;text-align:center;padding-top:8px"
+        >
+          {{ CALENDAR_UI_TAG }} · 已标假期 {{ calendarHolidayCount }} 天
+        </div>
         <div class="date-picker-actions">
           <button @click="pickerGoToday">
             今天
@@ -292,6 +308,20 @@ const weekdayText = computed(() => {
 
 // [FEATURE] 假期双向切换：holidayTick 用于在非响应式的 allData.holidays/tradingDays（§6：allData 为内存 cache，非真相源）变更后强制重算
 const holidayTick = ref(0);
+
+// ★★ [CALENDAR-OBS 2026-12-06] 日历单元的可观测标签。改日历相关逻辑时**必须改这个 tag**
+//   （与 public/sw.js 的 CACHE 版本同步升），否则「用户说是旧的、你说已修」永远无法收敛。
+//   显示在日期选择器底部：`CAL-12-06c · 已标假期 N 天`。
+const CALENDAR_UI_TAG = 'CAL-12-06c';
+
+// 本机当前认得几条假期（= isTradingDay / pickerDays 用的同一份 getHolidays()）。
+//   依赖 holidayTick：假期翻转后强制重算；同时因为 calendar-cache 保证数组引用稳定，
+//   原地 splice/push 也会被 Vue 读到（computed 每次求值都重新取 length）。
+const calendarHolidayCount = computed(() => {
+  void holidayTick.value;
+  const list = getHolidays();
+  return Array.isArray(list) ? list.length : 0;
+});
 
 // [MARKET-STATUS 2026-10-01] 日期下方「市 / 休」徽标的判据：当前日期是不是交易日。
 //   交易日 → 绿「市」；非交易日（显式假期 或 周六/周日）→ 红「休」。

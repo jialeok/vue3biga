@@ -7,6 +7,9 @@ import { state } from '../logic/app-state.js';
         import { _dbgLog } from './debug-log.js';
         import { normalizeAuctionNotes } from './auction-data.js';
         import { syncStocksDataToStore } from './session-and-shield.js';
+        // ★★ [CALENDAR-CACHE 2026-12-06] 交易日历（holidays / tradingDays）一等内存缓存单元。
+        //   叶子模块、零依赖；只负责「播种一次 + 引用稳定」，见该文件头的故障链。
+        import { ensureCalendarCache } from './calendar-cache.js';
 
         state.allData = null; // §6：置空仅为触发下方内存缓存重建入口；allData 是 CACHE（非真相源），请勿当 DB 读。
         // §6：rank 缓存经 state._rankMemCache 单独持有（与 allData 解耦），此处 allData=null 不会连坐 rank 缓存；安全。
@@ -134,6 +137,32 @@ export function _moduleKey(name) {
     return 'stockApp_' + state.DATA_VERSION + '_' + name;
 }
 
+// ★★ [CALENDAR-CACHE 2026-12-06] 交易日历（holidays / tradingDays）的**一等内存缓存**入口。
+//
+//    ⛔ 不允许在 loadAllData 里再拿 `JSON.parse(localStorage.getItem(...))` 直接覆盖这两个字段。
+//    原因（用户第二次报障）：键缺失 / JSON 坏 / 写盘被 Quota 吃掉时都会静默变成 `[]`，而
+//    `state.allData = null; loadAllData()` 是**高频路径**（pullFromCloud 每次 Realtime 推送、
+//    手动拉云、切回前台自愈）⇒ 用户刚标的假期必然被清空，顶栏徽标回绿「市」、日历格子回白。
+//    改为一等缓存：只从 localStorage 播种**一次**，此后永远是同一个数组引用（`ensureCalendarCache`），
+//    重建只是重新指回它，内存里丢不掉。故障链全文见 data/calendar-cache.js 文件头。
+function _calendarCache(key) {
+    const field = key === 'holidays' ? '_holidaysMemCache' : '_tradingDaysMemCache';
+    let raw = null;
+    try {
+        raw = localStorage.getItem(_moduleKey(key));
+    } catch (e) {
+        raw = null; // §10 读失败 ≠ 空：沿用已有缓存，绝不清空
+    }
+    const next = ensureCalendarCache(state[field], raw);
+    if (state[field] !== next) {
+        state[field] = next;
+        if (typeof _dbgLog === 'function') {
+            _dbgLog('[CALENDAR-CACHE] ' + key + ' 已播种 ' + next.length + ' 条（此前未初始化，来自本机 localStorage）');
+        }
+    }
+    return state[field];
+}
+
         // ===== loadAllData + getStocksData + getJiwangData + getBiddingData（从 logic/app-core.js 移至 data 层）=====
         const _MODULE_KEYS = ['stocks', 'auction', 'jiwang', 'rank', 'multi', 'hotspot', 'pattern', 'bidding', 'tagTitles', 'holidays', 'tradingDays'];
 
@@ -180,6 +209,13 @@ export function _moduleKey(name) {
                             state.allData[key] = state._auctionMemCache;
                             return;
                         }
+                        // ★★ [CALENDAR-CACHE 2026-12-06] 日历两键走一等内存缓存（引用固定、只播种一次），
+                        //    ⛔ 不再走下方「每次重建都重新 JSON.parse localStorage」的通用分支 ——
+                        //    那条分支在键缺失/坏 JSON 时静默给 `[]`，是假期红点消失的结构性成因。
+                        if (key === 'holidays' || key === 'tradingDays') {
+                            state.allData[key] = _calendarCache(key);
+                            return;
+                        }
                         if (key === 'stocks' || key === 'rank' || key === 'multi' ||
                             key === 'hotspot' || key === 'pattern' || key === 'tagTitles') {
                             const cache = state['_' + key + 'MemCache'];
@@ -215,7 +251,7 @@ export function _moduleKey(name) {
                     state.allData = { // §6：重建内存缓存；各字段指向对应 _xxxMemCache（同一引用）
                         stocks: state._stocksMemCache, jiwang: state._jiwangMemCache, rank: state._rankMemCache, multi: state._multiMemCache,
                         hotspot: state._hotspotMemCache, pattern: state._patternMemCache, bidding: state._biddingMemCache, tagTitles: state._tagTitlesMemCache,
-                        auction: state._auctionMemCache, holidays: [], tradingDays: []
+                        auction: state._auctionMemCache, holidays: _calendarCache('holidays'), tradingDays: _calendarCache('tradingDays')
                     };
                 }
             }
