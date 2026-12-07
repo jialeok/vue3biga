@@ -1243,6 +1243,10 @@ function _pickTopicGroup(list, o, pickMode) {
       if (c === null) return;
       if (byYizi && c < 4) return;   // 用户口径：总成员 < 4 只作废（与常规门槛一致）
       let members = [];
+      // ★ [NEW-CYCLE-HIDDEN-ROWS 2026-12-07 用户口径] `membersDetail` = 当天看板【全量行】
+      //   （正式 + 观察组 / 龙头组 / 20天补 / 30天补灰行），用于选票；宿迁联盛这类补位票
+      //   不在正式名单里，但必须参与 20日总龙 / 连板比较。`count` / `yiziCount` 仍是正式成员口径，
+      //   保证题材排名与统计条数字逐字一致。
       if (Array.isArray(g.membersDetail) && g.membersDetail.length > 0) {
         members = g.membersDetail.filter(function(m) { return !!(m && m.name); });
       } else {

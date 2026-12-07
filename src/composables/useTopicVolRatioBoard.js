@@ -135,7 +135,8 @@ import {
 } from '../logic/topicvolratio/tvrb-auction-board.js';
 // ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 二修] 把全日 9:25 指标行建成 `名称 -> 竞价涨幅` Map（§6 只解析一次）
 import { buildAuctionPctMap, isAuctionYiZi } from '../logic/auction/limit-up.js';
-import { getPrimaryTopicMap } from '../logic/auction/topic-sort.js';
+import { getPrimaryTopicMap, classifyStockPrimaryTopic, buildTopicSizeMap } from '../logic/auction/topic-sort.js';
+import { computeAuctionBoardTotal } from '../logic/auction/board-total-count.js';
 // ★★ [RULE-35 2026-11-18 用户口径] 第三十五条【30日涨幅抱团】的候选池（9:26 竞价口径 · 只主板）。
 //   与 20 日榜同款 API：ensure 触发计算（幂等 / 会话缓存 / 单飞）→ Token 建立响应式依赖 →
 //   get 读发布结果（ready=false ⇒ 判不出，规则层不接管并如实标注，§10）。
@@ -2543,26 +2544,48 @@ export function useTopicVolRatioBoard() {
       //   取不到（数据没到 / 抛错）⇒ null ⇒ 规则层退回旧口径（§11 零行为变化）。
       const _ncTopicGroups = (function() {
         try {
-          const _rows = getTodayGroupList('auction', d) || [];
-          if (!Array.isArray(_rows) || _rows.length === 0) return null;
+          const _formalRows = getTodayGroupList('auction', d) || [];
+          if (!Array.isArray(_formalRows) || _formalRows.length === 0) return null;
           // ★★ [TOPIC-PRIMARY 2026-12-07 用户报障「6月22日小金属 18 只，你怎么选半导体了」] ★★
           //   题材 toggle 统计条的真实口径是：
           //     ① `getPrimaryTopicMap` 先把每只票裁决到【唯一主题材】（多归属 ⇒ 站队到数量多的一边）；
           //     ② 再按主题材分组、只数正式成员。
           //   ⛔ 旧实现直接拿 `getTopicGroups` 的组（一只票可同时出现在小金属 / 半导体 / …），
           //      组内数量会虚高 ⇒ 会选到半导体。这里改成与统计条逐字同源。
-          const _primaryMap = getPrimaryTopicMap(_rows, d);
+          const _primaryMap = getPrimaryTopicMap(_formalRows, d);
+          const _primarySize = buildTopicSizeMap(_primaryMap);
+          // ★★ [NEW-CYCLE-HIDDEN-ROWS 2026-12-07 用户口径] 06-22 小金属的 20日总龙是「宿迁联盛」，
+          //   它是【灰色行】（20天补 / 30天补 / 观察组 / 龙头组），不在 getTodayGroupList 的正式名单里。
+          //   旧实现只拿正式名单当候选池 ⇒ 宿迁联盛根本没进 pickNewCycleContinue，才会误选三祥新材。
+          //   ⇒ 选票候选池改用【当天看板全量行】（正式 + 自动补），与看板「合计行数」同源；
+          //      但 count / yiziCount 仍只算正式成员，保证题材排名与统计条数字一致。
+          const _board = computeAuctionBoardTotal(d);
+          const _allRows = (_board && Array.isArray(_board.rows) && _board.rows.length)
+            ? _board.rows
+            : _formalRows;
+          const _formalSet = new Set();
+          _formalRows.forEach(function(r) {
+            const nm = String((r && r.stock) || '').trim();
+            if (nm) _formalSet.add(nm);
+          });
+          // 灰行不在 primaryMap 里 ⇒ 用与看板同一份 fallback（classifyStockPrimaryTopic）。
+          const _topicOf = function(r) {
+            const nm = String((r && r.stock) || '').trim();
+            if (!nm) return '';
+            const tp = _primaryMap.get(nm);
+            if (tp && tp !== '其它') return tp;
+            try { return String(classifyStockPrimaryTopic(r, _primarySize) || '').trim(); }
+            catch (e) { return ''; }
+          };
           // 组的先后顺序仍沿用 toggle 的题材顺序（仅用于并列时的兜底，不参与数量统计）。
           const _orderOf = new Map();
-          (getTopicGroups(_rows, d) || []).forEach(function(g, i) {
+          (getTopicGroups(_formalRows, d) || []).forEach(function(g, i) {
             const tp = String((g && g.topic) || '').trim();
             if (tp && !_orderOf.has(tp)) _orderOf.set(tp, i);
           });
           const _byTopic = new Map();
-          _rows.forEach(function(r) {
-            const nm = String((r && r.stock) || '').trim();
-            if (!nm) return;
-            const tp = String(_primaryMap.get(nm) || '').trim();
+          _allRows.forEach(function(r) {
+            const tp = _topicOf(r);
             if (!tp || tp === '其它') return;
             if (!_byTopic.has(tp)) _byTopic.set(tp, []);
             _byTopic.get(tp).push(r);
@@ -2570,26 +2593,33 @@ export function useTopicVolRatioBoard() {
           const _out = [];
           _byTopic.forEach(function(rows, tp) {
             const members = [];
+            const membersDetail = [];
+            const seen = new Set();
             let yiziCount = 0;
-            const membersDetail = rows.map(function(r) {
+            rows.forEach(function(r) {
               const nm = String((r && r.stock) || '').trim();
-              if (!nm) return null;
+              if (!nm || seen.has(nm)) return;
+              seen.add(nm);
               const code = String((r && r.code) || getStockCode(nm) || '').trim();
               const yz = !!(r && isAuctionYiZi(r, code));
-              // ★ [TOPIC-PRIMARY 2026-12-07 用户口径] 一字数必须与题材 toggle 统计条【逐字一致】
-              //   （统计条 `buildTopicStatsMap` 数的是本组全部正式成员的一字，不区分板块）。
-              //   ⛔ 这里不能再加「只主板」过滤，否则统计条写「一字 2」、规则只认 1，又会选错题材。
-              //   买点侧的「只主板」在 `pickNewCycleContinue` 里单独判，不靠这个计数。
-              if (yz) yiziCount++;
+              const formal = _formalSet.has(nm);
+              if (formal) {
+                members.push(nm);
+                // ★ [TOPIC-PRIMARY 2026-12-07 用户口径] 一字数必须与题材 toggle 统计条【逐字一致】
+                //   （统计条 `buildTopicStatsMap` 数的是本组全部正式成员的一字，不区分板块）。
+                //   ⛔ 这里不能再加「只主板」过滤，否则统计条写「一字 2」、规则只认 1，又会选错题材。
+                //   买点侧的「只主板」在 `pickNewCycleContinue` 里单独判，不靠这个计数。
+                if (yz) yiziCount++;
+              }
               const pv = Number(r && r.pct);
-              members.push(nm);
-              return {
+              membersDetail.push({
                 name: nm,
                 code: code,
                 isYizi: yz,
-                pct: Number.isFinite(pv) ? pv : null
-              };
-            }).filter(function(m) { return !!m; });
+                pct: Number.isFinite(pv) ? pv : null,
+                formal: formal
+              });
+            });
             if (members.length === 0) return;
             _out.push({
               topic: tp,
