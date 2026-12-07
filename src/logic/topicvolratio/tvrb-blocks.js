@@ -1136,7 +1136,7 @@ export function _buildNewCycleBuyBlock(rows, list, fOpts, meta) {
     notes: [
       '⚠️ 本行【不是】常规题材选股的结果：它按【最近多板首次过百 = 新周期节点】单独选出。',
       '【触发】前一交易日「最近多板」数量 < 100、当天 > 100（严格）；连续过百不重复触发，回落到 100 以下后再破百算新首日。',
-      '【选题材】与题材 toggle 统计条同源（核心大类）：取【竞价一字最多】（只主板 + 9:25 一字）；并列取成员数最多；总成员 < 4 只作废。',
+      '【选题材】与题材 toggle 统计条同源：取【竞价一字最多】（统计条同口径，含各板）；并列取成员数最多；总成员 < 4 只作废。',
       '【选票】该题材里：① 20日涨幅 · 9:26 竞价口径名次最靠前 = 题材总龙；② 同题材连板最高；' +
         '两只相同 / 没有连板票 ⇒ 只买 1 只。只主板；竞价一字【照常选进、只挂「' + AUCTION_YIZI_WAIT_TAG + '」标签】（⛔ 不排除、不顺延）。'
     ].concat(Array.isArray(m.calc) ? m.calc : [])
@@ -1216,7 +1216,8 @@ function _countMainBoardYizi(members) {
  * @param {object} o 规则入参（读 o.topicGroups）
  * @param {'count'|'yizi'} [pickMode] 选题材口径：
  *   · 'count'（默认 / 第42/43条）= 成员数最多；
- *   · 'yizi'（第40条，2026-12-07 用户口径）= 竞价一字最多（只主板），并列取成员数最多，总成员 < 4 作废。
+ *   · 'yizi'（第40条，2026-12-07 用户口径）= 竞价一字最多（与题材 toggle 统计条同口径，含各板；
+ *      买点侧仍只买主板，由 `pickNewCycleContinue` 单独过滤），并列取成员数最多，总成员 < 4 作废。
  */
 function _pickTopicGroup(list, o, pickMode) {
   const byYizi = pickMode === 'yizi';

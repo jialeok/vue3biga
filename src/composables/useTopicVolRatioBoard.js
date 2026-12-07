@@ -134,7 +134,7 @@ import {
   hasTvrbAuctionBoardVerdict
 } from '../logic/topicvolratio/tvrb-auction-board.js';
 // ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 二修] 把全日 9:25 指标行建成 `名称 -> 竞价涨幅` Map（§6 只解析一次）
-import { buildAuctionPctMap, isAuctionYiZi, isMainBoardRankEligible } from '../logic/auction/limit-up.js';
+import { buildAuctionPctMap, isAuctionYiZi } from '../logic/auction/limit-up.js';
 import { getPrimaryTopicMap } from '../logic/auction/topic-sort.js';
 // ★★ [RULE-35 2026-11-18 用户口径] 第三十五条【30日涨幅抱团】的候选池（9:26 竞价口径 · 只主板）。
 //   与 20 日榜同款 API：ensure 触发计算（幂等 / 会话缓存 / 单飞）→ Token 建立响应式依赖 →
@@ -2576,7 +2576,11 @@ export function useTopicVolRatioBoard() {
               if (!nm) return null;
               const code = String((r && r.code) || getStockCode(nm) || '').trim();
               const yz = !!(r && isAuctionYiZi(r, code));
-              if (yz && isMainBoardRankEligible(code)) yiziCount++;
+              // ★ [TOPIC-PRIMARY 2026-12-07 用户口径] 一字数必须与题材 toggle 统计条【逐字一致】
+              //   （统计条 `buildTopicStatsMap` 数的是本组全部正式成员的一字，不区分板块）。
+              //   ⛔ 这里不能再加「只主板」过滤，否则统计条写「一字 2」、规则只认 1，又会选错题材。
+              //   买点侧的「只主板」在 `pickNewCycleContinue` 里单独判，不靠这个计数。
+              if (yz) yiziCount++;
               const pv = Number(r && r.pct);
               members.push(nm);
               return {

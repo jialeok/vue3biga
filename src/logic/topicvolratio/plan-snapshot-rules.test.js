@@ -377,7 +377,8 @@ describe('tvrb · [RULES-BUMP-ALL] 规则升级后历史日也重算', () => {
     // ★★ [NEW-CYCLE-CONTINUE 2026-12-03] 新增第四十二/四十三条（新周期延续）⇒ 67 → 68
     // ★★ [NEW-CYCLE-RELAX / YIZI-TOPIC 2026-12-07] 放宽触发 + 第40条一字题材/总龙连板 ⇒ 70 → 71
     // ★★ [NEW-CYCLE-TOPIC-PRIMARY 2026-12-07] 题材改为 toggle 统计条同源（唯一主题材）⇒ 71 → 72
-    expect(TVRB_RULES_VERSION).toBe(72);
+    // ★★ [NEW-CYCLE-YIZI-STATS 2026-12-07] 一字数与统计条逐字一致（含各板）⇒ 72 → 73
+    expect(TVRB_RULES_VERSION).toBe(73);
   });
 
   // ★★ [ABN-MAINBOARD-GUARD 2026-11-14] 第三十四条「全场十日涨幅最高票」只认主板。
@@ -536,7 +537,8 @@ describe('tvrb · [RULES-BUMP-ALL] 规则升级后历史日也重算', () => {
     // ★★ [NEW-CYCLE-CONTINUE 2026-12-03] 新增第四十二/四十三条（新周期延续）⇒ 67 → 68
     // ★★ [NEW-CYCLE-RELAX / YIZI-TOPIC 2026-12-07] 放宽触发 + 第40条一字题材/总龙连板 ⇒ 70 → 71
     // ★★ [NEW-CYCLE-TOPIC-PRIMARY 2026-12-07] 题材改为 toggle 统计条同源（唯一主题材）⇒ 71 → 72
-    expect(TVRB_RULES_VERSION).toBe(72);
+    // ★★ [NEW-CYCLE-YIZI-STATS 2026-12-07] 一字数与统计条逐字一致（含各板）⇒ 72 → 73
+    expect(TVRB_RULES_VERSION).toBe(73);
     expect(_swCacheNo(readFileSync('public/sw.js', 'utf8'))).toBeGreaterThanOrEqual(67);
   });
 

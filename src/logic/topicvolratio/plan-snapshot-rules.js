@@ -513,7 +513,9 @@
 //   第40条 / 42 / 43 的题材来源从「`getTopicGroups` 多归属组」改为
 //   「`getPrimaryTopicMap` 唯一主题材（= 题材 toggle 统计条同源）」⇒ 选题材结论会变，
 //   旧存档（尤其 06-22 半导体）必须按新口径重算。71 → 72。
-export const TVRB_RULES_VERSION = 72;
+// ★★ [NEW-CYCLE-YIZI-STATS 2026-12-07 用户口径] 第40条的一字数必须与统计条逐字一致
+//   （含各板，不再加「只主板」过滤；买点侧仍只买主板）⇒ 72 → 73。
+export const TVRB_RULES_VERSION = 73;
 
 /**
  * 输入完整性指纹版本。新增 / 删除「完整性判据」时 +1 ⇒ 所有存档按新判据重算一次。
