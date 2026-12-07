@@ -457,17 +457,17 @@
                 />
               </div>
               <!-- ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条【首日破百 · 新周期】：
-               前两个交易日「最近多板」< 80、当天 > 100 ⇒ 新周期节点；
-               只买数量最多题材里的二板 1 只 + 三板 1 只，其它全部让路（唯一保留第三十七条续命）。
+               前一交易日「最近多板」< 100、当天 > 100 ⇒ 新周期节点；
+               只买一字最多题材里的 20日总龙 + 连板最高（相同 ⇒ 1 只），其它全部让路（唯一保留第三十七条续命）。
                它【不在常规题材块里】，单独列在灰化容器 .tvrb-buy-list【之外】——
-               今天唯一能买的 2 只不能被 grayscale 吞掉；未命中 / 凑不齐 ⇒ null ⇒ 不渲染。
+               今天唯一能买的 1~2 只不能被 grayscale 吞掉；未命中 / 判不出 ⇒ null ⇒ 不渲染。
                ⛔ 类名独立（.tvrb-newcycle-only-*）—— DOM 查询不能与其它通道混。 -->
               <div
                 v-if="newCycleBuy"
                 class="tvrb-newcycle-only-buy"
               >
                 <div class="tvrb-newcycle-only-label tvrb-selectable">
-                  {{ newCycleBuy.title || '首日破百 · 新周期买点（第四十条 · 只买这 2 只，旧规则全部让路）' }}
+                  {{ newCycleBuy.title || '首日破百 · 新周期买点（第四十条 · 只买 1~2 只，旧规则全部让路）' }}
                 </div>
                 <TvrbBuyBlock
                   :block="newCycleBuy"

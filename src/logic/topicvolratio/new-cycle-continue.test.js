@@ -67,6 +67,40 @@ describe('第42/43条 · 窗口阶段 resolveNewCyclePhase', function() {
     expect(r.phase).toBe('cash');
     expect(r.firstDay).toBe('2026-12-04');
   });
+
+  // ★ [NEW-CYCLE-RELAX 2026-12-07] 首日破百不再要求前两日 < 80：
+  //   前一交易日 < 100 且当天 > 100 即可；回落后再破百 ⇒ 新首日。
+  it('06-22 首次破百（89 → 110）⇒ trigger', function() {
+    const m = new Map([['2026-06-19', 84], ['2026-06-22', 110]]);
+    const r = resolveNewCyclePhase(m, '2026-06-22');
+    expect(r.phase).toBe('trigger');
+    expect(r.firstDay).toBe('2026-06-22');
+  });
+
+  it('06-29 回落再破百（06-26 84 → 06-29 137）⇒ 以 06-29 为新首日', function() {
+    const m = new Map([
+      ['2026-06-22', 110], ['2026-06-23', 95], ['2026-06-26', 84], ['2026-06-29', 137]
+    ]);
+    const r = resolveNewCyclePhase(m, '2026-06-29');
+    expect(r.phase).toBe('trigger');
+    expect(r.firstDay).toBe('2026-06-29');
+  });
+
+  it('08-11 首日破百（08-10 78 → 08-11 123）⇒ trigger', function() {
+    const m = new Map([['2026-08-10', 78], ['2026-08-11', 123]]);
+    const r = resolveNewCyclePhase(m, '2026-08-11');
+    expect(r.phase).toBe('trigger');
+    expect(r.firstDay).toBe('2026-08-11');
+  });
+
+  it('08-13 回落再破百（08-12 87 → 08-13 107）⇒ 以 08-13 为新首日', function() {
+    const m = new Map([
+      ['2026-08-11', 123], ['2026-08-12', 87], ['2026-08-13', 107]
+    ]);
+    const r = resolveNewCyclePhase(m, '2026-08-13');
+    expect(r.phase).toBe('trigger');
+    expect(r.firstDay).toBe('2026-08-13');
+  });
 });
 
 describe('第42/43条 · 选票 pickNewCycleContinue', function() {

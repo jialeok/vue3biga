@@ -15,14 +15,14 @@ R29_TOPIC_GATE_MIN_COUNT, R29_TOPIC_GATE_NO_BUY_TAG, R29_TOPIC_GATE_TONE, TVRB_A
 ROUNDABOUT_RULE_NO, ROUNDABOUT_BUY_TAG, ROUNDABOUT_BUY_TONE, ROUNDABOUT_BLOCK_TOPIC,
 ROUNDABOUT_GRAY_TAG, ROUNDABOUT_GRAY_TONE,
 NEW_CYCLE_RULE_NO, NEW_CYCLE_BUY_TAG, NEW_CYCLE_BUY_TONE, NEW_CYCLE_BLOCK_TOPIC,
-NEW_CYCLE_GRAY_TAG, NEW_CYCLE_GRAY_TONE, NEW_CYCLE_PREV_MAX, NEW_CYCLE_TODAY_MIN,
+NEW_CYCLE_GRAY_TAG, NEW_CYCLE_GRAY_TONE, NEW_CYCLE_PREV_BELOW, NEW_CYCLE_TODAY_MIN,
 AFTER_FIRST100_RULE_NO, AFTER_FIRST100_GRAY_TAG, AFTER_FIRST100_GRAY_TONE,
 NEW_CYCLE_CONTINUE_RULE_NO, NEW_CYCLE_WINDOW_RULE_NO, NEW_CYCLE_CONTINUE_BUY_TAG,
 NEW_CYCLE_CONTINUE_BUY_TONE, NEW_CYCLE_CONTINUE_GRAY_TAG, NEW_CYCLE_CONTINUE_GRAY_TONE,
 NEW_CYCLE_WINDOW_END_BELOW } from './tvrb-constants.js';
 // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条【首日破百 · 新周期】的唯一判定实现（纯函数）
 // ★★ [AFTER-FIRST100 2026-12-03 用户口径] 第四十一条【首日破百次日 · 全场空仓】的判定（同一份文件）
-import { judgeNewCycleTrigger, pickNewCycleStocks, judgeAfterFirst100 } from './new-cycle-first100.js';
+import { judgeNewCycleTrigger, judgeAfterFirst100 } from './new-cycle-first100.js';
 // ★★ [NEW-CYCLE-CONTINUE 2026-12-03 用户口径] 第四十二/四十三条：新周期延续（总龙 + 连板最高）
 import { pickNewCycleContinue } from './new-cycle-continue.js';
 // ★★ [RULE-35 2026-11-18 用户口径] 第三十五条【30日涨幅抱团】的判定纯函数（§6 唯一实现：
@@ -1067,7 +1067,7 @@ export function _applyRoundaboutSuccess(out, hit, fOpts, list) {
  * 只负责「把 2 只票做成一个 buy 块」（形状与 `_buildRoundaboutBuyBlock` 同款），
  * 判定与选票在 `new-cycle-first100.js`（纯函数，§6）。
  *
- * @param {Array<object>} rows `pickNewCycleStocks` 返回的两只：`{name, code, board, streak, pct, basis}`
+ * @param {Array<object>} rows `pickNewCycleContinue` 返回的 1~2 只：`{name, code, streak, r20pct, r20rank, isYizi}`
  * @param {Array} list 题材块数组（取成员补竞价占比）
  * @param {object} fOpts finishBuyBlock 入参
  * @param {{topic?:string, count?:number|null, note?:string, calc?:Array<string>}} [meta]
@@ -1077,30 +1077,38 @@ export function _buildNewCycleBuyBlock(rows, list, fOpts, meta) {
   const arr = (Array.isArray(rows) ? rows : []).filter(function(r) { return r && r.name; });
   if (arr.length === 0) return null;
   const m = meta || {};
+  const _roleOf = function(r) {
+    const isD = !!(m.dragon && r.name === m.dragon.name);
+    const isS = !!(m.streakTop && r.name === m.streakTop.name);
+    if (isD && isS) return '总龙+连板最高';
+    if (isD) return '题材总龙';
+    if (isS) return '连板最高';
+    return '候选';
+  };
   const facts = arr.map(function(r) {
     const member = _findMemberByName(list, r.name);
     return {
       seq: 0,
       name: String(r.name).trim(),
       dragonLabel: '',
-      dragonRank: null,
-      pct: _num(r.pct),
+      dragonRank: _num(r.r20rank),
+      pct: _num(r.r20pct),
       code: String(r.code || (member && member.code) || '').trim(),
-      pctText: formatRangePct(r.pct),
+      pctText: formatRangePct(r.r20pct),
       aucShare: member ? _num(member.aucShare) : null,
       position: ''
     };
   });
   facts.forEach(function(f, i) { f.seq = i + 1; });
 
-  const boardText = function(r) {
-    return (Number(r.board) === 3 ? '三板' : '二板') +
-      '（昨天收盘 ' + (Number(r.streak) || 0) + ' 连板）';
+  const pickText = function(r) {
+    return _roleOf(r) + '（20日第 ' + (r.r20rank === null || r.r20rank === undefined ? '—' : r.r20rank) +
+      ' 名 ' + (isFinite(Number(r.r20pct)) ? Number(r.r20pct).toFixed(2) + '%' : '—') +
+      '；昨天 ' + (Number(r.streak) || 0) + ' 连板' +
+      (r.isYizi === true ? '；竞价一字，等下杀买' : '') + '）';
   };
   const factLine = arr.map(function(r) {
-    return '【' + r.name + '】' + boardText(r) + '、10日涨幅 ' +
-      (isFinite(Number(r.pct)) ? Number(r.pct).toFixed(2) + '%' : '—') +
-      '（' + (r.basis === 'auction' ? '9:26 竞价口径' : '收盘口径') + '）';
+    return '【' + r.name + '】' + pickText(r);
   }).join('；');
 
   const block = {
@@ -1115,8 +1123,9 @@ export function _buildNewCycleBuyBlock(rows, list, fOpts, meta) {
     pickRank: null,
     reason: '【第' + NEW_CYCLE_RULE_NO + '条 · 首日破百 · 新周期】今天「最近多板」数量首次过百' +
       (meta && isFinite(Number(m.count)) ? '（' + m.count + ' 只）' : '') +
-      '，新周期开启、抱团规则让路 ⇒ 从数量最多的题材【' + String(m.topic || '') + '】里' +
-      '按昨天收盘口径选【昨天二板】1 只 + 【昨天三板】1 只（非竞价一字、10日涨幅取当天 9:26 竞价口径最高）。' + factLine + '。',
+      '，新周期开启、抱团规则让路 ⇒ 从【竞价一字最多】的题材【' + String(m.topic || '') + '】里' +
+      (isFinite(Number(m.yiziCount)) ? '（一字 ' + m.yiziCount + ' 只）' : '') +
+      '按 20日涨幅竞价口径选【题材总龙】+ 同题材【连板最高】（相同 ⇒ 只买 1 只；只主板；竞价一字照选、挂「等下杀买」）。' + factLine + '。',
     mode: 'newCycle',
     ruleNo: NEW_CYCLE_RULE_NO,
     isCandidate: false,
@@ -1126,14 +1135,13 @@ export function _buildNewCycleBuyBlock(rows, list, fOpts, meta) {
     picks: facts,
     notes: [
       '⚠️ 本行【不是】常规题材选股的结果：它按【最近多板首次过百 = 新周期节点】单独选出。',
-      '【触发】前两个交易日「最近多板」数量都 < 80、当天 > 100（严格）；只触发首次过百那一天。',
-      '【选票】数量最多的题材【' + String(m.topic || '') + '】里：昨天二板 + 昨天三板【合并成同一个候选池】，' +
-        '按【当天 9:26 竞价口径】10日涨幅降序取前 2 只（可能两只同为二板 / 同为三板 / 各一只，不要求各一只）；' +
-        '★ 板数按【昨天收盘口径的连板标签】算（与题材 toggle 上的首板/二板/三板同源；不是今天收盘的板数）；' +
-        '排除竞价一字（买不进）、只主板。'
+      '【触发】前一交易日「最近多板」数量 < 100、当天 > 100（严格）；连续过百不重复触发，回落到 100 以下后再破百算新首日。',
+      '【选题材】与题材 toggle 统计条同源（核心大类）：取【竞价一字最多】（只主板 + 9:25 一字）；并列取成员数最多；总成员 < 4 只作废。',
+      '【选票】该题材里：① 20日涨幅 · 9:26 竞价口径名次最靠前 = 题材总龙；② 同题材连板最高；' +
+        '两只相同 / 没有连板票 ⇒ 只买 1 只。只主板；竞价一字【照常选进、只挂「' + AUCTION_YIZI_WAIT_TAG + '」标签】（⛔ 不排除、不顺延）。'
     ].concat(Array.isArray(m.calc) ? m.calc : [])
       .concat([
-        '【让路】命中日只买这 2 只：第三十四条监管异动、第十九条空仓日、抱团 / 补涨 / 候补 / 新龙 / 承接 /' +
+        '【让路】命中日只买选出的 1~2 只：第三十四条监管异动、第十九条空仓日、抱团 / 补涨 / 候补 / 新龙 / 承接 /' +
           '绕异动等全部让路；唯一保留第三十七条【新龙续命】。卖点侧不变。',
         m.note ? ('⚠️ ' + m.note) : ''
       ]).filter(function(s) { return !!s; }),
@@ -1158,18 +1166,22 @@ export function _buildNewCycleBuyBlock(rows, list, fOpts, meta) {
     p.holdTag = '';
     p.position = '';
     p.newCycleBuy = true;
-    p.actionNote = '【第' + NEW_CYCLE_RULE_NO + '条 · 首日破百 · 新周期】' + boardText(r) +
-      '、10日涨幅 ' + (isFinite(Number(r.pct)) ? Number(r.pct).toFixed(2) + '%' : '—') +
-      '（' + (r.basis === 'auction' ? '9:26 竞价口径' : '收盘口径，竞价口径未就绪') + '）⇒ ' +
-      '今天照常买：它是数量最多题材【' + String(m.topic || '') + '】里「二板 + 三板合并候选池」的 10日涨幅' +
-      '第 ' + (Number(r.rank) || 1) + ' 名（共 ' + (Number(r.poolSize) || 1) + ' 只，非竞价一字、只主板；取前 2 名）。';
+    p.actionNote = '【第' + NEW_CYCLE_RULE_NO + '条 · 首日破百 · 新周期】' + pickText(r) + ' ⇒ ' +
+      '今天照常买：它是一字最多题材【' + String(m.topic || '') + '】里的' + _roleOf(r) +
+      '（20日涨幅取 9:26 竞价口径；只主板）。' +
+      (r.isYizi === true ? '竞价一字涨停 ⇒ 挂【' + AUCTION_YIZI_WAIT_TAG + '】，等下杀再买。' : '');
+    if (r.isYizi === true) {
+      p.waitBuyTag = AUCTION_YIZI_WAIT_TAG;
+      p.auctionYiziTag = AUCTION_YIZI_WAIT_TAG;
+    }
   });
   return block;
 }
 
 /**
  * ★★ [TOPIC-SOURCE 2026-12-03 用户报障「题材数量你计算不对吧」] ★★
- *   第四十 / 四十二 / 四十三条的「数量最多题材」必须与【早盘竞价看板 · 题材 toggle 统计条的数量】同源。
+ *   第42/43条按「数量最多题材」、第40条按「竞价一字最多题材」，
+ *   题材分组必须与【早盘竞价看板 · 题材 toggle 统计条】同源（第40条另读同一统计条的 `yiziCount`）。
  *
  * 用户原话：「打开早盘竞价看板，单独打开题材 toggle，里面不是有很多题材分类吗？都是不重复的，
  *   每个题材上面还有一栏统计条，上面写有题材平均量比，数量等，那个数量就是题材的总数量啊。
@@ -1180,35 +1192,39 @@ export function _buildNewCycleBuyBlock(rows, list, fOpts, meta) {
  *   那是「题材库细分串」分组；而 toggle 统计条是【核心大类】分组（core_topics 归一：
  *   半导体 + 通信 + 消费电子 … ⇒ 电子/通信/算力 70）⇒ 两个口径对不上，选出来的题材必然不同。
  * ⇒ 组合式把 toggle 那一份分组（`getTopicGroups(getTodayGroupList(d), d)`，✅ 与屏幕同一函数）
- *   作为 `opts.topicGroups` 注入；得分最高的大类即本条要买的题材。
+ *   作为 `opts.topicGroups` 注入；第42/43条取数量最高的大类，第40条取一字数量最高的大类。
  * ⚠️ 没注入（旧调用方 / 单测夹具）⇒ 退回按 `list` 细分题材块，§11 零行为变化。
  *
  * @param {Array} list 细分题材块（成员含 name / isYizi / code / pct / aucPct …）
  * @param {object} o 规则入参（读 o.topicGroups）
  * @returns {{topic:string, count:number|null, members:Array}|null}
  */
-function _pickTopicGroup(list, o) {
+function _countMainBoardYizi(members) {
+  let n = 0;
+  (Array.isArray(members) ? members : []).forEach(function(m) {
+    if (!m || m.isYizi !== true) return;
+    if (isMainBoardRankEligible(String(m.code || ''))) n++;
+  });
+  return n;
+}
+
+/**
+ * @param {Array} list 细分题材块
+ * @param {object} o 规则入参（读 o.topicGroups）
+ * @param {'count'|'yizi'} [pickMode] 选题材口径：
+ *   · 'count'（默认 / 第42/43条）= 成员数最多；
+ *   · 'yizi'（第40条，2026-12-07 用户口径）= 竞价一字最多（只主板），并列取成员数最多，总成员 < 4 作废。
+ */
+function _pickTopicGroup(list, o, pickMode) {
+  const byYizi = pickMode === 'yizi';
   const tg = (o && Array.isArray(o.topicGroups)) ? o.topicGroups : null;
   const blocks = (Array.isArray(list) ? list : []).filter(function(t) {
     return t && t.topic && Array.isArray(t.members) && t.members.length > 0;
   });
   if (tg && tg.length > 0) {
     // ① 与 toggle 同源：核心大类分组，数量 = 该组正式名单股票数
-    let best = null;
-    tg.forEach(function(g) {
-      if (!g || !g.topic || !Array.isArray(g.members) || g.members.length === 0) return;
-      const c = _num(g.count);
-      if (c === null) return;
-      if (!best) { best = g; return; }
-      const bc = _num(best.count);
-      if (c > bc) { best = g; return; }
-      if (c === bc) {
-        const oa = _num(g.order); const ob = _num(best.order);
-        if ((oa === null ? 9999 : oa) < (ob === null ? 9999 : ob)) best = g;
-      }
-    });
-    if (!best) return null;
-    // ② 大类成员名 → 细分题材块里的原始成员（保留 code / isYizi / pct 等判定字段）
+    // ② 优先用 toggle 一起带下来的 `membersDetail`（完整成员行，不依赖 list 是否收录）；
+    //    旧调用方没有 `membersDetail` ⇒ 退回「成员名 → 细分题材块」映射（§11 兼容）。
     const byName = new Map();
     blocks.forEach(function(b) {
       b.members.forEach(function(m) {
@@ -1216,28 +1232,74 @@ function _pickTopicGroup(list, o) {
         if (nm && !byName.has(nm)) byName.set(nm, m);
       });
     });
-    const members = [];
-    best.members.forEach(function(n) {
-      const nm = String(n || '').trim();
-      const m = nm ? byName.get(nm) : null;
-      if (m) members.push(m);
+    const cands = [];
+    tg.forEach(function(g) {
+      if (!g || !g.topic || !Array.isArray(g.members) || g.members.length === 0) return;
+      const c = _num(g.count);
+      if (c === null) return;
+      if (byYizi && c < 4) return;   // 用户口径：总成员 < 4 只作废（与常规门槛一致）
+      let members = [];
+      if (Array.isArray(g.membersDetail) && g.membersDetail.length > 0) {
+        members = g.membersDetail.filter(function(m) { return !!(m && m.name); });
+      } else {
+        g.members.forEach(function(n) {
+          const nm = String(n || '').trim();
+          const m = nm ? byName.get(nm) : null;
+          if (m) members.push(m);
+        });
+      }
+      if (members.length === 0) return;
+      const yz = (_num(g.yiziCount) !== null) ? _num(g.yiziCount) : _countMainBoardYizi(members);
+      cands.push({
+        topic: String(g.topic || ''),
+        count: c,
+        yiziCount: yz,
+        order: _num(g.order),
+        members: members
+      });
     });
-    if (members.length === 0) return null;
-    return { topic: String(best.topic || ''), count: _num(best.count), members: members };
+    let best = null;
+    cands.forEach(function(x) {
+      if (!best) { best = x; return; }
+      if (byYizi) {
+        if (x.yiziCount > best.yiziCount) { best = x; return; }
+        if (x.yiziCount < best.yiziCount) return;
+      }
+      if (x.count > best.count) { best = x; return; }
+      if (x.count < best.count) return;
+      const oa = (x.order === null ? 9999 : x.order);
+      const ob = (best.order === null ? 9999 : best.order);
+      if (oa < ob) best = x;
+    });
+    if (!best) return null;
+    return { topic: best.topic, count: best.count, members: best.members, yiziCount: best.yiziCount };
   }
-  // ③ 旧口径（未注入 topicGroups）：细分题材块里数量最多者
-  let block = null;
-  blocks.forEach(function(b) {
+  // ③ 旧口径（未注入 topicGroups）：细分题材块
+  const cands = blocks.map(function(b) {
     const c = _num(b.count);
-    if (c === null) return;
-    if (!block) { block = b; return; }
-    const cur = _num(block.count);
-    if (c > cur) { block = b; return; }
-    if (c === cur && _num(b.rank) !== null && _num(block.rank) !== null &&
-        _num(b.rank) < _num(block.rank)) block = b;
+    if (c === null) return null;
+    const yz = (_num(b.yiziCount) !== null) ? _num(b.yiziCount) : _countMainBoardYizi(b.members);
+    return { topic: String(b.topic || ''), count: c, yiziCount: yz, rank: _num(b.rank), members: b.members };
+  }).filter(function(x) {
+    if (!x) return false;
+    if (byYizi && x.count < 4) return false;
+    return true;
   });
-  if (!block) return null;
-  return { topic: String(block.topic || ''), count: _num(block.count), members: block.members };
+  let best = null;
+  cands.forEach(function(x) {
+    if (!best) { best = x; return; }
+    if (byYizi) {
+      if (x.yiziCount > best.yiziCount) { best = x; return; }
+      if (x.yiziCount < best.yiziCount) return;
+    }
+    if (x.count > best.count) { best = x; return; }
+    if (x.count < best.count) return;
+    const ra = (x.rank === null ? 9999 : x.rank);
+    const rb = (best.rank === null ? 9999 : best.rank);
+    if (ra < rb) best = x;
+  });
+  if (!best) return null;
+  return { topic: best.topic, count: best.count, members: best.members, yiziCount: best.yiziCount };
 }
 
 /**
@@ -1247,23 +1309,25 @@ function _pickTopicGroup(list, o) {
  * 用户原话：
  *   「所以这个是一个新节点，所有规则要让路的，包括异动，因为新周期开始，就开始选新股票了」
  *   「除了续命，所以其它全部灰化，因为续命实际上不是买点……续命可以保留（作为当天持有或者卖出依据）」
- *   「没有二板或者三板就是当天不出票」
+ *   ★ 2026-12-07 用户修订：「首次破百日，是不限制前面两天是否数量小于80」「前面门槛降低了，
+ *     前面两天小于100就可以」「一字选题材只用于第40条，42-43条还是按照原来的数量计算」
+ *     「第40条选票直接换成『20日总龙 + 连板最高』」。
  *
  * ⇒ 命中日：
- *   · 只买【数量最多题材】里「昨天二板 + 昨天三板」合并池按 10日涨幅取前 2 只；
+ *   · 只买【竞价一字最多题材】里的「20日竞价总龙 + 同题材连板最高」（相同 / 无连板 ⇒ 1 只）；
  *   · 其它所有买点行灰化（【首日破百 · 其它不买】）、移出 buyNames，独立通道直接让路（置 null）；
  *   · 第三十四条（全场空仓）与第十九条（空仓提醒）也被压过（标语的 show 关掉）；
  *   · 唯一保留 `out.newDragonLife`（第三十七条续命：不是买点，是持有 / 卖出依据）。
  * ⚠️ 必须排在【所有块级改写之后、卖点段之前】；数据闸门仍在更后面（数据缺失优先硬空仓）。
  *
  * @param {object} out 计划（原地改）
- * @param {{counts?:object, streakByName?:Map, pctMap?:Map}} [opts]
+ * @param {{counts?:object, streakByName?:Map, pctMap?:Map, range20Rank?:Map, topicGroups?:Array}} [opts]
  * @param {Array} list 题材块数组
  * @param {object} fOpts finishBuyBlock 入参
  * @returns {{hit:boolean, topic:string, count:number|null, picks:Array, note:string}}
  */
 export function _applyNewCycleFirst100(out, opts, list, fOpts) {
-  const res = { hit: false, topic: '', count: null, picks: [], note: '' };
+  const res = { hit: false, topic: '', count: null, yiziCount: null, picks: [], note: '' };
   if (!out || typeof out !== 'object') return res;
   const o = opts || {};
   // ★★ [NEW-CYCLE-KEY 2026-12-02 用户报障「11-30 还是老结果」] 🔴 键名对不上：
@@ -1300,12 +1364,14 @@ export function _applyNewCycleFirst100(out, opts, list, fOpts) {
     return res;
   }
 
-  // ① 数量最多的题材（★ 与题材 toggle 统计条同源：核心大类分组；未注入 ⇒ 细分题材块）
-  const topicBlock = _pickTopicGroup(list, o);
+  // ① 一字最多的题材（★ 与题材 toggle 统计条同源：核心大类分组；未注入 ⇒ 细分题材块）
+  //   ★ [NEW-CYCLE-YIZI-TOPIC 2026-12-07 用户口径] 只改第40条：竞价一字最多（只主板），
+  //     并列取成员数最多；总成员 < 4 只作废。第42/43条仍走默认 'count'。
+  const topicBlock = _pickTopicGroup(list, o, 'yizi');
 
   res.hit = true;
   if (!topicBlock) {
-    res.note = '读不到任何题材成员 ⇒ 本条【判不出】，本次不接管（其它规则照常）。';
+    res.note = '读不到可用题材（总成员 ≥ 4 且有一字统计）⇒ 本条【判不出】，本次不接管（其它规则照常）。';
     out.newCycle = {
       ok: true, hit: false,
       today: trig.today, prev: trig.prev, prev2: trig.prev2,
@@ -1316,10 +1382,13 @@ export function _applyNewCycleFirst100(out, opts, list, fOpts) {
   }
   res.topic = String(topicBlock.topic || '');
   res.count = _num(topicBlock.count);
+  res.yiziCount = _num(topicBlock.yiziCount);
 
-  // ② 选票（纯函数：只主板 / 非竞价一字 / 二板+三板合并池按 10日涨幅取前 2）
+  // ② 选票（★ 2026-12-07 用户口径：改用第42/43条同一方法 —— 20日总龙 + 连板最高；
+  //   含竞价一字，只挂「等下杀买」；总龙=连板最高 ⇒ 只买 1 只）
   const streakMap = (o.streakByName instanceof Map) ? o.streakByName : null;
   const pctMap = (o.pctMap instanceof Map) ? o.pctMap : null;
+  const r20Map = (o.range20Rank instanceof Map) ? o.range20Rank : null;
   let usedClose = false;
   const streakOf = function(name) {
     if (!streakMap) return null;
@@ -1336,22 +1405,35 @@ export function _applyNewCycleFirst100(out, opts, list, fOpts) {
     usedClose = true;
     return { pct: _num(member && member.pct), basis: 'close' };
   };
-  const picked = pickNewCycleStocks({
+  const picked = pickNewCycleContinue({
     members: topicBlock.members,
     streakOf: streakOf,
+    rank20Of: function(name) {
+      if (!r20Map) return null;
+      return r20Map.get(String(name || '').trim()) || null;
+    },
     pctOf: pctOf,
     mainBoardOf: function(code) { return isMainBoardRankEligible(code); }
   });
-  // ★ [NEW-CYCLE-MERGED 2026-12-03] 合并池取前 2（同板 / 混板均可），⛔ 不再分档各取第 1
+  if (!picked.ok) {
+    // ★ [§10] 20日竞价名次 / 名单未就绪 ⇒ 判不出总龙，不接管（旧规则照常），⛔ 不猜。
+    res.note = picked.note;
+    out.newCycle = {
+      ok: true, hit: false,
+      today: trig.today, prev: trig.prev, prev2: trig.prev2,
+      note: res.note
+    };
+    out.notes.push('⚠️【第' + NEW_CYCLE_RULE_NO + '条 · 首日破百 · 新周期】' + res.note);
+    return res;
+  }
   const rows = (Array.isArray(picked.picks) ? picked.picks : []).slice();
-  const complete = picked.missing.length === 0;
-  const keep = new Set(complete ? rows.map(function(r) { return r.name; }) : []);
+  const keep = new Set(rows.map(function(r) { return r.name; }));
   res.picks = rows;
   res.note = picked.note || '';
 
   // ★★ [NEW-CYCLE-CALC 2026-12-03 用户要求] 「那两只股票是计算出来的，不是指定的」
   //   ⇒ 说明里逐步写出：触发计数 → 题材排名 → 两档候选与名次 → 取第 1 名。
-  //   ⛔ 这里的数字全部来自本次真实计算（trig / res / picked.pools），不许另写死的示例。
+  //   ⛔ 这里的数字全部来自本次真实计算（trig / res / picked），不许另写死的示例。
   const _pctTxt = function(v) { return isFinite(Number(v)) ? Number(v).toFixed(2) + '%' : '—'; };
   const _calcBasis = usedClose ? '收盘口径' : '9:26 竞价口径';
   const _calcBasisNote = usedClose ? '；竞价口径未就绪' : '';
@@ -1360,41 +1442,52 @@ export function _applyNewCycleFirst100(out, opts, list, fOpts) {
   const _rankSrc = (Array.isArray(o.topicGroups) && o.topicGroups.length > 0)
     ? o.topicGroups.filter(function(t) {
         return t && t.topic && Array.isArray(t.members) && t.members.length > 0 && _num(t.count) !== null;
-      }).map(function(t) { return { topic: t.topic, count: t.count, rank: t.order }; })
+      }).map(function(t) {
+        return { topic: t.topic, count: t.count, yiziCount: _num(t.yiziCount), rank: t.order };
+      })
     : list;
   const _rankTopics = (Array.isArray(_rankSrc) ? _rankSrc : []).filter(function(t) {
     return t && t.topic && Array.isArray(t.members) && t.members.length > 0 && _num(t.count) !== null;
   }).slice().sort(function(a, b) {
+    const ya = _num(a.yiziCount); const yb = _num(b.yiziCount);
+    const dy = (yb === null ? -1 : yb) - (ya === null ? -1 : ya);
+    if (dy !== 0) return dy;
     const d = _num(b.count) - _num(a.count);
     if (d !== 0) return d;
     const ra = _num(a.rank); const rb = _num(b.rank);
     return (ra === null ? 999 : ra) - (rb === null ? 999 : rb);
   }).slice(0, 3);
   const _topicTxt = _rankTopics.map(function(t) {
-    return t.topic + '(' + _num(t.count) + '只)';
+    const yz = _num(t.yiziCount);
+    return t.topic + '(' + _num(t.count) + '只' + (yz === null ? '' : '·一字' + yz) + ')';
   }).join(' > ');
-  const _poolLine = function(label, pool) {
-    const arr = Array.isArray(pool) ? pool : [];
-    if (arr.length < 2) {
-      return label + '：候选 ' + arr.length + ' 只 ⇒ 凑不满 2 只（当天不出票）' +
-        (arr.length ? '（仅 ' + arr[0].name + ' ' + _pctTxt(arr[0].pct) + '）' : '');
-    }
-    return label + '：候选 ' + arr.length + ' 只（按' + _calcBasis + '排序' + _calcBasisNote + '）→ ' +
-      arr.slice(0, 4).map(function(r, i) {
-        return (i + 1) + '.' + r.name + ' ' + _pctTxt(r.pct) +
-          '(' + (Number(r.board) === 3 ? '三板' : '二板') + ')';
-      }).join('、') + (arr.length > 4 ? ' 等' : '') + ' ⇒ 取前 2 名。';
+  const _roleOf = function(r) {
+    const isD = !!(picked.dragon && r.name === picked.dragon.name);
+    const isS = !!(picked.streakTop && r.name === picked.streakTop.name);
+    if (isD && isS) return '总龙+连板最高';
+    if (isD) return '题材总龙（20日名次最靠前）';
+    if (isS) return '连板最高';
+    return '候选';
+  };
+  const _rowTxt = function(r) {
+    return r.name + '（' + _roleOf(r) +
+      (r.isYizi === true ? '；竞价一字，等下杀买' : '') +
+      '；20日第 ' + (r.r20rank === null || r.r20rank === undefined ? '—' : r.r20rank) + ' 名 ' +
+      _pctTxt(r.r20pct) + '；昨天 ' + (Number(r.streak) || 0) + ' 连板）';
   };
   const calcLines = [
-    '【计算过程 · 可逐条对照】① 触发：前二交易日 ' + trig.prev2 + ' → 前一交易日 ' + trig.prev +
-      ' → 当天 ' + trig.today + '（看板顶部「最近多板」合计行数；前两日都 < 80、当天 > 100，严格比较）。',
-    '② 选题材：按成员数从多到少 ' + (_topicTxt || '—') + ' ⇒ 取【' + res.topic + '】' +
-      ((res.count !== null && res.count !== undefined) ? '（' + res.count + ' 只）' : '') + '。',
-    '③ ' + _poolLine('合并候选池（昨天收盘 2 连板 + 3 连板 · 只主板 · 非竞价一字 · 10日涨幅可判）',
-      picked.pools && picked.pools.all),
-    '④ 取前 2 名，⛔ 不要求各一只：可能两只同为二板 / 同为三板 / 各一只（11-30 = 一只二板 + 一只三板）。',
-    '★ 上面两只不是预先指定的：先按三日计数触发 → 再按题材成员数选题材 → 合并池按 10日涨幅取前 2 名；' +
-      '换一天数据变了，票就跟着变。'
+    '【计算过程 · 可逐条对照】① 触发：前一交易日 ' + trig.prev +
+      ' → 当天 ' + trig.today + '（看板顶部「最近多板」合计行数；前一交易日 < 100、当天 > 100，严格比较；' +
+      '不再要求前两日 < 80）。',
+    '② 选题材：按竞价一字数量（只主板·9:25 一字）从多到少 ' + (_topicTxt || '—') + ' ⇒ 取【' + res.topic + '】' +
+      ((res.count !== null && res.count !== undefined) ? '（总成员 ' + res.count + ' 只）' : '') + '。',
+    '③ 选票：该题材里【20日涨幅 · 9:26 竞价口径】名次最靠前 = 题材总龙' +
+      (picked.dragon ? '【' + picked.dragon.name + '】' : '—') + '；同题材【连板最高】= ' +
+      (picked.streakTop ? '【' + picked.streakTop.name + '】（' + (Number(picked.streakTop.streak) || 0) + ' 连板）' : '无（只买总龙）') +
+      '；两只相同 ⇒ 只买 1 只。',
+    '④ 本次买：' + (rows.length ? rows.map(_rowTxt).join('、') : '无') +
+      (_calcBasisNote ? '（' + _calcBasis + _calcBasisNote + '）' : '') + '。',
+    '★ 票不是预先指定的：先按计数触发 → 再按一字数量选题材 → 再按20日竞价名次 + 连板算票；换一天数据变了，票就跟着变。'
   ];
   res.calc = calcLines;
 
@@ -1405,7 +1498,7 @@ export function _applyNewCycleFirst100(out, opts, list, fOpts) {
     if (k !== 'newDragonLife') out[k] = null;
     if (out.buy && typeof out.buy === 'object') out.buy[k] = null;
   });
-  // 第三十四条 / 第十九条让路（标语会与「今天只买这 2 只」正面矛盾）
+  // 第三十四条 / 第十九条让路（标语会与「今天只买 1~2 只」正面矛盾）
   out.abnormal = TVRB_ABNORMAL_NONE;
   out.cashAlert = TVRB_CASH_ALERT_NONE;
 
@@ -1427,14 +1520,16 @@ export function _applyNewCycleFirst100(out, opts, list, fOpts) {
         p.buyActionTone = NEW_CYCLE_BUY_TONE;
         p.newCycleBuy = true;
         const r = rows.filter(function(x) { return x.name === nm; })[0] || {};
-        p.actionNote = '【第' + NEW_CYCLE_RULE_NO + '条 · 首日破百 · 新周期】' +
-          (Number(r.board) === 3 ? '三板' : '二板') + '（昨天收盘 ' + (Number(r.streak) || 0) + ' 连板）、' +
-          '10日涨幅 ' + (isFinite(Number(r.pct)) ? Number(r.pct).toFixed(2) + '%' : '—') +
-          '（' + (r.basis === 'auction' ? '9:26 竞价口径' : '收盘口径，竞价口径未就绪') + '）⇒ 今天照常买' +
-          (Number(r.poolSize) > 1
-            ? '（「二板+三板」合并候选池 ' + Number(r.poolSize) + ' 只，10日涨幅排第 ' +
-              (Number(r.rank) || 1) + ' 名，取前 2 名）。'
-            : '（合并候选池只有 1 只）。');
+        p.actionNote = '【第' + NEW_CYCLE_RULE_NO + '条 · 首日破百 · 新周期】' + _roleOf(r) +
+          '（20日涨幅第 ' + (r.r20rank === null || r.r20rank === undefined ? '—' : r.r20rank) + ' 名 ' +
+          _pctTxt(r.r20pct) + '；昨天 ' + (Number(r.streak) || 0) + ' 连板）⇒ 今天照常买' +
+          (r.isYizi === true
+            ? '；竞价一字涨停 ⇒ 挂【' + AUCTION_YIZI_WAIT_TAG + '】，等下杀再买。'
+            : '。');
+        if (r.isYizi === true) {
+          p.waitBuyTag = AUCTION_YIZI_WAIT_TAG;
+          p.auctionYiziTag = AUCTION_YIZI_WAIT_TAG;
+        }
         if (out.buyNames && typeof out.buyNames.add === 'function') out.buyNames.add(nm);
         return;
       }
@@ -1452,13 +1547,13 @@ export function _applyNewCycleFirst100(out, opts, list, fOpts) {
       p.newCycleGray = true;
       if (_alreadyNoBuy) {
         p.actionNote = String(p.actionNote || '') +
-          '；【第' + NEW_CYCLE_RULE_NO + '条】今天只买数量最多题材【' + res.topic +
-          '】里「二板+三板」合并池按 10日涨幅取前 2 只 ⇒ 本股今天不买（灰化），旧规则让路。';
+          '；【第' + NEW_CYCLE_RULE_NO + '条】今天只买【一字最多】题材【' + res.topic +
+          '】里的「20日竞价总龙 + 连板最高」 ⇒ 本股今天不买（灰化），旧规则让路。';
       } else {
         p.buyActionTag = NEW_CYCLE_GRAY_TAG;
         p.buyActionTone = NEW_CYCLE_GRAY_TONE;
-        p.actionNote = '【第' + NEW_CYCLE_RULE_NO + '条 · 首日破百 · 新周期】今天只买数量最多题材【' +
-          res.topic + '】「二板+三板」合并池按 10日涨幅取前 2 只；本股今天【不买】—— 所有旧规则（异动 / 空仓日 / 抱团 /' +
+        p.actionNote = '【第' + NEW_CYCLE_RULE_NO + '条 · 首日破百 · 新周期】今天只买【一字最多】题材【' +
+          res.topic + '】里的「20日竞价总龙 + 连板最高」；本股今天【不买】—— 所有旧规则（异动 / 空仓日 / 抱团 /' +
           '候补 / 新龙 / 补涨 / 承接 / 绕异动）在这个节点一律让路。⛔ 不替补、不顺延。';
       }
       if (out.buyNames && typeof out.buyNames.delete === 'function') out.buyNames.delete(nm);
@@ -1469,12 +1564,15 @@ export function _applyNewCycleFirst100(out, opts, list, fOpts) {
   // ⑤ 不在任何题材块里的命中股 ⇒ 独立块（灰化容器之外）
   const remain = rows.filter(function(r) { return !found.has(r.name); });
   let blk = null;
-  if (complete && remain.length > 0) {
+  if (remain.length > 0) {
     blk = _buildNewCycleBuyBlock(remain, list, fOpts, {
       topic: res.topic,
       count: res.count,
+      yiziCount: res.yiziCount,
+      dragon: picked.dragon,
+      streakTop: picked.streakTop,
       calc: calcLines,
-      note: usedClose ? '10日涨幅的竞价口径未就绪 ⇒ 本行已退回收盘口径（说明里逐行标注）。' : ''
+      note: usedClose ? '10日涨幅的竞价口径未就绪 ⇒ 展示用 10日涨幅已退回收盘口径（选票仍按 20日竞价名次 / 连板）。' : ''
     });
     if (blk) {
       out.newCycleBuy = blk;
@@ -1494,7 +1592,6 @@ export function _applyNewCycleFirst100(out, opts, list, fOpts) {
   }
 
   // ⑦ 事实留痕（视图 / 存档 / 说明区）
-  const basisText = usedClose ? '（10日涨幅：竞价口径未就绪的票退回收盘口径）' : '（10日涨幅：9:26 竞价口径）';
   out.newCycle = {
     ok: true,
     hit: true,
@@ -1503,24 +1600,30 @@ export function _applyNewCycleFirst100(out, opts, list, fOpts) {
     prev2: trig.prev2,
     topic: res.topic,
     count: res.count,
+    yiziCount: res.yiziCount,
     picks: rows.map(function(r) {
-      return { name: r.name, code: r.code, board: r.board, streak: r.streak, pct: r.pct, basis: r.basis };
+      return {
+        name: r.name, code: r.code, streak: r.streak,
+        r20pct: r.r20pct, r20rank: r.r20rank, pct10: r.pct10,
+        isYizi: r.isYizi === true
+      };
     }),
-    missing: picked.missing.slice(),
+    missing: [],
     note: res.note,
     calc: calcLines.slice()
   };
-  const factText = '前两个交易日 ' + trig.prev2 + ' → ' + trig.prev + ' 只（都 < ' +
-    NEW_CYCLE_PREV_MAX + '），今天 ' + trig.today + ' 只（> ' + NEW_CYCLE_TODAY_MIN +
-    '）⇒ 最近多板首次过百 = 新周期节点。';
+  const factText = '前一交易日 ' + trig.prev + ' 只（< ' + NEW_CYCLE_PREV_BELOW + '），今天 ' +
+    trig.today + ' 只（> ' + NEW_CYCLE_TODAY_MIN + '）⇒ 最近多板首次破百 = 新周期节点。';
   out.notes.push('⚠️【第' + NEW_CYCLE_RULE_NO + '条 · 首日破百 · 新周期】' + factText +
-    '数量最多的题材【' + res.topic + '】' + (res.count === null ? '' : '（' + res.count + ' 只）') +
+    '【一字最多】的题材【' + res.topic + '】' + (res.count === null ? '' : '（' + res.count + ' 只') +
+      (res.yiziCount === null ? '' : '，一字 ' + res.yiziCount + ' 只') + '）' +
     ' ⇒ 选：' + (rows.length ? rows.map(function(r) {
-      return '【' + r.name + '】' + (Number(r.board) === 3 ? '三板' : '二板') + '（昨 ' +
-        (Number(r.streak) || 0) + ' 连板）10日 ' +
-        (isFinite(Number(r.pct)) ? Number(r.pct).toFixed(2) + '%' : '—');
-    }).join('、') : '无') + basisText + '。' +
-    (complete
+      return '【' + r.name + '】' + _roleOf(r) + '（20日第 ' +
+        (r.r20rank === null || r.r20rank === undefined ? '—' : r.r20rank) + ' 名 ' +
+        _pctTxt(r.r20pct) + '；昨 ' + (Number(r.streak) || 0) + ' 连板' +
+        (r.isYizi === true ? '；竞价一字等下杀买' : '') + '）';
+    }).join('、') : '无') + '。' +
+    (rows.length > 0
       ? '其它买点今天【全部让路 / 灰化】（含第三十四条监管异动、第十九条空仓日、抱团 / 补涨 / 候补 /' +
         '新龙 / 承接 / 绕异动）；唯一保留第三十七条【新龙续命】。卖点侧不变。'
       : ('⚠️ ' + res.note + '（今天不出票；旧规则同样让路，不会回退去选别的票。）')));

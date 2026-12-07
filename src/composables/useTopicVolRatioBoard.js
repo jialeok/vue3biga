@@ -75,7 +75,7 @@ import { ensureSuspendSet } from '../logic/auction/suspend.js';
 //   ⚠️ readRangePctForDate 是【纯只读】（stock_range_pct 表，带 date 列）⇒ 不消耗猫抓额度。
 //   ⚠️ 它必须【异步提前读】，因为下面 data 是【同步 computed】（computed 里不能 await）。
 import { readRangePctForDate } from '../data/stock-range-pct.js';
-import { getPreviousTradingDay } from '../logic/date/trading-day-helpers.js';
+import { getPreviousTradingDay, isTradingDay } from '../logic/date/trading-day-helpers.js';
 // ★★ [TVRB-926 2026-10-14 用户口径] 【9:26 口径】的区间涨幅（买点侧专用）：
 //   区间涨幅的 T 腿在 15:00 后被由竞价涨幅换成收盘涨幅 ⇒ 组内十日涨幅重排 ⇒ 龙一换人 ⇒
 //   买点侧选出来的票跟早上 9:26 看到的不一样。本读取器用已落库的
@@ -134,7 +134,7 @@ import {
   hasTvrbAuctionBoardVerdict
 } from '../logic/topicvolratio/tvrb-auction-board.js';
 // ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 二修] 把全日 9:25 指标行建成 `名称 -> 竞价涨幅` Map（§6 只解析一次）
-import { buildAuctionPctMap } from '../logic/auction/limit-up.js';
+import { buildAuctionPctMap, isAuctionYiZi, isMainBoardRankEligible } from '../logic/auction/limit-up.js';
 // ★★ [RULE-35 2026-11-18 用户口径] 第三十五条【30日涨幅抱团】的候选池（9:26 竞价口径 · 只主板）。
 //   与 20 日榜同款 API：ensure 触发计算（幂等 / 会话缓存 / 单飞）→ Token 建立响应式依赖 →
 //   get 读发布结果（ready=false ⇒ 判不出，规则层不接管并如实标注，§10）。
@@ -318,8 +318,8 @@ import { _isAuctionWatchlistIndexReady } from '../data/watchlist-and-metrics.js'
 //   getCoreTopicsVersion() = 响应式版本号（云端加载完成 / 用户改完核心词 ⇒ computed 自动重算）。
 //   ⛔ 规则层拿到的永远是「数组」而不是「自己去读表」（§5 Data 层职责）。
 import { getCoreTopics, getCoreTopicsForDate, getCoreTopicsVersion, isCoreTopicsCloudLoaded, getHiddenTopicTokensForDate, getTempCoreWindowsForDate, getTopicGroups } from '../logic/topic/rules.js';
-// ★★ [TOPIC-SOURCE 2026-12-03 用户报障] 「数量最多题材」的唯一真相 = 早盘竞价看板题材 toggle 的统计条：
-//   那个统计条就是对 `getTopicGroups(正式名单, 当日)` 的成员数 + 平均竞价量比 ⇒ 这里直接复用同一份分组。
+// ★★ [TOPIC-SOURCE 2026-12-03 用户报障] 题材分组的唯一真相 = 早盘竞价看板题材 toggle 的统计条：
+//   那个统计条就是对 `getTopicGroups(正式名单, 当日)` 的成员数 / 一字数 + 平均竞价量比 ⇒ 这里直接复用同一份分组。
 import { getTodayGroupList } from '../logic/auction/auction-helpers.js';
 // [TEMP-CORE-SCOPE 2026-11-27] 老题材取词后按展示日隔离临时词（题材库并集缓存没有日期维度）
 import { filterHiddenTopicText } from '../logic/topic/temp-core-topic.js';
@@ -2524,13 +2524,20 @@ export function useTopicVolRatioBoard() {
       //   ⛔ 不用「今天往前数 3 天」硬猜（跨多次破百会算错）。今天计数没到 ⇒ ok:false（不定稿）。
       //   🔴 [TDZ-FIX 2026-12-03 用户报障「Cannot access 'gk' before initialization」]
       //      本段必须放在 `_ncRm` / `_ncCountOf` 的 const 声明【之后】——之前插在前面触发暂时性死区。
+      // ★★ [NEW-CYCLE-POLLUTION 2026-12-07 用户口径] `recent_multi_data` 里有周末 / 非交易日的
+      //   污染行（如 2026-08-08 周六 116），会把「首日破百」判到周六、把 08-11 窗口判成 none。
+      //   ⇒ 建窗口用 map 时只纳入【真实交易日】（看板顶部的交易日链同一判据），
+      //     ⛔ 不物理删除数据库行（避免误杀正常数据），只过滤计算输入。
       const _ncCountsMap = new Map();
-      Object.keys(_ncRm).forEach(function(k) { _ncCountsMap.set(k, _ncCountOf(k)); });
+      Object.keys(_ncRm).forEach(function(k) {
+        if (!isTradingDay(k)) return;
+        _ncCountsMap.set(k, _ncCountOf(k));
+      });
       const _ncPhase = resolveNewCyclePhase(_ncCountsMap, d);
       // ★★ [TOPIC-SOURCE 2026-12-03 用户报障「题材数量你计算不对吧」] ★★
-      //   第四十 / 四十二 / 四十三条的「数量最多题材」必须和【早盘竞价看板 · 题材 toggle 统计条】同源：
-      //   那个统计条 = `getTopicGroups(当日正式名单, 当日)` 的成员数（核心大类归一，如 12-02 电子/通信/算力 70），
-      //   ⛔ 不是细分题材块（半导体 53 / 通信 11 …）。
+      //   第42/43条按「数量最多题材」、第40条按「竞价一字最多题材」，都必须和
+      //   【早盘竞价看板 · 题材 toggle 统计条】同源：那个统计条 = `getTopicGroups(当日正式名单, 当日)`
+      //   的成员数 / 一字数（核心大类归一，如 12-02 电子/通信/算力 70），⛔ 不是细分题材块（半导体 53 / 通信 11 …）。
       //   这里直接调同一个函数（§6 单一真相），把「大类 + 成员名」注入规则层。
       //   取不到（数据没到 / 抛错）⇒ null ⇒ 规则层退回旧口径（§11 零行为变化）。
       const _ncTopicGroups = (function() {
@@ -2538,6 +2545,11 @@ export function useTopicVolRatioBoard() {
           const _rows = getTodayGroupList('auction', d) || [];
           if (!Array.isArray(_rows) || _rows.length === 0) return null;
           const _gs = getTopicGroups(_rows, d) || [];
+          const _rowByName = new Map();
+          _rows.forEach(function(r) {
+            const nm = String((r && r.stock) || '').trim();
+            if (nm && !_rowByName.has(nm)) _rowByName.set(nm, r);
+          });
           const _out = [];
           _gs.forEach(function(g, i) {
             const tp = String((g && g.topic) || '').trim();
@@ -2545,7 +2557,29 @@ export function useTopicVolRatioBoard() {
               .map(function(s) { return String((s && s.stock) || '').trim(); })
               .filter(function(n) { return !!n; });
             if (!tp || tp === '其它' || members.length === 0) return;
-            _out.push({ topic: tp, count: members.length, order: i, members: members });
+            // ★ [NEW-CYCLE-YIZI-TOPIC 2026-12-07] 第40条选题材要「一字数量」：
+            //   只认【主板 + 9:25 竞价一字】——与题材 toggle 同一份行数据 / 同一份 isAuctionYiZi。
+            let yiziCount = 0;
+            // ★ [NEW-CYCLE-YIZI-TOPIC 2026-12-07] 把 toggle 这一组的完整成员行一起带下去：
+            //   规则层选票不能再依赖 `list`（细分题材块）里有没有这只票，否则「小金属 18 只」
+            //   会被缩成 `stock_topics` 里的 2 只，20日总龙 / 一字都可能被误丢。
+            const membersDetail = members.map(function(nm) {
+              const r = _rowByName.get(nm) || {};
+              const code = String((r && r.code) || getStockCode(nm) || '').trim();
+              const yz = !!(r && isAuctionYiZi(r, code));
+              if (yz && isMainBoardRankEligible(code)) yiziCount++;
+              const pv = Number(r && r.pct);
+              return {
+                name: nm,
+                code: code,
+                isYizi: yz,
+                pct: Number.isFinite(pv) ? pv : null
+              };
+            });
+            _out.push({
+              topic: tp, count: members.length, order: i,
+              members: members, membersDetail: membersDetail, yiziCount: yiziCount
+            });
           });
           return _out.length ? _out : null;
         } catch (e) {
@@ -2639,8 +2673,8 @@ export function useTopicVolRatioBoard() {
         //   ⛔ 规则层不自己读表（§5），这里注入；取不到 ⇒ 退化为恒等（§11 零行为变化）。
         // [TEMP-CORE] 规则层拿到的永远是【当日有效】那一份；临时词不生效时是同一个 base 引用（§11）
         coreTopics: getCoreTopicsForDate(d),
-        // ★★ [TOPIC-SOURCE 2026-12-03] 第40 / 42 / 43条的「数量最多题材」= 题材 toggle 统计条口径
-        //   （核心大类分组；12-02 = 电子/通信/算力 70）。null ⇒ 规则层退回细分题材块（§11）。
+        // ★★ [TOPIC-SOURCE 2026-12-03] 题材 toggle 统计条口径（核心大类分组；12-02 = 电子/通信/算力 70）：
+        //   第42/43条按数量最多，第40条按一字最多（读同一份 `yiziCount`）。null ⇒ 规则层退回细分题材块（§11）。
         topicGroups: _ncTopicGroups,
         // ★★ [R10-BACKUP 2026-10-24 用户口径] 第二十九条「十日涨幅 · 在列次数候补」的输入：
         //   range10Rows     = 十日涨幅候选池（采集层出口）——**含「20天」补位行**。
@@ -4157,9 +4191,10 @@ export function useTopicVolRatioBoard() {
    */
   const roundaboutBuy = computed(() => _compactDropMerged((displayPlan.value && displayPlan.value.roundaboutBuy) || null));
   /**
-   * ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条【首日破百 · 新周期】的二板 + 三板买点块。
+   * ★★ [NEW-CYCLE 2026-12-02 用户口径 / 2026-12-07 修订] 第四十条【首日破百 · 新周期】的
+   *   一字最多题材 + 20日总龙 + 连板最高买点块（1~2 只）。
    * ⚠️ 与 roundaboutBuy 同一约定：它【不在 blocks 里】，视图必须渲染在灰化容器【之外】
-   *   （这 2 只是当天唯一可买，不能被父级 grayscale 吞掉）。
+   *   （这 1~2 只是当天唯一可买，不能被父级 grayscale 吞掉）。
    *   未命中 / 判不出 / 当天凑不齐二板三板 ⇒ null ⇒ 视图 v-if 不渲染（§10 不拿空壳冒充结论）。
    */
   const newCycleBuy = computed(() => _compactDropMerged((displayPlan.value && displayPlan.value.newCycleBuy) || null));

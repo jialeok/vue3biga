@@ -846,7 +846,7 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
       // ★★ [ROUNDABOUT 2026-11-29 用户口径] 第三十九条：绕异动成功（当天唯一可买）。
       //   与 top30Huddle 同一理由挂在买点对象里：四个装饰器经 _buyBlocksOf 遍历取块（§6）。
       roundaboutBuy: null,
-      // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条：首日破百 · 新周期（二板 + 三板两只）。
+      // ★★ [NEW-CYCLE 2026-12-02 / 2026-12-07 修订] 第四十条：首日破百 · 新周期（1~2 只）。
       //   与 top30Huddle 同一理由挂在买点对象里：四个装饰器经 _buyBlocksOf 遍历取块（§6）。
       newCycleBuy: null
     },
@@ -897,9 +897,9 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
     //   命中股不在任何常规题材块里时构造（独立容器、渲染在灰化容器之外）；在块里 / 未命中 ⇒ null。
     roundaboutBuy: null,
     // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条【首日破百 · 新周期】独立买点块
-    //   （二板 + 三板两只，渲染在灰化容器之外）；未命中 / 判不出 / 当天不出票 ⇒ null。
+    //   （一字最多题材 + 20日总龙 + 连板最高，1~2 只，渲染在灰化容器之外）；未命中 / 判不出 ⇒ null。
     newCycleBuy: null,
-    // ★★ [NEW-CYCLE 2026-12-02] 第四十条的事实留痕：三日计数 / 最大题材 / 选中票 / 缺档说明。
+    // ★★ [NEW-CYCLE 2026-12-02 / 2026-12-07 修订] 第四十条的事实留痕：前一日/当天计数 / 一字最多题材 / 总龙/连板票。
     newCycle: null,
     // ★★ [AFTER-FIRST100 2026-12-03] 第四十一条的事实留痕：{ok, hit, prev, prev2, prev3, note}
     //   ⚠️ 与 newCycle 一样参与「定稿完整度」：ok!==true 时不许存档（否则判不出会被冻成结论）。
@@ -2913,7 +2913,7 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
   //   ⚠️ 顺序：必须排在【所有块级改写之后、卖点段之前】——
   //     · 之后 ⇒ 才能压过第三十四条（异动空仓）/ 第十九条（空仓提醒）/ 第三十九（绕异动）/
   //       退潮 / 同题材禁入 / 第四·d 等全部覆盖式改写；
-  //     · 之前 ⇒ `buyNames` 只剩这 2 只 + 第三十七条续命票，卖点侧的「今天又进买点 ⇒ 持有」才正确。
+  //     · 之前 ⇒ `buyNames` 只剩这 1~2 只 + 第三十七条续命票，卖点侧的「今天又进买点 ⇒ 持有」才正确。
   //   ⚠️ 数据闸门 `_clearBuySideForDataGate` 仍在本段之后：数据缺失优先硬空仓（第〇条）。
   //   ⚠️ 缺省（旧调用方 / 单测夹具没注入）⇒ 零行为变化（§11）：不判、不写说明。
   const _nc = (o.newCycleCounts && typeof o.newCycleCounts === 'object') ? o.newCycleCounts : null;
@@ -2922,6 +2922,9 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
       counts: _nc,
       streakByName: (o.streakByName instanceof Map) ? o.streakByName : null,
       pctMap: buyPctMap,
+      // ★ [NEW-CYCLE-YIZI-TOPIC 2026-12-07 用户口径] 第40条选票改用 42/43 的
+      //   「20日竞价总龙 + 连板最高」，需要同一份 20日名次表。
+      range20Rank: (o.range20Rank instanceof Map) ? o.range20Rank : null,
       // ★★ [TOPIC-SOURCE 2026-12-03 用户报障] 「数量最多题材」与题材 toggle 统计条同源
       //   （核心大类：12-02 电子/通信/算力 70，而不是细分「半导体 53」）。缺省 ⇒ 旧口径（§11）。
       topicGroups: Array.isArray(o.topicGroups) ? o.topicGroups : null

@@ -7,14 +7,20 @@
 //     恢复原来的规则选股。」
 //
 // 阶段（按交易日链，不是自然日）：
-//   D      = 首日破百（count > 100，且前两日 < 80）          ⇒ 第四十条
+//   D      = 首日破百（count > 100，且前一交易日 < 100）      ⇒ 第四十条
 //   D+1    = 次日                                          ⇒ 第四十一条（全场空仓）
 //   D+2 起 = 新周期延续（第42条是 D+2，D+3 以后是第43条）    ⇒ 本文
 //   结束   = 从 D+2 起，任意一天 count < 80 ⇒ 恢复旧规则（第43条）
 //
+// ★ [NEW-CYCLE-RELAX 2026-12-07 用户口径] 首日破百不再要求「前两日 < 80」：
+//   只看「前一交易日 < 100 且 当天 > 100」。连续过百不会重复触发；回落到 100 以下后再破百 ⇒ 新首日。
+//   ⚠️ countsByDate 必须只含【真实交易日】（周末 / 节假日的污染行由组合式先行过滤）。
+//
 // ⚠️ 今天的计数没到（`countsByDate` 里没有今天）⇒ `ok:false`，⛔ 不许拿昨天顶替。
 
-const END_BELOW = 80;
+import { NEW_CYCLE_PREV_BELOW, NEW_CYCLE_TODAY_MIN, NEW_CYCLE_WINDOW_END_BELOW } from './tvrb-constants.js';
+
+const END_BELOW = NEW_CYCLE_WINDOW_END_BELOW;
 
 function _num(v) {
   if (v === null || v === undefined || v === '') return null;
@@ -48,10 +54,10 @@ export function resolveNewCyclePhase(countsByDate, today) {
   }
   const todayCount = rows[t].v;
 
-  // 找【最近一次】首日破百
+  // 找【最近一次】首日破百（2026-12-07 放宽：前一交易日 < 100 即可，不要求前两日 < 80）
   let lastCross = -1;
-  for (let i = 2; i < rows.length; i++) {
-    if (rows[i].v > 100 && rows[i - 1].v < END_BELOW && rows[i - 2].v < END_BELOW) lastCross = i;
+  for (let i = 1; i < rows.length; i++) {
+    if (rows[i].v > NEW_CYCLE_TODAY_MIN && rows[i - 1].v < NEW_CYCLE_PREV_BELOW) lastCross = i;
   }
   if (lastCross < 0) {
     return { ok: true, phase: 'none', dayIndex: null, firstDay: null, todayCount: todayCount, note: '' };
