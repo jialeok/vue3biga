@@ -135,6 +135,7 @@ import {
 } from '../logic/topicvolratio/tvrb-auction-board.js';
 // ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 二修] 把全日 9:25 指标行建成 `名称 -> 竞价涨幅` Map（§6 只解析一次）
 import { buildAuctionPctMap, isAuctionYiZi, isMainBoardRankEligible } from '../logic/auction/limit-up.js';
+import { getPrimaryTopicMap } from '../logic/auction/topic-sort.js';
 // ★★ [RULE-35 2026-11-18 用户口径] 第三十五条【30日涨幅抱团】的候选池（9:26 竞价口径 · 只主板）。
 //   与 20 日榜同款 API：ensure 触发计算（幂等 / 会话缓存 / 单飞）→ Token 建立响应式依赖 →
 //   get 读发布结果（ready=false ⇒ 判不出，规则层不接管并如实标注，§10）。
@@ -2544,41 +2545,55 @@ export function useTopicVolRatioBoard() {
         try {
           const _rows = getTodayGroupList('auction', d) || [];
           if (!Array.isArray(_rows) || _rows.length === 0) return null;
-          const _gs = getTopicGroups(_rows, d) || [];
-          const _rowByName = new Map();
+          // ★★ [TOPIC-PRIMARY 2026-12-07 用户报障「6月22日小金属 18 只，你怎么选半导体了」] ★★
+          //   题材 toggle 统计条的真实口径是：
+          //     ① `getPrimaryTopicMap` 先把每只票裁决到【唯一主题材】（多归属 ⇒ 站队到数量多的一边）；
+          //     ② 再按主题材分组、只数正式成员。
+          //   ⛔ 旧实现直接拿 `getTopicGroups` 的组（一只票可同时出现在小金属 / 半导体 / …），
+          //      组内数量会虚高 ⇒ 会选到半导体。这里改成与统计条逐字同源。
+          const _primaryMap = getPrimaryTopicMap(_rows, d);
+          // 组的先后顺序仍沿用 toggle 的题材顺序（仅用于并列时的兜底，不参与数量统计）。
+          const _orderOf = new Map();
+          (getTopicGroups(_rows, d) || []).forEach(function(g, i) {
+            const tp = String((g && g.topic) || '').trim();
+            if (tp && !_orderOf.has(tp)) _orderOf.set(tp, i);
+          });
+          const _byTopic = new Map();
           _rows.forEach(function(r) {
             const nm = String((r && r.stock) || '').trim();
-            if (nm && !_rowByName.has(nm)) _rowByName.set(nm, r);
+            if (!nm) return;
+            const tp = String(_primaryMap.get(nm) || '').trim();
+            if (!tp || tp === '其它') return;
+            if (!_byTopic.has(tp)) _byTopic.set(tp, []);
+            _byTopic.get(tp).push(r);
           });
           const _out = [];
-          _gs.forEach(function(g, i) {
-            const tp = String((g && g.topic) || '').trim();
-            const members = (g && Array.isArray(g.stocks) ? g.stocks : [])
-              .map(function(s) { return String((s && s.stock) || '').trim(); })
-              .filter(function(n) { return !!n; });
-            if (!tp || tp === '其它' || members.length === 0) return;
-            // ★ [NEW-CYCLE-YIZI-TOPIC 2026-12-07] 第40条选题材要「一字数量」：
-            //   只认【主板 + 9:25 竞价一字】——与题材 toggle 同一份行数据 / 同一份 isAuctionYiZi。
+          _byTopic.forEach(function(rows, tp) {
+            const members = [];
             let yiziCount = 0;
-            // ★ [NEW-CYCLE-YIZI-TOPIC 2026-12-07] 把 toggle 这一组的完整成员行一起带下去：
-            //   规则层选票不能再依赖 `list`（细分题材块）里有没有这只票，否则「小金属 18 只」
-            //   会被缩成 `stock_topics` 里的 2 只，20日总龙 / 一字都可能被误丢。
-            const membersDetail = members.map(function(nm) {
-              const r = _rowByName.get(nm) || {};
+            const membersDetail = rows.map(function(r) {
+              const nm = String((r && r.stock) || '').trim();
+              if (!nm) return null;
               const code = String((r && r.code) || getStockCode(nm) || '').trim();
               const yz = !!(r && isAuctionYiZi(r, code));
               if (yz && isMainBoardRankEligible(code)) yiziCount++;
               const pv = Number(r && r.pct);
+              members.push(nm);
               return {
                 name: nm,
                 code: code,
                 isYizi: yz,
                 pct: Number.isFinite(pv) ? pv : null
               };
-            });
+            }).filter(function(m) { return !!m; });
+            if (members.length === 0) return;
             _out.push({
-              topic: tp, count: members.length, order: i,
-              members: members, membersDetail: membersDetail, yiziCount: yiziCount
+              topic: tp,
+              count: members.length,
+              order: _orderOf.has(tp) ? _orderOf.get(tp) : 9999,
+              members: members,
+              membersDetail: membersDetail,
+              yiziCount: yiziCount
             });
           });
           return _out.length ? _out : null;

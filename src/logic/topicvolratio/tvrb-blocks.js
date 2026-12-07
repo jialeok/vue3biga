@@ -1191,8 +1191,11 @@ export function _buildNewCycleBuyBlock(rows, list, fOpts, meta) {
  * 🔴 旧实现读的是 `list`（= collectDecisionTopics 的细分题材块：半导体 53 / 通信 11 / …），
  *   那是「题材库细分串」分组；而 toggle 统计条是【核心大类】分组（core_topics 归一：
  *   半导体 + 通信 + 消费电子 … ⇒ 电子/通信/算力 70）⇒ 两个口径对不上，选出来的题材必然不同。
- * ⇒ 组合式把 toggle 那一份分组（`getTopicGroups(getTodayGroupList(d), d)`，✅ 与屏幕同一函数）
+ * ⇒ 组合式把 toggle 那一份分组（`getPrimaryTopicMap(getTodayGroupList(d), d)` 先把每只票裁到
+ *   唯一主题材，再按主题材计数；✅ 与屏幕统计条同一函数/同一口径）
  *   作为 `opts.topicGroups` 注入；第42/43条取数量最高的大类，第40条取一字数量最高的大类。
+ *   ⛔ 不能再直接用 `getTopicGroups` 的组：一只票可同时属于多个组，组内数量会虚高
+ *      （06-22「小金属 18 只、一字 2」会被半导体的大组顶掉）。
  * ⚠️ 没注入（旧调用方 / 单测夹具）⇒ 退回按 `list` 细分题材块，§11 零行为变化。
  *
  * @param {Array} list 细分题材块（成员含 name / isYizi / code / pct / aucPct …）
