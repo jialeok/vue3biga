@@ -597,18 +597,17 @@ async function fetchAndWriteWatchlist(env, today, cache, logs) {
   }
 
   // [DEGRADE 2026-09-15] 降级时【不在这里】写 auction_watchlist：绝不把残缺名册当 9:25 快照。
-  // ⚠️ [LADDER-FALLBACK 2026-11-06] 旧注释在这里写「名单由后续重跑 morning 补写」——**已废弃**：
-  //   ① 重跑整轮 morning 会再烧 1 次猫抓额度，还会在开盘后重算行情（口径风险）；
-  //   ② 更重要的是：不重跑时，当天的 auction_watchlist 就一直只有观察组壳行 ⇒
-  //      常规组【一只票都没有】（11-06 P0 事故，用户原话「这个应用最重要的数据都没有显示出来」）。
-  //   ⇒ 现在把「前一日正式成员」作为兜底候选带出去，由 runMorning 末尾的 healLadderWatchlist
-  //     先重试真实名单、失败才写兜底（⛔ 不写空名单、不伪造 source）。
+  // ⚠️ [NO-FALLBACK 2026-12-07 用户口径] 降级时也【不再写前一日兜底名单】：
+  //   兜底名单会让「昨天最近多板」冒充「今天最近多板」（12-07 用户报障 200+ 只）。
+  //   ⇒ 名单源不可用就保持当天名单为空 + ladderDegraded=true（第一页显示 `--`），
+  //     等上游恢复后手动 /fetch?point=ladder 补真实名单。
+  //   ✅ 前一日名单 / 打标签 / 龙头名册 / 20日榜 / 30日榜 仍然只用于【抓行情】，
+  //     不写进 auction_watchlist（继承组的行情数据照常）。
   if (ladderDegraded) {
-    logs.push('步骤2：⬇️ 降级模式 → 本步跳过名单落库；P0 行情照常落库，末尾统一做名单自愈');
-    const fallbackCandidates = (prevWlRes.ok && prevWlRes.v) || [];
+    logs.push('步骤2：⬇️ 降级模式 → 本步跳过名单落库；P0 行情照常落库，末尾再重试一次真实名单');
     return {
       constituents, watchlistRows: [], nowIso: new Date().toISOString(),
-      ladderDegraded: true, ladderCount, fallbackCandidates,
+      ladderDegraded: true, ladderCount,
       groupBReadFailures: groupBDiag.groupBReadFailures,
       dragonRosterEmpty: groupBDiag.dragonRosterEmpty,
       prevDay: groupBDiag.prevDay
@@ -1713,15 +1712,13 @@ export async function runMorning(env) {
   let ladderHeal = null;
   if (ladderDegraded) {
     try {
+      // ★ [NO-FALLBACK 2026-12-07 用户口径] ⛔ 绝不写「前一日名单」冒充今天（混数据源）。
+      //   抓不到 883410 ⇒ 名单留空 ⇒ 前端常规组空着、第一页显示「名单源不可用」。
       ladderHeal = await healLadderWatchlist(env, {
         today: today,
-        logs: logs,
-        prevRows: watchlistResult.fallbackCandidates || [],
-        // ★ [NO-FALLBACK 2026-12-07 用户口径] ⛔ 绝不写「前一日名单」冒充今天（混数据源）。
-        //   抓不到 883410 ⇒ 名单留空 ⇒ 前端常规组空着、第一页显示「名单源不可用」。
-        allowFallback: false
+        logs: logs
       });
-      mark('名单自愈 ' + (ladderHeal.recovered ? '真实名单' : ladderHeal.fallback ? '兜底名单' : '未补'));
+      mark('名单自愈 ' + (ladderHeal.recovered ? '真实名单' : '未补'));
     } catch (e) {
       logs.push('❌ 名单自愈异常（非致命，竞价数据不受影响）: ' + (e && e.message ? e.message : String(e)));
     }
@@ -1733,8 +1730,7 @@ export async function runMorning(env) {
   const finalLadderCount = ladderHeal && ladderHeal.recovered ? ladderHeal.ladderCount : ladderCount;
   const finalLadderDegraded = ladderDegraded && !(ladderHeal && ladderHeal.recovered);
   const finalWatchlistRows = watchlistRows.length + (ladderHeal ? ladderHeal.written : 0);
-  // ★ [NO-FALLBACK 2026-12-07] 不再有「兜底名单」这条文案：allowFallback 恒 false，
-  //   ladderHeal.fallback 永远为 false。保留分支只为兼容字段形状，实际只会走"名单未落库"。
+  // ★ [NO-FALLBACK 2026-12-07] 兜底名单能力已删除，ladderHeal 只有「真实名单 / 未补」两种结果。
   const ladderNote = !ladderDegraded ? ''
     : (ladderHeal && ladderHeal.recovered)
       ? '✅ 名单源二次尝试已恢复（真实 883410 ' + finalLadderCount + ' 只）；'
@@ -1784,9 +1780,9 @@ export async function runMorning(env) {
     aucPctOutOfRange: outOfRange.length,
     aucPctRepaired: aucRepair.fixed,
     ladderDegraded: !!finalLadderDegraded,
-    // [LADDER-FALLBACK 2026-11-06] 名单自愈结果：排障时一眼看清「名单到底是真名单还是兜底名单」。
+    // [NO-FALLBACK 2026-12-07] 兜底名单能力已删除；ladderHealFallback 恒 false，仅兼容旧日志读取方。
     ladderHealRecovered: !!(ladderHeal && ladderHeal.recovered),
-    ladderHealFallback: !!(ladderHeal && ladderHeal.fallback),
+    ladderHealFallback: false,
     ladderHealWritten: ladderHeal ? ladderHeal.written : 0,
     watchlistRowsWritten: finalWatchlistRows,
     completenessSummary: ladderNote + completenessSummary,

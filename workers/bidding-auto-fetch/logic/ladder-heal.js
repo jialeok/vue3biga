@@ -20,15 +20,14 @@
 //     ② 名单源仍不可用 ⇒ ⛔ 不写任何名单（严格空着），保留 ladderDegraded=true ⇒ 第一页显示「名单源不可用」。
 //     ⛔ 也不把观察组壳行 / 20日补位票 / 标签票当正式成员。
 //
-//   ★★ [NO-FALLBACK 2026-12-07 用户口径] 这里曾是「写前一交易日正式成员兜底」，
-//   12-07 实测把它彻底否掉了：883410 超时 ⇒ 落库 187 行【前一交易日 12-04 的名单】，
-//   第一页明明写着「名单源不可用」，常规组却仍显示 187 只 ⇒ 与同花顺软件真实数量对不上，
-//   名单全是昨天的票。用户原话：「如果抓不到数据，就要空着……当天实时抓取不能这样，会搞混数据源」。
-//   ⇒ 现在 runMorning 恒传 allowFallback=false。保留 pickFallbackWatchlistRows 与 allowFallback
-//     分支仅供历史/测试引用，⛔ 生产路径不再调用。若将来又报「常规组空白」，
-//     正解是修 883410 取数链路，⛔ 不许改回写兜底名单。
+//   ★★ [NO-FALLBACK 2026-12-07 用户口径] 兜底名单已【彻底删除】，不只是关闭开关：
+//   12-07 实测：883410 超时 ⇒ 曾落库 187 行【前一交易日 12-04 的名单】，
+//   第一页明明写着「名单源不可用」，常规组却仍显示 187 只 ⇒ 与同花顺软件真实数量对不上。
+//   用户原话：「如果抓不到数据，就要空着……当天实时抓取不能这样，会搞混数据源」。
+//   ⇒ 现在名单源不可用就一行都不写；本文件不再提供任何「写别日名单」的函数/分支。
+//     若将来又报「常规组空白」，正解是修 883410 取数链路，⛔ 不许再写兜底名单。
 //
-//   【成本】0 次猫抓请求；降级时最多 1 次名单源重试；兜底只读已经读过的 Supabase 结果。
+//   【成本】0 次猫抓请求；降级时最多 1 次名单源重试。
 //   【时点】runMorning 里的自愈排在 P0/P1/P2/P3 全部落库之后，绝不会顶穿 9:26 硬指标。
 // ============================================================================
 import { beijingNow, beijingToday } from '../../_shared-source/date-utils.js';
@@ -38,12 +37,6 @@ import { readAuctionWatchlistForDate, upsertAuctionWatchlist } from '../data/sup
 /** 883410 成分股正常在 55~95 只；少于这个数当成上游返回残缺，⛔ 绝不写进正式名单（§10） */
 export const MIN_LADDER_ROWS = 30;
 
-/** 兜底名单至少要有这么多正式成员才值得写，否则宁可不写并报警 */
-export const MIN_FALLBACK_ROWS = 20;
-
-/** 这些 source 不是「最近多板成分股」：20日补位票 / 前端观察组壳行 / 影子行 / 热点票 */
-const NON_FORMAL_SOURCES = new Set(['range20', 'manual', 'shadow', 'hot']);
-
 /** 9:25 名单锁定窗口（与 morning-workflow.js#fetchAndWriteWatchlist 同口径，唯一判据） */
 export function isMorningWindow(nowBj) {
   const mins = nowBj.getUTCHours() * 60 + nowBj.getUTCMinutes();
@@ -52,7 +45,7 @@ export function isMorningWindow(nowBj) {
 
 /**
  * 纯函数：上游名册 → auction_watchlist 行。
- * 过滤无名/非法 code、按 name 去重；source 由调用方给（真实名单 'worker' / 兜底 'worker-fallback'）。
+ * 过滤无名/非法 code、按 name 去重；source 固定为 'worker'（真实名单）。
  */
 export function buildLadderWatchlistRows(ladder, today, nowIso, source) {
   const out = [];
@@ -77,46 +70,12 @@ export function buildLadderWatchlistRows(ladder, today, nowIso, source) {
 }
 
 /**
- * 纯函数：降级兜底名单 = 前一交易日的【正式成员】，排除观察组 / 补位票 / 影子行。
- * ⚠️ 只用已有读取结果（prevRows / todayRows），不额外发请求。
- * ⚠️ 达到 minRows 才返回，否则返回 [] —— 宁可不写，也不写一份残缺名单（§10 宁缺勿错）。
- */
-export function pickFallbackWatchlistRows(prevRows, today, nowIso, minRows) {
-  const isFormal = function (r) {
-    if (!r) return false;
-    if (r.obs_auto_added) return false;                       // 观察组壳行
-    if (NON_FORMAL_SOURCES.has(String(r.source || '').trim())) return false;
-    return /^\d{6}$/.test(String(r.code || '').trim());      // 没 code 的行不能当正式成员
-  };
-  const out = [];
-  const seen = new Set();
-  (prevRows || []).forEach(function (r) {
-    if (!isFormal(r)) return;
-    const name = String(r.name || '').trim();
-    const code = String(r.code || '').trim();
-    if (!name || seen.has(name)) return;
-    seen.add(name);
-    out.push({
-      date: today,
-      stock: name,
-      code: code,
-      source: 'worker-fallback',
-      obs_auto_added: false,
-      updated_at: nowIso,
-      updated_by: 'auto-fetch-worker'
-    });
-  });
-  const need = minRows === undefined ? MIN_FALLBACK_ROWS : minRows;
-  return out.length >= need ? out : [];
-}
-
-/**
- * 补写当日正式名单。三种调用方：
- *   · runMorning 末尾（ladderDegraded=true）：先重试名单源，失败才 allowFallback；
+ * 补写当日正式名单（只补【真实 883410 名单】，⛔ 永不写别日名单）。调用方：
+ *   · runMorning 末尾（ladderDegraded=true）：再重试一次名单源，恢复就补写；
  *   · 手动 /fetch?point=ladder：上游恢复后只补名单，⛔ 不重算行情、⛔ 不烧猫抓额度；
  *   · 不允许「读取当日名单失败」时往下写（§10 读取失败 ≠ 空）。
  *
- * @returns {Promise<{ok:boolean,today:string,written:number,recovered:boolean,fallback:boolean,ladderCount:number|null,logs:string[]}>}
+ * @returns {Promise<{ok:boolean,today:string,written:number,recovered:boolean,ladderCount:number|null,logs:string[]}>}
  */
 export async function healLadderWatchlist(env, opts) {
   const o = opts || {};
@@ -125,7 +84,7 @@ export async function healLadderWatchlist(env, opts) {
   const nowIso = new Date().toISOString();
   const out = {
     ok: false, today: today, written: 0, recovered: false,
-    fallback: false, ladderCount: null, logs: logs
+    ladderCount: null, logs: logs
   };
 
   // 1) 当日名单现状（9:25 名单锁定的唯一依据）。读取失败必须停，不许当成空名单继续写。
@@ -156,24 +115,13 @@ export async function healLadderWatchlist(env, opts) {
     logs.push('[ladder-heal] ⚠️ 883410 重试仍失败: ' + (e && e.message ? e.message : String(e)));
   }
 
-  // 3) 真实名单优先；仍失败才用前一交易日正式成员兜底
-  let rows;
-  if (ladder) {
-    rows = buildLadderWatchlistRows(ladder, today, nowIso, 'worker');
-  } else if (o.allowFallback) {
-    rows = pickFallbackWatchlistRows(o.prevRows, today, nowIso, MIN_FALLBACK_ROWS);
-    if (rows.length === 0) {
-      logs.push('[ladder-heal] ❌ 前一交易日也没有足量正式成员（<' + MIN_FALLBACK_ROWS +
-        ' 只）→ 本次不写名单，保留可观测的降级状态');
-      return out;
-    }
-    out.fallback = true;
-    logs.push('[ladder-heal] ⬇️ 名单源仍不可用 → 写入前一交易日正式成员兜底名单 ' + rows.length +
-      ' 行（source=worker-fallback，第一页源条数显示 `--`）');
-  } else {
-    logs.push('[ladder-heal] 名单源未恢复且本次不允许兜底 → 不写任何行（手动补名单请稍后重试）');
+  // 3) 只写真实名单。名单源仍不可用 ⇒ 一行都不写（⛔ 没有任何兜底分支）
+  if (!ladder) {
+    logs.push('[ladder-heal] ⛔ 名单源仍未恢复 → 不写任何名单行（保留 ladderDegraded=true，' +
+      '第一页源条数显示 `--`；上游恢复后请手动 /fetch?point=ladder 补真实名单）');
     return out;
   }
+  let rows = buildLadderWatchlistRows(ladder, today, nowIso, 'worker');
 
   // 4) 9:25 名单锁定：窗口外只允许更新已存在的正式成员；
   //    当日正式名单为空 ⇒ 说明 9:25 那轮根本没落库 ⇒ 允许全量补写（2026-09-15 既有口径）。
@@ -201,7 +149,6 @@ export async function healLadderWatchlist(env, opts) {
   }
   out.written = rows.length;
   out.ok = true;
-  logs.push('[ladder-heal] ✅ auction_watchlist 写入 ' + rows.length + ' 行（' +
-    (out.fallback ? '兜底名单' : '真实 883410 名单') + '）');
+  logs.push('[ladder-heal] ✅ auction_watchlist 写入 ' + rows.length + ' 行（真实 883410 名单）');
   return out;
 }

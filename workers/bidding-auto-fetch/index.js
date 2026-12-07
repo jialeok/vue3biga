@@ -74,7 +74,7 @@ import { runJiwangCloseWrite } from './logic/jiwang-close-write.js';
 import { runPresenceRecompute } from './logic/presence-recompute.js';
 // [RUNLOG 2026-09-30] 把每轮的完整日志（含 ⏱ 埋点）落库到 bidding_fetch_log，
 //   否则 CF Worker 的埋点只进 Cloudflare Dashboard，事后无法复盘「9:26 为什么没数据」。
-import { writeRunLog, readPreviousAuctionWatchlist, readMarketMetricsForDate, readRange30StocksForDate } from './data/supabase-write.js';
+import { writeRunLog, readMarketMetricsForDate, readRange30StocksForDate } from './data/supabase-write.js';
 import { RANGE20_MIN_TARGETS } from '../../src/logic/auction/range-window.js';
 
 function jsonResponse(obj, status) {
@@ -788,21 +788,10 @@ async function dispatch(point, env, logs, opts) {
     const logs26 = [];
     const _t26 = Date.now();   // ★ [LADDER26-TIMING] 见 bjClockNow 的说明
     const d26 = (opts && opts.date) || beijingToday();
-    // [CLOUD-0927-HEAL 2026-11-11] 修两处历史缺陷：
-    //   ① 原来传 `{ date }`，而 runLadderRecheck 读的是 `o.today` ⇒ 手动 /fetch?point=ladder26&date=
-    //      的日期覆盖一直被无视（静默按「今天」跑）。
-    //   ② 原来从不传 `prevRows` ⇒ 9:25 整轮挂 + 883410 仍不可用时，前一日正式成员兜底永远写不出。
-    //      这里用 0 上游请求的库内查询补上；读失败只记日志，不阻断本轮。
-    let prevRows = [];
-    try {
-      const prev = await readPreviousAuctionWatchlist(env, d26);
-      prevRows = prev.rows;
-      logs26.push('[ladder26] 前一日兜底名单来源 ' + (prev.date || '无') + '：' + prevRows.length + ' 行');
-    } catch (e) {
-      logs26.push('[ladder26] ⚠️ 读取前一日兜底名单失败（不阻断本轮，深度降级将无兜底）: ' +
-        ((e && e.message) || String(e)));
-    }
-    const r26 = await runLadderRecheck(env, { today: d26, prevRows: prevRows, logs: logs26 });
+    // [NO-FALLBACK 2026-12-07 用户口径] 9:26 也不再读/写「前一日兜底名单」：
+    //   883410 仍不可用 ⇒ 一行都不写，保持当天名单为空（第一页源条数显示 `--`）。
+    //   修的是 `{ date }` → `{ today }`：手动 /fetch?point=ladder26&date= 的日期覆盖以前被无视。
+    const r26 = await runLadderRecheck(env, { today: d26, logs: logs26 });
     // [DAILY-LEGS-CLOUD] 先补【今天之前】漏掉的逐日腿，再算 20 日涨幅：
     //   顺序不能反 —— 昨天那根腿缺了，下面的快路径会用更早的 19 根凑数，窗口整体错位一天。
     let legs26 = { ok: false, written: 0, logs: ['[daily-legs] 未执行'] };
@@ -976,8 +965,7 @@ async function dispatch(point, env, logs, opts) {
     const logs = [];
     const heal = await healLadderWatchlist(env, {
       today: (opts && opts.date) || '',
-      logs: logs,
-      allowFallback: false
+      logs: logs
     });
     const result = {
       ok: heal.ok,

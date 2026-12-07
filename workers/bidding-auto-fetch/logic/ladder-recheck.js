@@ -11,7 +11,7 @@
 // 本模块 = 一条独立的云端 cron（wrangler `26 1 * * 2-6`，Cloudflare 免费额度 3/5），
 //   在 09:26（开盘前 4 分钟）做三件事，全部幂等：
 //     ① 9:25 已写入足量【真实 883410 名单】⇒ 直接跳过，0 网络请求、0 猫抓额度（§32）；
-//     ② 否则再问一次真实名单源：恢复 ⇒ 写今天真实名单，并清掉 9:25 的 `worker-fallback` 行；
+//     ② 否则再问一次真实名单源：恢复 ⇒ 写今天真实名单；仍不可用 ⇒ 一行都不写（⛔ 无兜底名单）；
 //     ③ 对「真实名单里有、但今天 market_metrics 还没数据 / 缺竞价量比」的票，
 //        用【猫抓 daily_auc】一次性补上（1 次额度，按请求次数算不按股票数算）。
 //
@@ -21,8 +21,9 @@
 //
 // 【成本上限】上游名单源 1 次（自带 12s 预算）+ 猫抓 1 次 + 少量 Supabase REST；
 //  9:26:00 起跑，最坏 9:26:20 完成，仍在用户「最迟 9:26 获取完」的竞价窗口内。
-// 【数据安全】§10 读取失败一律停止；§11 删除只针对当日 `source='worker-fallback'`，
-//  且必须发生在「真实名单写入成功 + 重读复核达标」之后，删除后再复核一次。
+// 【数据安全】§10 读取失败一律停止；§11 删除只针对【历史遗留】的当日 `source='worker-fallback'`
+//  行（新版本已不再产生兜底行，保留清理只为迁移旧数据），且必须发生在
+//  「真实名单写入成功 + 重读复核达标」之后，删除后再复核一次。
 // ============================================================================
 // [WL-CANDIDATES 2026-11-19 事故修复] 「9:26/9:27 补抓空转 + 谎报齐全」时序盲区
 // ----------------------------------------------------------------------------
@@ -55,10 +56,8 @@ import {
 } from '../data/supabase-write.js';
 import {
   MIN_LADDER_ROWS,
-  MIN_FALLBACK_ROWS,
   isMorningWindow,
   buildLadderWatchlistRows,
-  pickFallbackWatchlistRows,
 } from './ladder-heal.js';
 import { parseNumcatToMetrics } from './morning-workflow.js';
 
@@ -407,26 +406,17 @@ export async function runLadderRecheck(env, opts) {
     logs.push('[ladder26] ⚠️ 883410 仍不可用: ' + (e && e.message ? e.message : String(e)));
   }
 
-  // ③ 名单源仍挂 + 当日一个正式成员都没有 ⇒ 写前一日兜底（9:25 整轮可能压根没跑成）
+  // ③ 名单源仍挂 ⇒ 一行都不写（⛔ 不再写前一日兜底名单）。
+  //    当日已有正式成员则原样保留；没有就保持空名单 + ladderDegraded=true（前端显示 `--`）。
+  //    龙头组 / 观察组 / 20日补 / 30日补 的行情补抓仍然继续（见 finish）。
   if (!ladder) {
     if (officialNames.size > 0) {
       logs.push('[ladder26] 名单源未恢复，但当日已有 ' + officialNames.size +
-        ' 行正式成员（含 9:25 兜底）⇒ 保留现状，⛔ 不覆盖、不删除');
+        ' 行正式成员 ⇒ 保留现状，⛔ 不覆盖、不删除');
       out.ok = true;
-      return finish();
-    }
-    const fb = pickFallbackWatchlistRows(o.prevRows, today, nowIso, MIN_FALLBACK_ROWS);
-    if (fb.length === 0) {
-      logs.push('[ladder26] ❌ 名单源未恢复且无足量前一日正式成员 → 不写名单，保留可观测的降级状态');
-      return finish();
-    }
-    try {
-      await upsertAuctionWatchlist(env, fb);
-      out.written = fb.length;
-      out.ok = true;
-      logs.push('[ladder26] ⬇️ 写入前一日正式成员兜底 ' + fb.length + ' 行（source=worker-fallback）');
-    } catch (e) {
-      logs.push('[ladder26] ❌ 兜底名单写入失败: ' + (e && e.message ? e.message : String(e)));
+    } else {
+      logs.push('[ladder26] ⛔ 名单源未恢复且当日名单为空 → 不写任何名单行（不写兜底；' +
+        '第一页源条数显示 `--`，上游恢复后手动 /fetch?point=ladder 补真实名单）');
     }
     return finish();
   }
@@ -466,7 +456,7 @@ export async function runLadderRecheck(env, opts) {
     try {
       const deleted = await deleteLadderFallbackRows(env, today);
       out.fallbackCleared = deleted;
-      logs.push('[ladder26] ✅ 清理当日 source=worker-fallback 兜底行 ' + deleted + ' 行（带结果确认）');
+      logs.push('[ladder26] ✅ 清理历史遗留的 source=worker-fallback 行 ' + deleted + ' 行（带结果确认）');
       // [CLOUD-0927-HEAL 2026-11-11] readAuctionWatchlistForDate 现在读失败会抛错（§10）。
       //   删除后的复核必须单独接住，否则「复核读失败」会被下面那条 catch 误报成「清理兜底行失败」。
       try {
