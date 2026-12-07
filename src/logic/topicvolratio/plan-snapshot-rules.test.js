@@ -379,7 +379,8 @@ describe('tvrb · [RULES-BUMP-ALL] 规则升级后历史日也重算', () => {
     // ★★ [NEW-CYCLE-TOPIC-PRIMARY 2026-12-07] 题材改为 toggle 统计条同源（唯一主题材）⇒ 71 → 72
     // ★★ [NEW-CYCLE-YIZI-STATS 2026-12-07] 一字数与统计条逐字一致（含各板）⇒ 72 → 73
     // ★★ [NEW-CYCLE-HIDDEN-ROWS 2026-12-07] 选票候选池纳入当天全量行（含灰行）⇒ 73 → 74
-    expect(TVRB_RULES_VERSION).toBe(74);
+    // ★★ [AFTER-FIRST100-HOLD 2026-12-07] 第41条由空仓改为持有昨日龙 ⇒ 74 → 75
+    expect(TVRB_RULES_VERSION).toBe(75);
   });
 
   // ★★ [ABN-MAINBOARD-GUARD 2026-11-14] 第三十四条「全场十日涨幅最高票」只认主板。
@@ -540,7 +541,8 @@ describe('tvrb · [RULES-BUMP-ALL] 规则升级后历史日也重算', () => {
     // ★★ [NEW-CYCLE-TOPIC-PRIMARY 2026-12-07] 题材改为 toggle 统计条同源（唯一主题材）⇒ 71 → 72
     // ★★ [NEW-CYCLE-YIZI-STATS 2026-12-07] 一字数与统计条逐字一致（含各板）⇒ 72 → 73
     // ★★ [NEW-CYCLE-HIDDEN-ROWS 2026-12-07] 选票候选池纳入当天全量行（含灰行）⇒ 73 → 74
-    expect(TVRB_RULES_VERSION).toBe(74);
+    // ★★ [AFTER-FIRST100-HOLD 2026-12-07] 第41条由空仓改为持有昨日龙 ⇒ 74 → 75
+    expect(TVRB_RULES_VERSION).toBe(75);
     expect(_swCacheNo(readFileSync('public/sw.js', 'utf8'))).toBeGreaterThanOrEqual(67);
   });
 

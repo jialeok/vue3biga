@@ -17,6 +17,7 @@ ROUNDABOUT_GRAY_TAG, ROUNDABOUT_GRAY_TONE,
 NEW_CYCLE_RULE_NO, NEW_CYCLE_BUY_TAG, NEW_CYCLE_BUY_TONE, NEW_CYCLE_BLOCK_TOPIC,
 NEW_CYCLE_GRAY_TAG, NEW_CYCLE_GRAY_TONE, NEW_CYCLE_PREV_BELOW, NEW_CYCLE_TODAY_MIN,
 AFTER_FIRST100_RULE_NO, AFTER_FIRST100_GRAY_TAG, AFTER_FIRST100_GRAY_TONE,
+AFTER_FIRST100_HOLD_TAG, AFTER_FIRST100_HOLD_TONE, AFTER_FIRST100_HOLD_BLOCK_TOPIC,
 NEW_CYCLE_CONTINUE_RULE_NO, NEW_CYCLE_WINDOW_RULE_NO, NEW_CYCLE_CONTINUE_BUY_TAG,
 NEW_CYCLE_CONTINUE_BUY_TONE, NEW_CYCLE_CONTINUE_GRAY_TAG, NEW_CYCLE_CONTINUE_GRAY_TONE,
 NEW_CYCLE_WINDOW_END_BELOW } from './tvrb-constants.js';
@@ -1681,6 +1682,12 @@ export function _applyNewCycleContinue(out, opts, list, fOpts) {
     note: ''
   };
   if (!out) return res;
+  // ★★ [AFTER-FIRST100-HOLD 2026-12-07] 第41条（破百次日）优先级最高：
+  //   今天只持有/买入昨日龙，第42/43条的新周期延续⛔不得再追加一块票。
+  if (out.afterFirst100 && out.afterFirst100.hit) {
+    res.note = '第四十一条命中（首日破百次日）⇒ 今天只持有/买入昨日龙，第四十二/四十三条不接管。';
+    return res;
+  }
   out.newCycleWindow = res;
   if (!ph.ok) {
     if (ph.note) out.notes.push('⚠️【第' + NEW_CYCLE_CONTINUE_RULE_NO + '/' + NEW_CYCLE_WINDOW_RULE_NO + '条】' + ph.note);
@@ -1920,23 +1927,30 @@ function _buildNewCycleContinueBlock(rows, list, fOpts, meta) {
 }
 
 /**
- * 第四十一条【首日破百次日 · 全场空仓】（2026-12-03 用户口径）
+ * 第四十一条【首日破百次日 · 持有/买入昨日龙】（2026-12-07 用户口径修订）
  *
- * 用户原话：「首日破百次日也就是12月1日，题材量比看板选股侧是全场空仓，不能买票的，
- *   理由是这天专杀高标的票，老周期正式倒下，这天老龙（老高标）基本都死掉，
- *   老龙死掉又会带动整个市场坏情绪，整天行情都不好，所以选择空仓。全场让路，其它买点侧都灰掉。」
+ * 用户原话：「首破百次日，昨天买入的龙，次日继续持有。或者买入。添加UI在买点侧，打上标签或者说明，
+ *   原来的规则是41条空仓，现在改下，首破百次日应该持有昨天的买入的股票。因为次日全市场几乎大跌，
+ *   能扛跌的只有昨日买入的龙了。」
  *
- * 事实：T-1 是首日破百（prev > 100 且 prev2 / prev3 都 < 80）⇒ 今天 T = 次日。
- * 动作：全场空仓 —— 复用【空仓标语】通道（`cashAlert.show` 驱动视图整段灰化），
- *   所有买点通道 / 题材块票 / 第三十七条续命一律置空或灰化，`buyNames` 清空。
+ * 事实：T-1 是首日破百（prev > 100 且 prev2 < 100）⇒ 今天 T = 次日。
+ * 动作（新）：不再全场空仓 —— 只保留【昨日买点侧买过的龙】：
+ *   · 昨天买过的 ⇒ 今天继续持有；昨天没买的 ⇒ 今天可买入；
+ *   · 其它买点通道（异动 / 空仓日 / 抱团 / 候补 / 新龙 / 补涨 / 承接 / 续命）一律让路 / 灰化；
+ *   · 买点侧独立块 + 标签，卖点侧同一批票同步标【持有】并写同一原因。
+ * 兜底：昨日买点名单还在读 ⇒ pending（不定稿、不猜）；读失败 / 昨天没买 ⇒ 空仓并写明。
  * ⚠️ 与第四十条互斥：40 = 破百【当天】；41 = 破百【次日】。
- * ⚠️ 判不出（三日计数缺失）⇒ ok:false，⛔ 不施加限制，也不许被当成结论存档（由组合式门控拦住）。
+ * ⚠️ 判不出（计数缺失）⇒ ok:false，⛔ 不施加限制，也不许被当成结论存档（由组合式门控拦住）。
  *
  * @param {object} out buildTopicVolRatioPlan 的 out
- * @param {{counts?:object}} [opts] counts = {todayCount, prevCount, prev2Count, prev3Count}（也兼容 today/prev/prev2/prev3）
- * @returns {{ok:boolean, hit:boolean}}
+ * @param {{counts?:object, prevBuyNames?:string[]|null, prevBuyNamesReady?:boolean}} [opts]
+ *        counts = {todayCount, prevCount, prev2Count, prev3Count}（也兼容 today/prev/prev2/prev3）；
+ *        prevBuyNames = 上一交易日买点侧名单；prevBuyNamesReady = 该名单是否已读完（false = 读档中）
+ * @param {Array} [list] 细分题材块（只为给昨日龙补 code / 展示数据）
+ * @param {object} [fOpts] finishBuyBlock 的入参（与其它买点块同一套收口）
+ * @returns {{ok:boolean, hit:boolean, holdNames?:string[], pending?:boolean}}
  */
-export function _applyAfterFirst100Cash(out, opts) {
+export function _applyAfterFirst100Cash(out, opts, list, fOpts) {
   const o = opts || {};
   const c = o.counts || {};
   const trig = judgeAfterFirst100({
@@ -1948,38 +1962,114 @@ export function _applyAfterFirst100Cash(out, opts) {
   const res = {
     ok: trig.ok, hit: trig.hit,
     prev: trig.prev, prev2: trig.prev2, prev3: trig.prev3,
-    note: trig.note
+    note: trig.note, holdNames: [], pending: false
   };
   if (!out) return res;
   // 事实留痕（视图 / 存档 / 排障；ok=false 让组合式知道「还没法判」）
   out.afterFirst100 = res;
   if (!trig.ok) {
-    if (trig.note) out.notes.push('⚠️【第' + AFTER_FIRST100_RULE_NO + '条 · 首日破百次日 · 空仓】' + trig.note);
+    if (trig.note) out.notes.push('⚠️【第' + AFTER_FIRST100_RULE_NO + '条 · 首日破百次日 · 持有昨日龙】' + trig.note);
     return res;
   }
   if (!trig.hit) return res;
 
-  // ① 空仓标语（复用 TvrbCashAlert；`cashAlert.show` 同时驱动买点侧整段灰化）
-  out.cashAlert = {
-    show: true,
-    kind: 'afterFirst100',
-    ruleNo: AFTER_FIRST100_RULE_NO,
-    topic: '',
-    rank: null,
-    avgVolRatio: null,
-    avgVolRatioText: '—',
-    threshold: null,
-    headline: '⚠️ 首日破百次日 · 全场空仓（今天不买票）',
-    detail: '第' + AFTER_FIRST100_RULE_NO + '条：前一交易日 ' + trig.prev +
-      ' 只（首次 > 100；其前两日 ' + trig.prev2 + ' / ' + trig.prev3 + ' 都 < 80）⇒ 今天是首日破百的次日：' +
-      '这天专杀高标，老周期正式倒下，老龙（老高标）基本都死掉，又会带崩全场情绪、整天行情都不好 ' +
-      '⇒ 题材量比看板今天【全场空仓】，所有买点一律让路 / 灰化（含第37条续命）。',
-    abnormalNames: []
-  };
-  // 第三十四条 / 第十九条 / 退潮等标语一律让路（41 是「全场空仓」覆盖级）
-  out.abnormal = TVRB_ABNORMAL_NONE;
+  // ── 昨日买点名单（第41条新的唯一输入）────────────────────────────────────────
+  const _rawPrev = o.prevBuyNames;
+  const _known = Array.isArray(_rawPrev);
+  const _prevReady = o.prevBuyNamesReady !== false;
+  const _holdNames = _known
+    ? Array.from(new Set(_rawPrev.map(function(n) { return String(n || '').trim(); }).filter(Boolean)))
+    : null;
+  res.prevBuyNamesKnown = _known;
+  res.prevBuyNamesReady = _prevReady;
+  res.holdNames = _holdNames ? _holdNames.slice() : [];
 
-  // ② 所有独立买点通道置空（含第三十七条续命 —— 全场空仓日不留持有依据）
+  // 把所有常规买点块灰化（第41条仍然覆盖全部旧规则；持有块单独建）
+  const _grayAllBlocks = function(tail) {
+    eachBuyBlock(out, function(b) {
+      if (!b || typeof b !== 'object') return;
+      const picks = Array.isArray(b.picks) ? b.picks : [];
+      let gray = 0;
+      picks.forEach(function(p) {
+        if (!p || !p.name) return;
+        const _alreadyNoBuy = !_isBuyablePick(p);
+        gray++;
+        p.position = '';
+        p.holdTag = '';
+        p.noBuyRowGray = true;
+        p.afterFirst100Gray = true;
+        if (_alreadyNoBuy) {
+          p.actionNote = String(p.actionNote || '') +
+            '；【第' + AFTER_FIRST100_RULE_NO + '条】' + tail;
+        } else {
+          p.buyActionTag = AFTER_FIRST100_GRAY_TAG;
+          p.buyActionTone = AFTER_FIRST100_GRAY_TONE;
+          p.actionNote = '【第' + AFTER_FIRST100_RULE_NO + '条 · 首日破百次日】' + tail;
+        }
+      });
+      if (gray > 0) b.afterFirst100Gray = true;
+    });
+  };
+
+  // 兜底：名单读档中 / 读失败 / 昨天没买 ⇒ 空仓（不再猜昨日龙）
+  const _cashFallback = function(pending, headline, detail, reason) {
+    res.pending = !!pending;
+    out.cashAlert = {
+      show: true,
+      kind: 'afterFirst100',
+      ruleNo: AFTER_FIRST100_RULE_NO,
+      topic: '',
+      rank: null,
+      avgVolRatio: null,
+      avgVolRatioText: '—',
+      threshold: null,
+      headline: headline,
+      detail: detail,
+      abnormalNames: []
+    };
+    out.abnormal = TVRB_ABNORMAL_NONE;
+    const _nullKeys = ['roundaboutBuy', 'range10Backup', 'weakHuddle', 'catchUp', 'top30Huddle',
+      'newDragon', 'nextDayCarry', 'divergeBuy', 'ebbBuy', 'noYizi', 'smallTopic', 'bigTopic',
+      'ebbSecond', 'newDragonLife', 'newCycleBuy'];
+    _nullKeys.forEach(function(k) {
+      out[k] = null;
+      if (out.buy && typeof out.buy === 'object') out.buy[k] = null;
+    });
+    _grayAllBlocks(reason + '（本股今天不买）');
+    if (out.buyNames && typeof out.buyNames.clear === 'function') out.buyNames.clear();
+    out.pickCount = 0;
+    out.notes.push('⚠️【第' + AFTER_FIRST100_RULE_NO + '条 · 首日破百次日】' + reason);
+  };
+
+  // ① 读档中 ⇒ 占位，不定稿（组合式据此挂「结果确认中」，⛔ 不冻结半成品）
+  if (_holdNames === null && !_prevReady) {
+    _cashFallback(true,
+      '⏳ 首日破百次日 · 正在读取昨日龙…',
+      '第' + AFTER_FIRST100_RULE_NO + '条：前一天首次破百（' + trig.prev + ' 只）⇒ 今天要持有/买入昨天买过的龙；' +
+        '昨日买点名单还在读取，先不出票，读完自动显示。',
+      '正在读取昨日买点名单（昨日龙）⇒ 先按空仓占位，读完再显示持有/买入，⛔ 不瞎猜。');
+    return res;
+  }
+
+  // ② 名单读失败 / 昨天没买 ⇒ 空仓兜底
+  if (_holdNames === null || _holdNames.length === 0) {
+    _cashFallback(false,
+      '⚠️ 首日破百次日 · 空仓（没有可持有的昨日龙）',
+      _holdNames === null
+        ? ('第' + AFTER_FIRST100_RULE_NO + '条：昨日买点名单读不到（存档不可用）⇒ 无法确认昨天的龙，' +
+          '今天暂按空仓处理，⛔ 不瞎猜。')
+        : ('第' + AFTER_FIRST100_RULE_NO + '条：昨天买点侧没有买入的票 ⇒ 没有昨日龙可持有/买入，' +
+          '今天空仓；其它买点一律让路。'),
+      _holdNames === null
+        ? ('昨日买点名单读不到（存档不可用）⇒ 暂按空仓，⛔ 不瞎猜昨日龙。')
+        : ('昨日买点侧没有买入的票 ⇒ 没有昨日龙可持有，今天空仓。'));
+    return res;
+  }
+
+  // ③ 持有/买入昨日龙
+  res.pending = false;
+  out.cashAlert = TVRB_CASH_ALERT_NONE;
+  out.abnormal = TVRB_ABNORMAL_NONE;
   const _nullKeys = ['roundaboutBuy', 'range10Backup', 'weakHuddle', 'catchUp', 'top30Huddle',
     'newDragon', 'nextDayCarry', 'divergeBuy', 'ebbBuy', 'noYizi', 'smallTopic', 'bigTopic',
     'ebbSecond', 'newDragonLife', 'newCycleBuy'];
@@ -1987,44 +2077,68 @@ export function _applyAfterFirst100Cash(out, opts) {
     out[k] = null;
     if (out.buy && typeof out.buy === 'object') out.buy[k] = null;
   });
+  _grayAllBlocks('今天只处理【昨日买过的龙】（继续持有 / 昨天没买的今天可买入），其它买点一律让路。');
 
-  // ③ 题材块里的票：全部灰化（已是「不买」的票保留其更具体理由，但同样灰）
-  eachBuyBlock(out, function(b) {
-    if (!b || typeof b !== 'object') return;
-    const picks = Array.isArray(b.picks) ? b.picks : [];
-    let gray = 0;
-    picks.forEach(function(p) {
-      if (!p || !p.name) return;
-      const _alreadyNoBuy = !_isBuyablePick(p);
-      gray++;
-      p.position = '';
-      p.holdTag = '';
-      p.noBuyRowGray = true;
-      p.afterFirst100Gray = true;
-      if (_alreadyNoBuy) {
-        p.actionNote = String(p.actionNote || '') +
-          '；【第' + AFTER_FIRST100_RULE_NO + '条】今天是首日破百次日 ⇒ 全场空仓（灰化），其它规则一律让路。';
-      } else {
-        p.buyActionTag = AFTER_FIRST100_GRAY_TAG;
-        p.buyActionTone = AFTER_FIRST100_GRAY_TONE;
-        p.actionNote = '【第' + AFTER_FIRST100_RULE_NO + '条 · 首日破百次日 · 全场空仓】' +
-          '昨天首次破百（' + trig.prev + ' 只；其前两日 ' + trig.prev2 + ' / ' + trig.prev3 + ' 都 < 80）⇒ ' +
-          '次日专杀高标、老周期倒下、老龙死掉带崩全场情绪 ⇒ 今天【全场空仓】，本股不买。' +
-          '⛔ 不替补、不顺延；其它买点（含续命）全部让路。';
-      }
-    });
-    if (gray > 0) b.afterFirst100Gray = true;
-  });
-
-  // ④ 名单 / 计数清零（卖点侧不会把昨天的票误标【持有】）
+  // buyNames 只保留昨日龙（卖点侧据此同步标【持有】）
   if (out.buyNames && typeof out.buyNames.clear === 'function') out.buyNames.clear();
-  out.pickCount = 0;
+  _holdNames.forEach(function(nm) {
+    if (out.buyNames && typeof out.buyNames.add === 'function') out.buyNames.add(nm);
+  });
+  out.pickCount = _holdNames.length;
 
-  out.notes.push('⚠️【第' + AFTER_FIRST100_RULE_NO + '条 · 首日破百次日 · 全场空仓】' +
-    '前一交易日 ' + trig.prev + ' 只（首次 > 100；其前两日 ' + trig.prev2 + ' / ' + trig.prev3 +
-    ' 都 < 80）⇒ 今天是首日破百的次日：专杀高标，老周期正式倒下，老龙（老高标）基本都死掉，' +
-    '带崩全场情绪、整天行情都不好 ⇒ 选股侧【全场空仓】，所有买点（含第37条续命）全部让路 / 灰化。' +
-    '卖点侧按用户原有标签 / 规则照常处理。');
+  // 独立买点块（视图复用 newCycleBuy 的独立块位置；标题 / 标签 / 说明全部换成第41条）
+  const holdRows = _holdNames.map(function(nm) {
+    const m = _findMemberByName(list, nm);
+    return {
+      name: nm,
+      code: String((m && m.code) || '').trim(),
+      r20rank: null, r20pct: null, streak: 0, isYizi: false
+    };
+  });
+  const blk = _buildNewCycleBuyBlock(holdRows, list, fOpts, {
+    topic: '昨日买入的龙', count: null, yiziCount: null, calc: [], note: ''
+  });
+  if (blk) {
+    blk.title = AFTER_FIRST100_HOLD_BLOCK_TOPIC;
+    blk.ruleNo = AFTER_FIRST100_RULE_NO;
+    blk.mode = 'afterFirst100Hold';
+    blk.isAfterFirst100Hold = true;
+    blk.isNewCycle = true;
+    blk.topic = '昨日买入的龙';
+    if (blk.block && typeof blk.block === 'object') blk.block.topic = '昨日买入的龙';
+    blk.reason = '【第' + AFTER_FIRST100_RULE_NO + '条 · 首日破百次日】前一天首次破百（' + trig.prev +
+      ' 只）⇒ 次日全市场几乎大跌，能扛跌的只有昨天买入的龙 ⇒ 今天不空仓：昨天买过的继续持有，' +
+      '昨天没买的今天可买入；其它买点一律让路。';
+    blk.notes = [
+      '【触发】前一交易日「最近多板」首次 > ' + NEW_CYCLE_TODAY_MIN + '（前二交易日 < ' + NEW_CYCLE_PREV_BELOW +
+        '）⇒ 今天是首日破百次日。',
+      '【动作】只处理【昨日买点侧买过的龙】：买过的继续持有；昨天没买的，今天可买入。',
+      '【让路】其它买点（异动 / 空仓日 / 抱团 / 候补 / 新龙 / 补涨 / 承接 / 续命）全部灰化，不新选票、不替补。',
+      '【两侧同步】同一批票卖点侧同步标【持有】，说明写同一原因。'
+    ];
+    (blk.picks || []).forEach(function(p) {
+      p.buyActionTag = AFTER_FIRST100_HOLD_TAG;
+      p.buyActionTone = AFTER_FIRST100_HOLD_TONE;
+      p.holdTag = '';
+      p.position = '';
+      p.newCycleBuy = false;
+      p.afterFirst100Hold = true;
+      p.actionNote = '【第' + AFTER_FIRST100_RULE_NO + '条 · 首日破百次日 · 持有昨日龙】' + p.name +
+        ' 是昨天买点侧买过的龙；次日全市场几乎大跌，能扛跌的只有昨天的龙 ⇒ 今天继续持有' +
+        '（昨天没买的，今天可买入）。其它买点全部让路。';
+    });
+    out.newCycleBuy = blk;
+    if (out.buy && typeof out.buy === 'object') out.buy.newCycleBuy = blk;
+  }
+  out.afterFirst100Hold = {
+    names: _holdNames.slice(),
+    block: blk,
+    note: '只持有/买入昨日龙；其它买点让路。'
+  };
+  out.notes.push('⚠️【第' + AFTER_FIRST100_RULE_NO + '条 · 首日破百次日 · 持有昨日龙】前天 ' + trig.prev2 +
+    ' < ' + NEW_CYCLE_PREV_BELOW + '、昨天 ' + trig.prev + ' > ' + NEW_CYCLE_TODAY_MIN +
+    ' ⇒ 今天是首日破百次日：全市场几乎大跌，能扛跌的只有昨天买入的龙 ⇒ 只持有/买入昨日龙（' +
+    _holdNames.join('、') + '），其它买点一律让路。');
   return res;
 }
 

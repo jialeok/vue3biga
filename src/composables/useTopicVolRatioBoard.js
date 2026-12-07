@@ -2649,6 +2649,10 @@ export function useTopicVolRatioBoard() {
         ctx: {
           prevDragonNames: rec.prevDragonNames,
           prevBuyNames: rec.prevBuyNames,
+          // ★★ [AFTER-FIRST100-HOLD 2026-12-07] 第41条要读「昨日买过的龙」：
+          //   loading ⇒ 规则层 pending（先占位、不冻结），读失败 / 读完才落结论。
+          //   idle / loading ⇒ 规则层 pending（先占位、不冻结），读失败 / 读完才落结论。
+          prevBuyNamesReady: !['idle', 'loading'].includes(prevBuyPlanNames.value.status),
           prevBought: rec.prevBought,
           prevBoughtTopics: rec.prevBoughtTopics,
           topicStreakPast: rec.topicStreakPast
@@ -3085,6 +3089,14 @@ export function useTopicVolRatioBoard() {
         // 齐了 ⇒ 清掉去重标记（同一天稍后又缺项时还能再记一次），并留一条「已放行」的痕迹
         _settleLogged = '';
         _dbgLog('[TVRB-BUY-SETTLE] ' + d + ' 选股输入已齐 ⇒ 买点侧放行（结果从此不再变）');
+      }
+
+      // ★★ [AFTER-FIRST100-HOLD 2026-12-07 用户口径] 第41条要读【昨日买点名单】：
+      //   读档中 ⇒ 先挂「结果确认中」，⛔ 不能把「空仓占位」冻结成当天结论；
+      //   名单到货后 rec.prevBuyNames 变化 ⇒ 本 computed 自动重算并显示昨日龙。
+      if (plan.afterFirst100 && plan.afterFirst100.pending) {
+        plan.buyPending = true;
+        plan.buyPendingText = '第41条首日破百次日：正在读取昨日买点名单（昨日龙），读完后显示持有/买入。';
       }
 
       return { ready: true, reason: '', plan: plan };

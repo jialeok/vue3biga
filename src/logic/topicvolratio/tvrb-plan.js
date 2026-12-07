@@ -7,7 +7,7 @@
 //   opts.dataGateBlocked 为真时，必须走 _clearBuySideForDataGate 把买点侧清空；
 //   ⛔ 只在视图层 v-if 挡不住未来新增的买点通道。
 
-import { TVRB_MIN_COUNT, TVRB_TOPIC_LIMIT, TVRB_SMALL_TOPIC_MAX, TVRB_CASH_ALERT_AVG_VR, EBB_NO_BUY_TAG, EBB_NO_BUY_TONE, WEAK_HUDDLE_RULE_NO, WEAK_HUDDLE_TAG, WEAK_HUDDLE_TOP_N, WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG, CATCH_UP_RULE_NO, CATCH_UP_TAG, CATCH_UP_RANK_FROM, CATCH_UP_RANK_TO, CATCH_UP_MIN_COUNT, CATCH_UP_MAX_COUNT, CATCH_UP_MIN_STREAK, TOPIC_LEADER_LIMITDOWN_RULE_NO, TOPIC_LEADER_LIMITDOWN_TAG, TOPIC_LEADER_LIMITDOWN_NO_BUY_TAG, TVRB_CASH_ALERT_NONE, NEW_DRAGON_TAG, NEW_DRAGON_LOOKBACK_DAYS, NEW_DRAGON_CERTIFY_TOP_N, NEW_DRAGON_FAMILY_MIN_COUNT, ABNORMAL_RULE_NO, ABNORMAL_NO_BUY_TAG, ABNORMAL_NO_BUY_TONE, ABNORMAL_KIND_NEXT_DAY, ABNORMAL_KIND_LEADER_NOW, TVRB_ABNORMAL_NONE, SECOND_TOPIC_VOLWEAK_NO_BUY_TAG, TOP30_HUDDLE_RULE_NO, TOP30_HUDDLE_TAG, EBB_SECOND_RULE_NO, EBB_TOPIC_BAN_TAG, NEW_DRAGON_LIFE_RULE_NO, ROUNDABOUT_RULE_NO } from './tvrb-constants.js';
+import { TVRB_MIN_COUNT, TVRB_TOPIC_LIMIT, TVRB_SMALL_TOPIC_MAX, TVRB_CASH_ALERT_AVG_VR, EBB_NO_BUY_TAG, EBB_NO_BUY_TONE, WEAK_HUDDLE_RULE_NO, WEAK_HUDDLE_TAG, WEAK_HUDDLE_TOP_N, WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG, CATCH_UP_RULE_NO, CATCH_UP_TAG, CATCH_UP_RANK_FROM, CATCH_UP_RANK_TO, CATCH_UP_MIN_COUNT, CATCH_UP_MAX_COUNT, CATCH_UP_MIN_STREAK, TOPIC_LEADER_LIMITDOWN_RULE_NO, TOPIC_LEADER_LIMITDOWN_TAG, TOPIC_LEADER_LIMITDOWN_NO_BUY_TAG, TVRB_CASH_ALERT_NONE, NEW_DRAGON_TAG, NEW_DRAGON_LOOKBACK_DAYS, NEW_DRAGON_CERTIFY_TOP_N, NEW_DRAGON_FAMILY_MIN_COUNT, ABNORMAL_RULE_NO, ABNORMAL_NO_BUY_TAG, ABNORMAL_NO_BUY_TONE, ABNORMAL_KIND_NEXT_DAY, ABNORMAL_KIND_LEADER_NOW, TVRB_ABNORMAL_NONE, SECOND_TOPIC_VOLWEAK_NO_BUY_TAG, TOP30_HUDDLE_RULE_NO, TOP30_HUDDLE_TAG, EBB_SECOND_RULE_NO, EBB_TOPIC_BAN_TAG, NEW_DRAGON_LIFE_RULE_NO, ROUNDABOUT_RULE_NO, AFTER_FIRST100_RULE_NO, AFTER_FIRST100_HOLD_TAG } from './tvrb-constants.js';
 import { pickFamilyNewDragon, splitTopicSegs, isLineageTopic } from './new-dragon-family.js';
 import { _normTopic, _sameTopicLoose, makeEbbTopicBan, ebbBanTopicsOf, buildLeaderEventTimeline, LEADER_EVENT_BASIS, _num, _pct2, _streakWord, _secondTopicLeaderInTop10, _range10RankMapOf, _closeRankOf, _rankTopEntries, _topicTop10Hits, _windowTextOf, _todayRankPhrase, _rankLabelOf, _oldTopicNameOf, _oldTopicBasisOf, _isBuyablePick } from './tvrb-utils.js';
 import { detectEbbDay, secondEbbTopicOfPrevDay, buildEbbDayRecord } from './tvrb-ebb.js';
@@ -37,7 +37,7 @@ import {
 import { buildAbnormalTopicBanNotice } from './abnormal-topic-ban.js';
 // ★★ [ABN-MAINBOARD 2026-11-13] 第三十四条「只主板」判据工厂（本文件内定义并导出，见 maxRangePctOf 下方）。
 
-import { formatRangePct, RULE_NO, finishBuyBlock, buildSellPlan } from '../decision/decision-rules.js';
+import { formatRangePct, RULE_NO, finishBuyBlock, buildSellPlan, HOLD_TAG } from '../decision/decision-rules.js';
 import { totalDragonLabel } from '../auction/range20-top5-label.js';
 import { makeCoreTopicResolver } from '../topic/core-category.js';
 import { pickRange10Backup, RANGE10_BACKUP_RULE_NO } from './range10-backup.js';
@@ -2935,7 +2935,14 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
     //   ⚠️ 与第四十条互斥（40 = 当天，41 = 次日），但都复用同一份四日计数：
     //     这里必须在 40 之后跑 —— 万一数据异常两条同时成立，41 的「空仓」覆盖级更高。
     //   ⚠️ 缺省（旧调用方没注入）⇒ 零行为（§11）。
-    _applyAfterFirst100Cash(out, { counts: _nc });
+    // ★★ [AFTER-FIRST100-HOLD 2026-12-07 用户口径] 第四十一条由「全场空仓」改为
+    //   「持有/买入昨日买点侧的龙」：必须把昨日买点名单 + 是否读完一起传进去；
+    //   读档中 ⇒ pending（组合式不冻结半成品），读失败 / 昨天没买 ⇒ 空仓兜底。
+    _applyAfterFirst100Cash(out, {
+      counts: _nc,
+      prevBuyNames: ctx.prevBuyNames,
+      prevBuyNamesReady: ctx.prevBuyNamesReady !== false
+    }, list, fOpts);
 
     // ★★ [NEW-CYCLE-CONTINUE 2026-12-03 用户口径] 第四十二/四十三条【新周期延续】：
     //   D+2 起（12-02 那类日子）⇒ 总龙 + 连板最高；直到某天看板数量 < 80 恢复旧规则。
@@ -3018,6 +3025,28 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
     //   被灰掉的第二只票若昨天已买（在卖点候选里），买点侧说「今天不买」，卖点侧就【不能还标【持有】】——
     //   它已被剔出 buyNames（见上方剔除段），这里只补一句「为什么不是持有」，⛔ 不改分组 / 不删行。
     _applyBigSecondR10SellNote(out);
+
+    // ★★ [AFTER-FIRST100-HOLD 2026-12-07 用户口径 · 铁律 4] 第四十一条卖点侧同步：
+    //   卖点侧原来会按「竞价卖 / 先卖后买 / 跟龙 / 退潮」处理昨天买的票；今天口径改成
+    //   「昨日龙继续持有」，所以同一批票卖点侧也必须标【持有】，说明与买点侧同一原因。
+    //   放在所有卖点改写之后 ⇒ 第41条优先；⛔ 不能再让卖点侧写「竞价卖」而买点侧写「持有」。
+    if (out.afterFirst100 && out.afterFirst100.hit &&
+        Array.isArray(out.afterFirst100.holdNames) && out.afterFirst100.holdNames.length > 0) {
+      const _af41HoldSet = new Set(out.afterFirst100.holdNames.map(function(n) {
+        return String(n || '').trim();
+      }).filter(Boolean));
+      (out.sell || []).forEach(function(g) {
+        (g.items || []).forEach(function(it) {
+          if (!it || !_af41HoldSet.has(String(it.name || '').trim())) return;
+          it.sellActionTag = HOLD_TAG;
+          it.sellActionTone = 'hold';
+          it.holdTag = HOLD_TAG;
+          it.actionNote = '【第' + AFTER_FIRST100_RULE_NO + '条 · 首日破百次日 · 持有昨日龙】' +
+            '昨天买过的龙，今天继续持有：次日全市场几乎大跌，能扛跌的只有昨天的龙。' +
+            '买点侧同步标【' + AFTER_FIRST100_HOLD_TAG + '】（昨天没买的，今天可买入）。';
+        });
+      });
+    }
   }
 
   // ★★ [TVRB-DATA-GATE 2026-11-04 用户口径 · 第七轮] 数据缺失 ⇒ **硬空仓**（fail-closed）。
@@ -3102,8 +3131,11 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
   //   ⚠️ 票【仍然列在屏幕上】（用户「不用去掉」），只是不计入「选出 N 只」——
   //     数的是【今天能下单的只数】，异动日一只都不能下单，所以必须是 0（与第三十二条同一条口径）。
   if (out.abnormal && out.abnormal.show) out.pickCount = 0;
-  // ★★ [AFTER-FIRST100 2026-12-03] 首日破百次日 = 全场空仓 ⇒ 一律按 0 只计（票仍列在屏幕上，只是灰化）
-  if (out.afterFirst100 && out.afterFirst100.hit) out.pickCount = 0;
+  // ★★ [AFTER-FIRST100-HOLD 2026-12-07] 首日破百次日不再一律 0 只：
+  //   有昨日龙 ⇒ 计「昨日龙」只数（持有/买入都算今天能下单的票）；没有 ⇒ 0 只空仓。
+  if (out.afterFirst100 && out.afterFirst100.hit) {
+    out.pickCount = Array.isArray(out.afterFirst100.holdNames) ? out.afterFirst100.holdNames.length : 0;
+  }
 
   if (out.excludedTopics.length > 0) {
     const names = out.excludedTopics.map(function(t) {

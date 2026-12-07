@@ -3,9 +3,10 @@
 //   · 触发（2026-12-07 用户放宽）：前一交易日 < 100、当天 > 100（严格）；不再要求前两日 < 80。
 //   · 第40条选题材：竞价一字最多（只主板、9:25 一字；并列取成员数最多；总成员 < 4 作废）。
 //   · 第40条选票：第42/43条同一方法 —— 20日竞价总龙 + 同题材连板最高；相同 ⇒ 只买 1 只。
-//   · 第41条：首日破百次日 ⇒ 全场空仓。
+//   · 第41条：首日破百次日 ⇒ 只持有/买入昨日买点侧的龙（2026-12-07 用户口径修订；旧口径全场空仓已退役）。
 //
-// ★ 2026-12-03 新增第41条；★ 2026-12-07 放宽触发 + 第40条改「一字最多 + 总龙/连板最高」。
+// ★ 2026-12-03 新增第41条；★ 2026-12-07 放宽触发 + 第40条改「一字最多 + 总龙/连板最高」；
+//   ★ 2026-12-07 第41条由「全场空仓」改为「持有/买入昨日龙」。
 
 import { describe, it, expect } from 'vitest';
 import { judgeNewCycleTrigger, judgeAfterFirst100 } from './new-cycle-first100.js';
@@ -14,6 +15,7 @@ import {
   NEW_CYCLE_GRAY_TAG,
   NEW_CYCLE_BUY_TAG,
   AFTER_FIRST100_GRAY_TAG,
+  AFTER_FIRST100_HOLD_TAG,
   NO_BUY_ACTION_TAGS
 } from './tvrb-constants.js';
 
@@ -430,12 +432,14 @@ describe('第41条 · 首日破百次日 · 全场空仓', function() {
       pickCount: 3
     };
     const res = _applyAfterFirst100Cash(out, {
-      counts: { today: 209, prev: 103, prev2: 60, prev3: 51 }
+      counts: { today: 209, prev: 103, prev2: 60, prev3: 51 },
+      prevBuyNames: [],
+      prevBuyNamesReady: true
     });
     expect(res.hit).toBe(true);
     expect(out.cashAlert.show).toBe(true);
     expect(out.cashAlert.ruleNo).toBe(41);
-    expect(out.cashAlert.headline).toContain('全场空仓');
+    expect(out.cashAlert.headline).toContain('没有可持有的昨日龙');
     expect(out.buyNames.size).toBe(0);
     expect(out.pickCount).toBe(0);
     expect(out.newDragonLife).toBeNull();
@@ -444,5 +448,60 @@ describe('第41条 · 首日破百次日 · 全场空仓', function() {
     expect(p1.noBuyRowGray).toBe(true);
     expect(p2.buyActionTag).toBe('分歧日不买');
     expect(p2.noBuyRowGray).toBe(true);
+  });
+
+  it('★ 第41条新口径：昨天买过的龙 ⇒ 继续持有/买入，买点侧独立块 + 标签，其它买点让路', () => {
+    const p1 = pick('九阳股份', '竞价买');
+    const p2 = pick('旧龙票', '分歧日不买');
+    p2.actionNote = '【第十九条】分歧日不买。';
+    const out = {
+      blocks: [{ topic: '大消费', picks: [p1, p2], notes: [] }],
+      buy: { heavy: null, candidates: [] },
+      newDragonLife: { topic: '续命', picks: [pick('续命票', '新龙续命')] },
+      newCycleBuy: { topic: '新周期', picks: [pick('新周期票', NEW_CYCLE_BUY_TAG)] },
+      top30Huddle: { picks: [pick('抱团票', '30日涨幅抱团')] },
+      nextDayCarry: { picks: [pick('承接票', '次日承接')] },
+      abnormal: { show: true },
+      cashAlert: { show: true, headline: '旧标语' },
+      buyNames: new Set(['九阳股份', '旧龙票', '续命票']),
+      notes: [],
+      pickCount: 3
+    };
+    const res = _applyAfterFirst100Cash(out, {
+      counts: { today: 209, prev: 103, prev2: 60, prev3: 51 },
+      prevBuyNames: ['九阳股份'],
+      prevBuyNamesReady: true
+    }, [{ topic: '大消费', stocks: [{ stock: '九阳股份', code: '600001' }] }], {});
+    expect(res.hit).toBe(true);
+    expect(res.holdNames).toEqual(['九阳股份']);
+    expect(res.pending).toBe(false);
+    expect(out.cashAlert.show).toBe(false);
+    expect(out.buyNames.has('九阳股份')).toBe(true);
+    expect(out.buyNames.size).toBe(1);
+    expect(out.pickCount).toBe(1);
+    expect(out.newDragonLife).toBeNull();
+    expect(out.newCycleBuy).toBeTruthy();
+    expect(out.newCycleBuy.isAfterFirst100Hold).toBe(true);
+    const hp = (out.newCycleBuy.picks || []).find(x => x.name === '九阳股份');
+    expect(hp).toBeTruthy();
+    expect(hp.buyActionTag).toBe(AFTER_FIRST100_HOLD_TAG);
+    expect(hp.afterFirst100Hold).toBe(true);
+    expect(p1.buyActionTag).toBe(AFTER_FIRST100_GRAY_TAG);
+    expect(p1.noBuyRowGray).toBe(true);
+    expect(p2.buyActionTag).toBe('分歧日不买');
+    expect(p2.noBuyRowGray).toBe(true);
+  });
+
+  it('★ 第41条：昨日买点名单读档中 ⇒ pending，不冻结「空仓」结论', () => {
+    const out = { blocks: [], buy: {}, buyNames: new Set(), notes: [], pickCount: 0 };
+    const res = _applyAfterFirst100Cash(out, {
+      counts: { today: 209, prev: 103, prev2: 60, prev3: 51 },
+      prevBuyNames: null,
+      prevBuyNamesReady: false
+    });
+    expect(res.hit).toBe(true);
+    expect(res.pending).toBe(true);
+    expect(out.cashAlert.show).toBe(true);
+    expect(out.cashAlert.headline).toContain('正在读取昨日龙');
   });
 });
