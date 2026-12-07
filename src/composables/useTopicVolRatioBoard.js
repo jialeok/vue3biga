@@ -274,7 +274,7 @@ import {
   buildRulesFingerprint, buildInputsFingerprint, resolvePlanSnapshotFreshness, shouldPersistPlanSnapshot,
   isSnapshotPlaceholderFrame
 } from '../logic/topicvolratio/plan-snapshot-rules.js';
-import { readPlanSnapshot, writePlanSnapshot, isPlanSnapshotInputsSigSupported } from '../data/tvrb-plan-snapshot.js';
+import { readPlanSnapshot, readPlanSnapshotFresh, writePlanSnapshot, isPlanSnapshotInputsSigSupported } from '../data/tvrb-plan-snapshot.js';
 // ★★ [SELL-LIVE / TICK-LIVE 2026-11-12] 冻结的「买点结论」怎么和「实时事实」合流。
 //   🔴 报障：「打开昨天的最近多板长按买入 → 切到今天题材量比卖点列表，票没了、分笔也没了」。
 //   根因：定稿冻结的是**整份 plan**，而 `sell`（成员 = 用户昨天打的「买」标签，随时可补打）与
@@ -1968,7 +1968,31 @@ export function useTopicVolRatioBoard() {
     //   `status` 三态：'' 未开始 / 'loading' 读档中 / 'hit' 读到了（含「确实没有」= names: []）/ 'error' 读失败。
     //   ⚠️ [NEXT-DAY-BUY-3 2026-11-28] `_persistPlanSnapshot` 靠 'loading' 拦住「跨日输入还没到就冻结结论」。
     prevNextDayBuy.value = { date: prev, names: null, note: '', status: 'loading' };
-    readPlanSnapshot(prev).then(function(res) {
+    // ★★ [SNAPSHOT-RETRY 2026-12-07 用户报障「8-12 说昨日名单读不到，可昨天破百明明有两只票」]
+    //   第41条【首日破百次日】的唯一输入 = 前一交易日的定稿存档。
+    //   手机网络一次 `Failed to fetch` 就会把这一整天定死成「读不到（存档不可用）」——
+    //   因为 ref 只在切日期时读一次，失败后**不会自己再读**（§10 一次失败 ≠ 永久结论）。
+    //   ⇒ 这里对「读失败 / 读空」退避重试（重试必须真发请求，见 readPlanSnapshotFresh）。
+    //   ⚠️ 重试期间 status 保持 'loading' ⇒ 第41条显示「正在读取昨日龙…」，⛔ 不冻结半成品。
+    //   ⚠️ 只重试「读失败（error）」：`empty` = 这天确实没有存档行，重试没有意义（⛔ 别白等 6 秒）。
+    const _RETRY_DELAYS = [800, 1600, 3200];
+    const _readUpTo = function(attempt) {
+      const reader = attempt === 0 ? readPlanSnapshot : readPlanSnapshotFresh;
+      return reader(prev).then(function(res) {
+        const r0 = res || { status: 'error', reason: 'empty-result' };
+        if (r0.status !== 'error' || attempt >= _RETRY_DELAYS.length) return r0;
+        if (_disposed || String(currentDate.value || '').trim() !== key) return r0;
+        _dbgLog('[TVRB-SELL-AUTO] 昨日 ' + prev + ' 存档读取 ' + r0.status +
+          (r0.reason ? '（' + r0.reason + '）' : '') + ' ⇒ ' + _RETRY_DELAYS[attempt] +
+          'ms 后第 ' + (attempt + 2) + ' 次重试（第41条唯一输入，⛔ 不许一次抖动就定死空仓）');
+        return new Promise(function(resolve) { setTimeout(resolve, _RETRY_DELAYS[attempt]); })
+          .then(function() {
+            if (_disposed || String(currentDate.value || '').trim() !== key) return r0;
+            return _readUpTo(attempt + 1);
+          });
+      });
+    };
+    _readUpTo(0).then(function(res) {
       if (_disposed) return;
       if (String(currentDate.value || '').trim() !== key) return;   // 竞态：用户已经切走
       const r = res || { status: 'error', reason: 'empty-result' };

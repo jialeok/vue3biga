@@ -155,6 +155,25 @@ export async function readPlanSnapshot(date) {
 }
 
 /**
+ * ★★ [SNAPSHOT-RETRY 2026-12-07] 绕过会话缓存重读一次（只给「首次读失败/读空」的自动重试用）。
+ *
+ * 为什么需要：`readPlanSnapshot` 会话缓存会在读到 `empty` 时记 `null`（正常路径下正确），
+ * 但第 41 条【首日破百次日】的唯一输入就是「前一交易日定稿存档」——
+ * 手机网络一个请求就 `Failed to fetch`（本项目注释里反复出现过 12~64s 的停顿），
+ * 一次抖动就会让整天的 41 条定死成「读不到（存档不可用）」，而 ref 不会自己再读。
+ * ⇒ 组合式在第 41 条命中时会用本函数退避重试，重试必须真的再发一次请求（§10 一次失败不能记成永久结论）。
+ *
+ * ⚠️ 只清缓存、不绕过 `_tableMissing`（表真的不存在时重试没有意义，照旧立刻返回 unavailable）。
+ * @param {string} date YYYY-MM-DD
+ */
+export async function readPlanSnapshotFresh(date) {
+    const d = String(date || '').trim();
+    if (!d) return { status: 'error', reason: 'empty-date' };
+    _cache.delete(d);
+    return readPlanSnapshot(d);
+}
+
+/**
  * 写入 / 修订某日的定稿快照（**任何日期**，含历史日期复盘重算）。
  *
  * 🔴 不再是「只写今天、只写一次」：用户明确要求「历史日期既然能计算出来也要存起来」，

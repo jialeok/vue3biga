@@ -80,7 +80,7 @@ vi.mock('./debug-log.js', function() {
 
 const mod = await import('./tvrb-plan-snapshot.js');
 const {
-  PLAN_SNAPSHOT_TABLE, readPlanSnapshot, writePlanSnapshot,
+  PLAN_SNAPSHOT_TABLE, readPlanSnapshot, readPlanSnapshotFresh, writePlanSnapshot,
   clearPlanSnapshotCache, _resetPlanSnapshotTableMissing, _resetPlanSnapshotColumns
 } = mod;
 
@@ -276,5 +276,24 @@ describe('tvrb-plan-snapshot · 定稿结论按日落库', function() {
     const r = await readPlanSnapshot('2026-11-20');
     expect(r.status).toBe('hit');
     expect(r.row.plan.pickCount).toBe(1);
+  });
+
+  /**
+   * ★★ [SNAPSHOT-RETRY 2026-12-07 用户报障「8-12 说昨日名单读不到，可 8-11 破百明明有两只票」]
+   * 第41条的唯一输入 = 前一交易日定稿存档；ref 只在切日期时读一次，一次失败就整天定死空仓。
+   * ⇒ 组合式用 `readPlanSnapshotFresh` 退避重试，本测试锁「fresh 必须绕过会话缓存、真的再发请求」。
+   */
+  it('⑭ 🔴 [SNAPSHOT-RETRY] readPlanSnapshotFresh 绕过会话缓存：缓存过的 empty 也能拿到刚写进来的存档', async function() {
+    clearPlanSnapshotCache();
+    expect((await readPlanSnapshot(D)).status).toBe('empty');   // 第一次：库里没有 ⇒ 会话缓存记住了 empty
+    row = { date: D, plan: { blocks: [], pickCount: 2 }, leg: 'auc', source: 'tvrb-board' };
+    expect((await readPlanSnapshot(D)).status).toBe('empty');   // 普通读仍走缓存（§32 不重复请求）
+    const r = await readPlanSnapshotFresh(D);
+    expect(r.status).toBe('hit');                               // fresh 重发请求 ⇒ 拿到存档
+    expect(r.row.plan.pickCount).toBe(2);
+    expect(calls.filter(function(c) { return c.op === 'select'; })).toHaveLength(2);
+    // fresh 之后缓存已刷新 ⇒ 后续普通读直接命中，不白打第三次请求
+    expect((await readPlanSnapshot(D)).status).toBe('hit');
+    expect(calls.filter(function(c) { return c.op === 'select'; })).toHaveLength(2);
   });
 });
