@@ -79,14 +79,14 @@ export function judgeNewCycleTrigger(o) {
 }
 
 /**
- * 第四十一条【首日破百次日 · 全场空仓】判据（2026-12-03 用户口径）。
+ * 第四十一条【首日破百次日 · 持有/买入昨日龙】判据（2026-12-03 新增，2026-12-07 重修）。
  *
  * 「首日破百」= T-1：prev2(T-2) < 100、prev(T-1) > 100
  *   （与第四十条同一份计数、同一条严格比较：100 不算）。
  * 「次日」= 今天 T（不要求今天数量满足什么；今天就是破百后的第一个交易日）。
  *
  * ⚠️ 与第四十条互斥：40 = 破百【当天】；41 = 破百【次日】。
- * ⚠️ 判不出（prev / prev2 缺失）⇒ ok:false，⛔ 不许当成「不空仓」定稿存档。
+ * ⚠️ 判不出（prev / prev2 缺失）⇒ ok:false，⛔ 不许当成「不持有」定稿存档。
  *   prev3 只用于展示，缺失不影响判定。
  *
  * @param {{todayCount?:number|null, prevCount?:number|null, prev2Count?:number|null, prev3Count?:number|null}} counts

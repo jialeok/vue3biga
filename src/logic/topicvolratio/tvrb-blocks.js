@@ -22,7 +22,7 @@ NEW_CYCLE_CONTINUE_RULE_NO, NEW_CYCLE_WINDOW_RULE_NO, NEW_CYCLE_CONTINUE_BUY_TAG
 NEW_CYCLE_CONTINUE_BUY_TONE, NEW_CYCLE_CONTINUE_GRAY_TAG, NEW_CYCLE_CONTINUE_GRAY_TONE,
 NEW_CYCLE_WINDOW_END_BELOW } from './tvrb-constants.js';
 // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条【首日破百 · 新周期】的唯一判定实现（纯函数）
-// ★★ [AFTER-FIRST100 2026-12-03 用户口径] 第四十一条【首日破百次日 · 全场空仓】的判定（同一份文件）
+// ★★ [AFTER-FIRST100 2026-12-03 新增 · 2026-12-07 重修] 第四十一条【首日破百次日 · 持有/买入昨日龙】的判定（同一份文件）
 import { judgeNewCycleTrigger, judgeAfterFirst100 } from './new-cycle-first100.js';
 // ★★ [NEW-CYCLE-CONTINUE 2026-12-03 用户口径] 第四十二/四十三条：新周期延续（总龙 + 连板最高）
 import { pickNewCycleContinue } from './new-cycle-continue.js';
@@ -1646,12 +1646,12 @@ export function _applyNewCycleFirst100(out, opts, list, fOpts) {
 /**
  * 第四十二 / 四十三条【新周期延续】（2026-12-03 用户口径）。
  *
- * 窗口：D（第40条）→ D+1（第41条空仓）→ D+2（第42条）→ D+3…（第43条）→ 某天数量 < 80 恢复旧规则。
+ * 窗口：D（第40条）→ D+1（第41条 持有/买入昨日龙）→ D+2（第42条）→ D+3…（第43条）→ 某天数量 < 80 恢复旧规则。
  * 选票：数量最多的题材里
  *   ① 20日涨幅竞价口径名次最靠前的那只 = 题材总龙；
  *   ② 连板票最高的那只；
  *   ③ 两只相同 ⇒ 只买 1 只。
- * 只主板、排除竞价一字；连板并列 ⇒ 20日名次更靠前优先。
+ * 只主板；竞价一字【照常选进、只挂标签】（⛔ 不排除、不顺延）；连板并列 ⇒ 20日名次更靠前优先。
  * 其它买点全部让路（保留第三十七条续命，与第40条一致）。
  *
  * ⚠️ 本函数只负责 D+2 及以后；D / D+1 由 40 / 41 负责（`phase` 不同 ⇒ 本节零行为）。

@@ -13,7 +13,7 @@ import { _normTopic, _sameTopicLoose, makeEbbTopicBan, ebbBanTopicsOf, buildLead
 import { detectEbbDay, secondEbbTopicOfPrevDay, buildEbbDayRecord } from './tvrb-ebb.js';
 import { _applyPrevEbbSecondNoBuy, _applyLeaderLimitDownNoBuy, _applySecondTopicVolWeakNoBuy, _applyBigSecondR10NoBuy, _applyBigSecondR10SellNote, _applyEbbSellRules, _buildEbbPicksBlock, _applyEbbBuyRules, _applyCashAlertBuyRules, _applyDivergeNoBuyRules, _applyAbnormalNoBuyRules, _buildDivergeBuyBlock, _buildDivergeCashAlert, _buildWeakHuddleBlock, _buildLeaderLimitDownHuddleBlock, _buildCatchUpBlock, _buildTop30HuddleBlock, resolveTvrbTier, avgVolRatioOf, formatAvgVolRatio, buildCashAlert, _dragonCandidates, _buildBlock, _buildNewDragonBlock, _withAuctionLegPct, _buildRange10BackupBlock, _applyAbnormalTopicBan, _applyEbbTopicBan, _applyLeaderNearTopicBan, _applyRoundaboutSuccess,
   // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条【首日破百 · 新周期】（最高优先级收口）
-  // ★★ [AFTER-FIRST100 2026-12-03 用户口径] 第四十一条【首日破百次日 · 全场空仓】
+  // ★★ [AFTER-FIRST100 2026-12-03 新增 · 2026-12-07 重修] 第四十一条【首日破百次日 · 持有/买入昨日龙】
   _applyNewCycleFirst100, _applyAfterFirst100Cash, _applyNewCycleContinue } from './tvrb-blocks.js';
 // ★★ [NEXT-DAY-BUY 2026-11-27 用户口径 · 规则手册八修] 第二十八条「次日买」与「次日承接块」
 //    独立成一个模块（⛔ 不并进 tvrb-blocks 的当天买通道）：本文件的职责只是**接线**。
@@ -2930,10 +2930,10 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
       topicGroups: Array.isArray(o.topicGroups) ? o.topicGroups : null
     }, list, fOpts);
 
-    // ★★ [AFTER-FIRST100 2026-12-03 用户口径] 第四十一条【首日破百次日 · 全场空仓】：
-    //   前一日是「首日破百」⇒ 今天（次日）选股侧全场空仓，所有买点（含续命）灰化。
+    // ★★ [AFTER-FIRST100 2026-12-03 新增] 第四十一条【首日破百次日】：
+    //   前一日是「首日破百」⇒ 今天（次日）只处理【昨日买点侧买过的龙】，其它买点（含续命）灰化。
     //   ⚠️ 与第四十条互斥（40 = 当天，41 = 次日），但都复用同一份四日计数：
-    //     这里必须在 40 之后跑 —— 万一数据异常两条同时成立，41 的「空仓」覆盖级更高。
+    //     这里必须在 40 之后跑 —— 万一数据异常两条同时成立，41 的覆盖级更高。
     //   ⚠️ 缺省（旧调用方没注入）⇒ 零行为（§11）。
     // ★★ [AFTER-FIRST100-HOLD 2026-12-07 用户口径] 第四十一条由「全场空仓」改为
     //   「持有/买入昨日买点侧的龙」：必须把昨日买点名单 + 是否读完一起传进去；
