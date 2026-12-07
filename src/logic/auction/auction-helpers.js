@@ -450,40 +450,29 @@ export function getTodayGroupList(dataSource='auction', date) {
     // 退化为「原始列表（仅剔除无名行）」，宁可显示影子行也不静默清空。
     let watchlistSet = _getAuctionWatchlistSet(currentDate);
     const _indexReadyRaw = _isAuctionWatchlistIndexReady(currentDate);
-    // ★★ [INDEX-DERIVE 2026-12-04 用户报障「第一页常规组一直不显示」根治] ★★
-    //   旧行为（[INDEX-EMPTY-FALLBACK 2026-12-03]）：索引「就绪但空集」时退化成「不过滤」。
-    //   问题是：① 每次渲染都退化，口径始终不是「正式成员」；② 退化列表混进影子行，
-    //   常规组数量虚增；③ 只要索引一直空着，用户就只能靠「刷新后恰好重新拉到名单」恢复。
+    // ★★ [NO-DERIVE 2026-12-07 用户报障「12/7 应用显示 214 只，软件里只有 77 只」] ★★
+    //   ⛔ 这里曾有一段 [INDEX-DERIVE 2026-12-04] 自愈：索引「就绪但空集」且有行时，
+    //      **拿内存里的行情行反推正式成员索引**。12-07 实测它把 214 行 market_metrics 全认成了名单
+    //      （真实最近多板只有 77 只），用户看到「名单源不可用」却列出 214 只 ⇒ 名单混源。
     //
-    //   根因：auction_watchlist 的**行**已经到了内存，但正式成员**索引**因为某次拉取
-    //   只成功了一半（名单查询失败 / 空日分支先写了空集），两者长期不一致 —— 于是
-    //   「观察组/龙头组（按 obs 行算）有、常规组（按索引算）整个没有」。
+    //   🔴 为什么删掉它是安全的（不是简单回退 12-04）：
+    //      12-04 那条自愈的动机是「auction_watchlist 查询失败 ⇒ 索引被写成空集」。
+    //      但那次事故早被 [INDEX-EMPTY-GUARD] 修掉了：现在**读取失败**走的是
+    //      resolveWatchlistIndexWrite 的 keep / absent 分支（watchlist-index-guard.js），
+    //      根本不会写出「就绪但空集」。
+    //      ⇒ 能走到这里的「就绪且空集」只有一种可能：**auction_watchlist 那条查询成功了、
+    //        当天确实 0 个正式成员**（883410 抓不到时按用户口径严格留空）。
+    //      这种情况下从行情行反推 = 凭空造一份名单，正是用户禁止的「混数据源」。
     //
-    //   真正符合 §6/§10 的修法：**用已到内存的行反推正式成员索引并就地写入**（幂等自愈），
-    //   正式成员 = 非影子行( shadowRow!==true ) 且 非观察组继承行( obsAutoAdded!==true )。
-    //   不新增任何请求，不依赖刷新；下一次渲染起就恢复正确口径。
-    let _indexDerived = false;
+    //   ✅ 现在的口径：名单为空就空着（常规组 0 行），由分账行 / 空态文案说明原因；
+    //      观察组继承行 (obsAutoAdded) 仍按原规则单独显示，不受影响。
+    //      ⛔ 将来若又报「常规组整块空白」，正解是查 auction_watchlist 为什么没写入（worker 取数链路），
+    //      ⛔ 不许恢复「用 market_metrics 的行反推名单」。
+    const indexReady = _indexReadyRaw;
     if (_indexReadyRaw && watchlistSet.size === 0 && list.length > 0) {
-        const _derivedNames = [];
-        list.forEach(function(r) {
-            if (!r || !r.stock) return;
-            if (r.shadowRow === true) return;       // market_metrics 影子行不是正式成员
-            if (r.obsAutoAdded === true) return;    // 观察组继承行不计入正式索引
-            _derivedNames.push(String(r.stock).trim());
-        });
-        if (_derivedNames.length > 0) {
-            _setAuctionWatchlistForDate(currentDate, _derivedNames);
-            watchlistSet = _getAuctionWatchlistSet(currentDate);
-            _indexDerived = true;
-            _dbgLog('[AUCTION-GUARD] getTodayGroupList(' + dataSource + ') date=' + currentDate +
-                ' 索引「就绪但空集」→ 按内存行重建正式成员索引 ' + _derivedNames.length + ' 只（自愈，常规组恢复）');
-        }
-    }
-    const _indexEmptyButHasRows = _indexReadyRaw && watchlistSet.size === 0 && list.length > 0;
-    const indexReady = (_indexReadyRaw && !_indexEmptyButHasRows) || _indexDerived;
-    if (_indexEmptyButHasRows) {
         _dbgLog('[AUCTION-GUARD] getTodayGroupList(' + dataSource + ') date=' + currentDate +
-            ' 正式成员索引「就绪但空集」且无可反推的正式行 → §10 退化返回原始列表 ' + list.length + ' 行');
+            ' 当日正式名单确认为空（auction_watchlist 读取成功但 0 个正式成员）→ 常规组空着；' +
+            '⛔ 不按 ' + list.length + ' 行行情反推名单（[NO-DERIVE 2026-12-07]）');
     }
     if (!indexReady && list.length > 0) {
         _dbgLog('[AUCTION-GUARD] getTodayGroupList(' + dataSource + ') date=' + currentDate +

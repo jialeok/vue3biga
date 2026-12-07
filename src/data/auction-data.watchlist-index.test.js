@@ -26,3 +26,40 @@ describe('窗口拉取：正式成员索引写入判据', () => {
     expect(resolveWatchlistIndexWrite(false, false, new Set())).toEqual({ mode: 'absent' });
   });
 });
+
+// ============================================================================
+// [NO-DERIVE 2026-12-07 用户报障] 名单为空时，⛔ 绝不用 market_metrics 的行反推正式成员。
+//
+// 现场：12-07 应用显示 214 只，同花顺软件里只有 77 只，第一页还写着「名单源不可用」。
+// 元凶 = [INDEX-DERIVE 2026-12-04] 那段自愈：索引「就绪但空集」且有行时，
+//   拿内存里的 214 行行情反推成正式成员索引 ⇒ 常规组列出 214 只。
+//
+// 为什么删它是安全的：12-04 那次自愈的动机「名单查询失败 ⇒ 空集」已被 [INDEX-EMPTY-GUARD] 修掉——
+//   现在读取失败走 keep / absent，根本不会写出「就绪但空集」。能走到「就绪且空集」只有一种可能：
+//   **auction_watchlist 查询成功、当天确实 0 个正式成员**（883410 抓不到时按用户口径严格留空）。
+//   这种情况下反推 = 凭空造名单 = 混数据源，正是用户明确禁止的。
+//
+// ⛔ 锁的是【调用形态】：不许再出现「用 _derivedNames 反推」这段代码，且必须保留 NO-DERIVE 标记。
+//    ⛔ 不锁裸词、也不锁注释里的说法（esbuild 会删注释）。
+// ============================================================================
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+describe('NO-DERIVE 静态锁（名单为空 ⇒ 常规组空着，不从行情行反推）', () => {
+  const src = readFileSync(
+    join(dirname(fileURLToPath(import.meta.url)), '../logic/auction/auction-helpers.js'), 'utf8');
+
+  it('不许再出现「按内存行反推正式成员索引」的实现', () => {
+    expect(src).not.toContain('_derivedNames');
+    expect(src).not.toContain('_indexDerived');
+  });
+
+  it('getTodayGroupList 的就绪判据必须直接等于原始索引状态（不掺反推结果）', () => {
+    expect(src).toContain('const indexReady = _indexReadyRaw;');
+  });
+
+  it('必须保留 NO-DERIVE 标记，便于下次排查时知道这里为什么不做自愈', () => {
+    expect(src).toContain('[NO-DERIVE 2026-12-07');
+  });
+});
