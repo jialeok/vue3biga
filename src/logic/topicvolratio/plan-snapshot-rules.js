@@ -534,7 +534,10 @@
 //   只有 0~1 只竞价一字 ⇒ 当天完全空仓、次日（第41条）也空仓、D+2 起回旧规则。
 //   结论会变（06-29 半导体一字 1 只：原来选兴业科技/旭光电子 ⇒ 现在空仓；08-xx 等同口径重判）
 //   ⇒ 77 → 78。
-export const TVRB_RULES_VERSION = 78;
+// ★★ [SNAPSHOT-TRUST 2026-12-08 用户报障] 第41条【跨日消费昨日存档】前先验「存档是不是现行规则算的」：
+//   旧版本存档没有 `fakeBreach` 又留着旧结论 ⇒ 6-30 会显示「持有/买入昨日龙」并把错结论冻死。
+//   新增 `isRulesSigCurrent()`；第41条遇到旧版本存档 ⇒ 占位（不落库）等那一天重算。结论会变 ⇒ 78 → 79。
+export const TVRB_RULES_VERSION = 79;
 
 /**
  * 输入完整性指纹版本。新增 / 删除「完整性判据」时 +1 ⇒ 所有存档按新判据重算一次。
@@ -581,6 +584,26 @@ export function buildRulesFingerprint(coreTopics, topicDigest) {
   //     两段拆开才能在 `resolvePlanSnapshotFreshness` 里分别放行。
   const td = String(topicDigest || '').trim();
   return td ? (base + ':' + td) : base;
+}
+
+/**
+ * ★★ [SNAPSHOT-TRUST 2026-12-08 用户报障] 这份存档的【规则版本段】是不是现行版本。
+ *
+ * 为什么需要（6-30 实证）：第41条的唯一输入是【昨日存档】。上一版本（v77/v78）的存档里
+ *   既没有 `newCycle.fakeBreach`、又还留着按旧规则选出的票（6-29 的兴业科技 / 旭光电子）
+ *   ⇒ 拿它算第41条，6-30 就会显示【首日破百次日 · 持有/买入昨日龙】，并把这个错结论
+ *   按现行版本冻进 6-30 的存档（rule sig 对上了，之后再也不重算 ⇒ 永远修不回来）。
+ *   ⇒ 跨日消费别人的存档前，必须先问一句「它是不是现行规则算的」。
+ *
+ * ⚠️ 只比【第一段】`v<N>:`（规则版本）；第三段（个股题材库）刻意不比 —— 题材库变了只影响
+ *   「那天自己要不要重算」，不该让别人的次日全部判不出（§10 方向性：宁可少拦）。
+ *
+ * @param {string} sig 存档里的 `rules_sig`
+ * @returns {boolean} 空 / 非法 / 旧版本 ⇒ false（= 不可信）
+ */
+export function isRulesSigCurrent(sig) {
+  const s = String(sig == null ? '' : sig).trim();
+  return s.indexOf('v' + TVRB_RULES_VERSION + ':') === 0;
 }
 
 /**

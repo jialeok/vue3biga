@@ -641,6 +641,30 @@ describe('第40条 · 伪破百日（破百当天一字不足 2 只 ⇒ 完全�
     expect(out.newCycleBuy).toBeNull();
   });
 
+  it('★ 第41条：昨日存档是上一版规则算的 ⇒ 占位、不定稿、不拿它定结论（6-30 报障）', function() {
+    const out = {
+      blocks: [{ topic: '半导体', picks: [pick('兴业科技')], notes: [] }],
+      buy: {}, buyNames: new Set(['兴业科技']), notes: [], pickCount: 1,
+      abnormal: { show: true }, cashAlert: { show: false }
+    };
+    const res = _applyAfterFirst100Cash(out, {
+      counts: { today: 209, prev: 140, prev2: 84, prev3: 60 },
+      prevBuyNames: ['兴业科技', '旭光电子'],   // 旧存档里还留着按旧规则选的票
+      prevBuyNamesReady: true,
+      prevStale: true
+    });
+    expect(res.hit).toBe(true);
+    expect(res.pending).toBe(true);            // ★ 不定稿 ⇒ 不会把错结论冻进 6-30 的存档
+    expect(out.cashAlert.show).toBe(true);
+    expect(out.cashAlert.headline).toContain('昨日存档待按新规则重算');
+    expect(out.cashAlert.detail).toContain('打开一次');
+    expect(out.buyNames.size).toBe(0);
+    expect(out.pickCount).toBe(0);
+    // ⛔ 绝不能把旧存档里的两只票当成「昨日龙」持有
+    expect(out.afterFirst100.holdNames).toEqual(['兴业科技', '旭光电子']);   // 事实留痕（但没被采用）
+    expect(out.newCycleBuy).toBeNull();
+  });
+
   it('★ 第42/43条：窗口起点 D 是伪破百 ⇒ 不启动、回旧规则（旧买点一行不动）', function() {
     const p = pick('旧规则票');
     const out = { blocks: [{ topic: '老题材', picks: [p], notes: [] }], buy: {}, buyNames: new Set(['旧规则票']), notes: [], cashAlert: { show: true } };

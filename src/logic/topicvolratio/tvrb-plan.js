@@ -2949,7 +2949,10 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
       prevBuyNamesReady: ctx.prevBuyNamesReady !== false,
       // ★★ [FAKE-BREACH 2026-12-07 用户口径] 昨日（D）的定稿存档里写着「伪破百日」⇒ 第41条不启动，
       //   今天继续空仓（伪破日一只都没买）；卖点侧照常按普通卖出规则。读不到 ⇒ false（旧行为，⛔ 不猜）。
-      prevFakeBreach: o.prevTvrbFakeBreach === true
+      prevFakeBreach: o.prevTvrbFakeBreach === true,
+      // ★★ [SNAPSHOT-TRUST 2026-12-08 用户报障] 昨日存档是【上一版规则】算的（缺伪破百判定 / 结论可能已过期）
+      //   ⇒ 第41条今天不拿它定结论：占位（不定稿、不落库），等那一天按新规则重算后再出结论。
+      prevStale: o.prevTvrbStale === true
     }, list, fOpts);
 
     // ★★ [NEW-CYCLE-CONTINUE 2026-12-03 用户口径] 第四十二/四十三条【新周期延续】：

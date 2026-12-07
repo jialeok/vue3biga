@@ -272,7 +272,9 @@ import { encodePlanSnapshot, decodePlanSnapshot, PLAN_SNAPSHOT_MAX_BYTES } from 
 //   ⇒ 存档从「只写今天 / 只写一次」改为「任何日期都存 / 规则指纹变了就重算覆盖」。
 import {
   buildRulesFingerprint, buildInputsFingerprint, resolvePlanSnapshotFreshness, shouldPersistPlanSnapshot,
-  isSnapshotPlaceholderFrame
+  isSnapshotPlaceholderFrame,
+  // ★★ [SNAPSHOT-TRUST 2026-12-08] 跨日消费「昨日存档」前先问它是不是现行规则算的（第41条唯一输入）
+  isRulesSigCurrent
 } from '../logic/topicvolratio/plan-snapshot-rules.js';
 import { readPlanSnapshot, readPlanSnapshotFresh, writePlanSnapshot, isPlanSnapshotInputsSigSupported } from '../data/tvrb-plan-snapshot.js';
 // ★★ [SELL-LIVE / TICK-LIVE 2026-11-12] 冻结的「买点结论」怎么和「实时事实」合流。
@@ -2018,8 +2020,20 @@ export function useTopicVolRatioBoard() {
       // ★★ [FAKE-BREACH 2026-12-07 用户口径] 第41条要区分「昨天没买」和「昨天是【伪破百日】」：
       //   后者买点侧照样空仓，但文案必须写明「伪破百次日 ⇒ 第41条不启动」，⛔ 不许退化成
       //   「昨日买点名单读不到 / 昨天没买」那种含糊话（用户会以为又是读档失败）。
-      const prevFakeBreach = !!(dec.plan && dec.plan.newCycle && dec.plan.newCycle.fakeBreach === true);
-      prevBuyPlanNames.value = { date: prev, names: names, status: 'hit', fakeBreach: prevFakeBreach };
+      // ★★ [SNAPSHOT-TRUST 2026-12-08 用户报障] 还要区分「这份存档是不是现行规则算的」：
+      //   旧版本存档既没有 fakeBreach、又留着旧结论（6-29 的兴业科技 / 旭光电子）⇒ 6-30 就会显示
+      //   【持有/买入昨日龙】并把错结论冻死。⇒ 旧版本 ⇒ rulesCurrent=false（今天不拿它定结论、不落库）。
+      const _ncFact = (dec.plan && dec.plan.newCycle) ? dec.plan.newCycle : null;
+      const prevFakeBreach = _ncFact
+        ? (_ncFact.fakeBreach === true ? true : (_ncFact.fakeBreach === false ? false : null))
+        : null;
+      prevBuyPlanNames.value = {
+        date: prev,
+        names: names,
+        status: 'hit',
+        fakeBreach: prevFakeBreach,
+        rulesCurrent: isRulesSigCurrent(r && r.row && r.row.rules_sig)
+      };
       // ★★ [NEXT-DAY-BUY 2026-11-27] 第二十八条【次日承接】：同一份解码结果里取 `newDragon.nextDayBuy`。
       //   · 取到 ⇒ 今天渲染承接块（名单在【昨天收口时】已经剔掉了灰行）；
       //   · 取不到 ⇒ `[]`（那天确实没有次日买，是新龙被灰掉了 / 不是切换日），⛔ 不是「读不到」。
@@ -2183,35 +2197,62 @@ export function useTopicVolRatioBoard() {
    *   · 状态里带 `firstDay`：注入前必须核对「还是不是这个窗口」，⛔ 不拿别的窗口顶替（§10）。
    */
   const windowFirstFake = ref({ firstDay: '', fake: null, status: 'idle' });
+
+  /**
+   * ★★ [PERF 2026-12-08 用户报障「切换日期 / 渲染很卡」] `data` 只许依赖这个【布尔】。
+   *   为什么：`data` 是整个看板最贵的 computed（全题材分组 + 10/20 日名次 + 逐块建买点）。
+   *   若它直接读 `windowFirstFake`（对象），那么下面的 watch 每写一次新对象
+   *   （'' → loading → hit）都会让整块看板全量重算 ⇒ 一次切日期最多 3 次全量重算，肉眼可见地卡。
+   *   ⇒ `data` 读这个 computed（primitive：值没变就不通知），windowFirstFake 的中间态一律不外泄。
+   */
+  const _ncWindowFakeFlag = computed(function() {
+    const ph = _ncWindowPhase.value;
+    const w = windowFirstFake.value;
+    if (!ph || !w || !w.firstDay || !ph.firstDay) return false;
+    if (String(ph.firstDay) !== String(w.firstDay)) return false;   // ⛔ 不拿别的窗口顶替（§10）
+    return w.fake === true;
+  });
+
+  /** 同值不写：⛔ 每次写新对象 = 每次通知依赖者 = 每切一次日期多算一遍整块看板 */
+  const _setWindowFirstFake = function(v) {
+    const c = windowFirstFake.value;
+    if (c && c.firstDay === v.firstDay && c.fake === v.fake && c.status === v.status) return;
+    windowFirstFake.value = v;
+  };
+
   watch(_ncWindowPhase, function(ph) {
     const fd = (ph && ph.ok && ph.phase === 'continue') ? String(ph.firstDay || '').trim() : '';
     if (!fd) {
-      windowFirstFake.value = { firstDay: '', fake: null, status: 'none' };
+      _setWindowFirstFake({ firstDay: '', fake: null, status: 'none' });
       return;
     }
     const _cur = windowFirstFake.value;
     if (_cur.firstDay === fd && _cur.status === 'hit') return;   // 同一窗口已读到 ⇒ 不重复请求
-    windowFirstFake.value = { firstDay: fd, fake: null, status: 'loading' };
+    _setWindowFirstFake({ firstDay: fd, fake: null, status: 'loading' });
     const _key = String(currentDate.value || '').trim();
     readPlanSnapshot(fd).then(function(res) {
       if (String(currentDate.value || '').trim() !== _key) return;              // 竞态：用户已切走
       const _ph = _ncWindowPhase.value;
       if (!_ph || String(_ph.firstDay || '') !== fd) return;                    // 竞态：窗口已不是它
       if (!res || res.status !== 'hit') {
-        windowFirstFake.value = { firstDay: fd, fake: null, status: (res && res.status) || 'error' };
+        _setWindowFirstFake({ firstDay: fd, fake: null, status: (res && res.status) || 'error' });
         _dbgLog('[TVRB-FAKE-BREACH] 窗口起点 D=' + fd + ' 的存档读不到（' + ((res && res.status) || 'error') +
           '）⇒ 第42/43条按原行为处理（⛔ 不猜是不是伪破百）');
         return;
       }
       const dec = decodePlanSnapshot(res.row && res.row.plan);
-      const fake = !!(dec && dec.ok && dec.plan && dec.plan.newCycle && dec.plan.newCycle.fakeBreach === true);
-      windowFirstFake.value = { firstDay: fd, fake: fake, status: 'hit' };
+      // ★ [SNAPSHOT-TRUST 2026-12-08] 旧版本存档里的 `newCycle` 不可信（它没有伪破百判定）
+      //   ⇒ 不认它的 fakeBreach，按「未知」处理（第42/43条照原行为），等 D 那天重算后自然修正。
+      const _trusted = isRulesSigCurrent(res.row && res.row.rules_sig);
+      const fake = _trusted && !!(dec && dec.ok && dec.plan && dec.plan.newCycle &&
+        dec.plan.newCycle.fakeBreach === true);
+      _setWindowFirstFake({ firstDay: fd, fake: fake, status: 'hit' });
       _dbgLog('[TVRB-FAKE-BREACH] 窗口起点 D=' + fd + (fake
         ? ' 是【伪破百日】⇒ D+2 起第42/43条不启动、回旧规则'
-        : ' 不是伪破百 ⇒ 第42/43条照常'));
+        : (' 不是伪破百 ⇒ 第42/43条照常' + (_trusted ? '' : '（该日存档为旧规则版本，已按未知处理）'))) );
     }).catch(function(e) {
       if (String(currentDate.value || '').trim() !== _key) return;
-      windowFirstFake.value = { firstDay: fd, fake: null, status: 'error' };
+      _setWindowFirstFake({ firstDay: fd, fake: null, status: 'error' });
       _dbgLog('[TVRB-FAKE-BREACH] 读窗口起点 D=' + fd + ' 异常：' + String((e && e.message) || e));
     });
   }, { immediate: true });
@@ -2798,6 +2839,12 @@ export function useTopicVolRatioBoard() {
         prevTvrbFakeBreach: (prevBuyPlanNames.value && prevBuyPlanNames.value.date === pd)
           ? prevBuyPlanNames.value.fakeBreach === true
           : false,
+        // ★★ [SNAPSHOT-TRUST 2026-12-08 用户报障] 昨日存档是不是【现行规则】定的稿。
+        //   false ⇒ 它既没有伪破百判定、又可能还留着旧规则选出的票（6-29 的兴业科技 / 旭光电子）
+        //   ⇒ 第41条今天不许拿它定结论（占位、不落库），等那一天按新规则重算。
+        prevTvrbStale: (prevBuyPlanNames.value && prevBuyPlanNames.value.date === pd)
+          ? prevBuyPlanNames.value.rulesCurrent === false
+          : false,
         // ★★ [SWITCH 2026-10-22] 第二十八条「新龙 / 新题材切换日」的三个输入：
         //   prevPrevDate    = 前两个交易日（切换日判据：二次确认退潮正好发生在 D，今天 = D+2）；
         //   top5HistoryEver = 近 20 个交易日【上过前五】的票（判「首次上榜」）；null ⇒ 判不出 ⇒ 不收紧；
@@ -2895,10 +2942,9 @@ export function useTopicVolRatioBoard() {
         // ★★ [FAKE-BREACH 2026-12-07 用户口径] 窗口起点 D 的存档写着「伪破百日」⇒ D+2 起第42/43条
         //   【不启动】、彻底回旧规则（下一次真破百才重新开周期）。
         //   ⚠️ 只在这个窗口的 `firstDay` 对得上时才认；没读到 / 读不到 ⇒ false（原行为，⛔ 不猜）。
-        newCycleWindowFake: (_ncPhase && windowFirstFake.value.firstDay &&
-          windowFirstFake.value.firstDay === String(_ncPhase.firstDay || ''))
-          ? windowFirstFake.value.fake === true
-          : false,
+        //   ★ [PERF 2026-12-08] ⛔ 这里不许直接读 `windowFirstFake`（对象）—— 读对象会让整块看板
+        //     在「loading → hit」的每一次中间态都全量重算；只读 `_ncWindowFakeFlag`（primitive，值变才通知）。
+        newCycleWindowFake: _ncWindowFakeFlag.value,
         range20Rank: _aucReady && _aucBoard
           ? _aucBoard.rankMap
           : ((r20AucDate.value === d) ? r20AucMap.value : null)

@@ -19,6 +19,7 @@ import {
   buildRulesFingerprint,
   buildInputsFingerprint,
   isInputsFingerprintComplete,
+  isRulesSigCurrent,
   resolvePlanSnapshotFreshness,
   shouldPersistPlanSnapshot
 } from './plan-snapshot-rules.js';
@@ -31,6 +32,19 @@ function _swCacheNo(text) {
   return m ? Number(m[1]) : 0;
 }
 
+// ★★ [SNAPSHOT-TRUST 2026-12-08 用户报障] 跨日消费昨日存档前先验「是不是现行规则算的」。
+describe('isRulesSigCurrent · 存档规则版本是否现行（第41条跨日消费的唯一闸门）', function() {
+  it('现行版本 ⇒ 可信；旧版本 / 空 / 非法 ⇒ 不可信', function() {
+    expect(isRulesSigCurrent('v' + TVRB_RULES_VERSION + ':1a2b3c4d')).toBe(true);
+    expect(isRulesSigCurrent('v' + TVRB_RULES_VERSION + ':1a2b3c4d:tl1:aaaa')).toBe(true);
+    expect(isRulesSigCurrent('v' + (TVRB_RULES_VERSION - 1) + ':1a2b3c4d')).toBe(false);
+    expect(isRulesSigCurrent('')).toBe(false);
+    expect(isRulesSigCurrent(null)).toBe(false);
+    expect(isRulesSigCurrent(undefined)).toBe(false);
+    expect(isRulesSigCurrent('1a2b3c4d')).toBe(false);   // 旧格式（没有 vN: 段）→ 同样不可信
+  });
+});
+
 function topics() {
   return [
     { name: 'AI应用', synonyms: ['人工智能', 'AI', '大模型'] },
@@ -38,8 +52,7 @@ function topics() {
   ];
 }
 
-describe('buildRulesFingerprint · 规则输入指纹（基于内容，不基于内存版本号）', function() {
-  it('① 同一份核心词表 ⇒ 指纹恒定（跨调用 / 跨对象引用）', function() {
+describe('buildRulesFingerprint · 规则输入指纹（基于内容，不基于内存版本号）', function() {  it('① 同一份核心词表 ⇒ 指纹恒定（跨调用 / 跨对象引用）', function() {
     const a = buildRulesFingerprint(topics());
     const b = buildRulesFingerprint(topics());
     expect(a).toBe(b);
@@ -381,7 +394,7 @@ describe('tvrb · [RULES-BUMP-ALL] 规则升级后历史日也重算', () => {
     // ★★ [NEW-CYCLE-HIDDEN-ROWS 2026-12-07] 选票候选池纳入当天全量行（含灰行）⇒ 73 → 74
     // ★★ [AFTER-FIRST100-HOLD 2026-12-07] 第41条由空仓改为持有昨日龙 ⇒ 74 → 75
     // ★★ [SNAPSHOT-RETRY 2026-12-07] 41 条读昨日存档失败退避重试（8-12 恢复持有）⇒ 75 → 76
-    expect(TVRB_RULES_VERSION).toBe(78);
+    expect(TVRB_RULES_VERSION).toBe(79);
   });
 
   // ★★ [ABN-MAINBOARD-GUARD 2026-11-14] 第三十四条「全场十日涨幅最高票」只认主板。
@@ -545,7 +558,7 @@ describe('tvrb · [RULES-BUMP-ALL] 规则升级后历史日也重算', () => {
     // ★★ [AFTER-FIRST100-HOLD 2026-12-07] 第41条由空仓改为持有昨日龙 ⇒ 74 → 75
     // ★★ [SNAPSHOT-RETRY 2026-12-07 用户报障「8-12 说昨日名单读不到」] 41 条读前一交易日存档
     //    失败时退避重试（8-12 从空仓变回持有 8-11 的哈药股份/百花医药）⇒ 75 → 76
-    expect(TVRB_RULES_VERSION).toBe(78);
+    expect(TVRB_RULES_VERSION).toBe(79);
     expect(_swCacheNo(readFileSync('public/sw.js', 'utf8'))).toBeGreaterThanOrEqual(67);
   });
 
