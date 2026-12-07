@@ -504,4 +504,28 @@ describe('第41条 · 首日破百次日 · 全场空仓', function() {
     expect(out.cashAlert.show).toBe(true);
     expect(out.cashAlert.headline).toContain('正在读取昨日龙');
   });
+
+  /**
+   * ★★ [RULE41-SET 2026-12-07 用户报障「8-12 还是灰色、还是说读不到」]
+   * 决策层 `_prevBuyNames()` 给的名单是 **Set**；原来只认 `Array.isArray` ⇒ Set 被当成「未知」，
+   * 8-12 永远显示「昨日买点名单读不到（存档不可用）」⇒ 空仓。Set 必须与 Array 等价。
+   */
+  it('★ 第41条：名单是 Set（决策层口径）也必须当成已知，⛔ 不许判「读不到」', () => {
+    const p1 = pick('秦安股份', '新周期');
+    const out = {
+      blocks: [], buy: {}, buyNames: new Set(), notes: [], pickCount: 0,
+      newCycleBuy: { topic: '新周期', picks: [p1] }
+    };
+    const res = _applyAfterFirst100Cash(out, {
+      counts: { today: 209, prev: 123, prev2: 78, prev3: 68 },
+      prevBuyNames: new Set(['哈药股份', '百花医药']),
+      prevBuyNamesReady: true
+    }, [{ topic: '医药', stocks: [{ stock: '哈药股份', code: '600664' }, { stock: '百花医药', code: '600721' }] }], {});
+    expect(res.hit).toBe(true);
+    expect(res.holdNames).toEqual(['哈药股份', '百花医药']);
+    expect(out.cashAlert.show).toBe(false);
+    expect(out.pickCount).toBe(2);
+    expect(out.newCycleBuy.isAfterFirst100Hold).toBe(true);
+    expect(out.newCycleBuy.picks.map(x => x.name)).toEqual(['哈药股份', '百花医药']);
+  });
 });

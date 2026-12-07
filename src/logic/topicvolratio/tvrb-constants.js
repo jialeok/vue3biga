@@ -931,7 +931,10 @@ export const AFTER_FIRST100_HOLD_TONE = NEW_CYCLE_BUY_TONE;
 /** 独立买点块的标题（渲染在灰化容器之外） */
 export const AFTER_FIRST100_HOLD_BLOCK_TOPIC = '首日破百次日 · 持有/买入昨日龙（第四十一条）';
 /** 旧口径：全场空仓时，题材块里每一行被灰化的标签（仍用于「昨日买点名单读不到/昨天没买」的兜底） */
-export const AFTER_FIRST100_GRAY_TAG = '首日破百次日 · 空仓不买';
+// ★ [RULE41-GRAY-WORD 2026-12-07 用户报障「灰色块的标签写着首日破百次日·空仓不买，看着像旧规则」]
+//   41 条已经不是「全场空仓」了：正常情况是「持有昨日龙 + 其它买点让路」。
+//   ⇒ 灰化标签改成「让路不买」，只有真的没有昨日龙（读不到 / 昨天没买）时才在顶部标语里说「空仓」。
+export const AFTER_FIRST100_GRAY_TAG = '首日破百次日 · 让路不买';
 /** 深墨灰化档（与其它不买标签同一档，⛔ 不新造 CSS） */
 export const AFTER_FIRST100_GRAY_TONE = EBB_NO_BUY_TONE;
 

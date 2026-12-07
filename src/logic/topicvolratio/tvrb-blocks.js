@@ -1974,11 +1974,18 @@ export function _applyAfterFirst100Cash(out, opts, list, fOpts) {
   if (!trig.hit) return res;
 
   // ── 昨日买点名单（第41条新的唯一输入）────────────────────────────────────────
+  // ★★ [RULE41-SET 2026-12-07 用户报障复现] 名单有两种合法形状：
+  //   ① 存档口径 = `collectBuyNames()` 的 Array（组合式 `prevTvrbBuyNames`）；
+  //   ② 决策层口径 = `_prevBuyNames()` 的 Set（`ctx.prevBuyNames`）。
+  //   🔴 原实现只认 Array ⇒ 传进来的是 Set 时被当成「未知」⇒ 8-12 永远显示
+  //   「读不到（存档不可用）」，而这天 8-11 明明买过 哈药股份 / 百花医药（v75 上线后一直如此）。
+  //   ⇒ 两种都认（Set 转 Array），⛔ 别再只写 Array.isArray。
   const _rawPrev = o.prevBuyNames;
-  const _known = Array.isArray(_rawPrev);
+  const _known = Array.isArray(_rawPrev)
+    || (_rawPrev && typeof _rawPrev.forEach === 'function' && typeof _rawPrev !== 'string');
   const _prevReady = o.prevBuyNamesReady !== false;
   const _holdNames = _known
-    ? Array.from(new Set(_rawPrev.map(function(n) { return String(n || '').trim(); }).filter(Boolean)))
+    ? Array.from(new Set(Array.from(_rawPrev).map(function(n) { return String(n || '').trim(); }).filter(Boolean)))
     : null;
   res.prevBuyNamesKnown = _known;
   res.prevBuyNamesReady = _prevReady;

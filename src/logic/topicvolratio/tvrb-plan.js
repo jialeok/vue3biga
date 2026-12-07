@@ -2940,7 +2940,12 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
     //   读档中 ⇒ pending（组合式不冻结半成品），读失败 / 昨天没买 ⇒ 空仓兜底。
     _applyAfterFirst100Cash(out, {
       counts: _nc,
-      prevBuyNames: ctx.prevBuyNames,
+      // ★★ [RULE41-SOURCE 2026-12-07 用户报障复现] 41 条的名单必须用【本看板自己的存档口径】：
+      //   `o.prevTvrbBuyNames` = `collectBuyNames(tvrb_plan_snapshot(上一交易日))`（Array）。
+      //   🔴 原来传的是 `ctx.prevBuyNames` —— 那是【决策看板】按内存重算出来的 Set，
+      //   口径不同、且 `_applyAfterFirst100Cash` 当时只认 Array ⇒ 8-12 永远判「读不到」。
+      //   存档读不到时才回落到决策层那份（Set 也已兼容）。
+      prevBuyNames: Array.isArray(o.prevTvrbBuyNames) ? o.prevTvrbBuyNames : ctx.prevBuyNames,
       prevBuyNamesReady: ctx.prevBuyNamesReady !== false
     }, list, fOpts);
 

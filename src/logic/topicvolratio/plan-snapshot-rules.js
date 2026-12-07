@@ -525,7 +525,12 @@
 //   `Failed to fetch` 就会把整天的 41 条定死成「读不到（存档不可用）」。修法：
 //   读失败退避重试 3 次（readPlanSnapshotFresh 绕过会话缓存）⇒ 8-12 这类日子的结论
 //   会从「空仓」变回「持有/买入 8-11 的哈药股份 / 百花医药」⇒ 必须重算旧存档。75 → 76。
-export const TVRB_RULES_VERSION = 76;
+// ★★ [RULE41-SOURCE 2026-12-07 用户报障「8-12 还是灰色、还是旧规则、还是说读不到」]
+//   真因（本地复现）：41 条拿的是 `ctx.prevBuyNames` —— 决策看板按内存重算的 **Set**，
+//   而 `_applyAfterFirst100Cash` 当时只认 `Array.isArray` ⇒ 永远判「未知」⇒ 永远空仓。
+//   修法：41 改用本看板自己的存档口径 `o.prevTvrbBuyNames`（Array），并让规则层同时兼容 Set。
+//   结论会变（所有破百次日从空仓变成持有昨日龙）⇒ 76 → 77。
+export const TVRB_RULES_VERSION = 77;
 
 /**
  * 输入完整性指纹版本。新增 / 删除「完整性判据」时 +1 ⇒ 所有存档按新判据重算一次。
