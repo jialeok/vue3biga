@@ -337,6 +337,13 @@ defineExpose({
   padding: 40px 0;
   font-size: 14px;
 }
+/* [EMPTY-REASON 2026-12-07] 空列表时把「为什么空」单独一行写出来（文案来自 ladder-source.js）。
+   字号比主提示小、颜色用告警橙，避免和「暂无数据」抢注意力，但必须可读（§10 失败必须可见）。 */
+.auction-empty-reason {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #b45309;
+}
 .auction-obs-group {
   border-bottom: 2px solid #fbbf24;
   margin-bottom: 4px;

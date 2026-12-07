@@ -5,6 +5,9 @@
 //   ② 兜底名单绝不把观察组壳行、20日补位票、手动行、无 code 行当正式成员；
 //   ③ 9:25 名单锁定窗口边界与 morning-workflow 一致。
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   MIN_LADDER_ROWS, MIN_FALLBACK_ROWS,
   isMorningWindow, buildLadderWatchlistRows, pickFallbackWatchlistRows
@@ -100,5 +103,43 @@ describe('pickFallbackWatchlistRows（降级兜底）', () => {
       { name: '票1', code: '600001', obs_auto_added: false, source: 'worker' }
     ];
     expect(pickFallbackWatchlistRows(prev, TODAY, NOW, 1)).toHaveLength(1);
+  });
+});
+
+// ============================================================================
+// [NO-FALLBACK 2026-12-07 用户口径] 静态锁：883410 抓不到时【绝不】写前一交易日名单。
+//
+// 现场（12-07 实测）：883410 超时 ⇒ 落库 187 行 12-04 的名单，第一页写着「名单源不可用」，
+// 常规组却仍显示 187 只 ⇒ 与同花顺软件真实数量对不上，名单混源。
+// 用户原话：「如果抓不到数据，就要空着……当天实时抓取不能这样，会搞混数据源」。
+//
+// ⛔ 锁的是【调用形态】（`allowFallback: false` 这个实参键值对），不是裸标识符、也不是注释：
+//    · 裸 `allowFallback` 在历史注释里到处都是，锁裸词会被正当注释判成违规（11-25 踩过）；
+//    · 注释会被 esbuild 删掉，锁注释等于没锁。
+//    所以：生产入口必须【显式传 false】，且全 workers 目录不许再出现 `allowFallback: true`。
+//    若将来又报「常规组空白」，正解是修 883410 取数链路，⛔ 不许把这里改回 true。
+// ============================================================================
+describe('NO-FALLBACK 静态锁（883410 抓不到 ⇒ 严格空着，不写别日名单）', () => {
+  const dir = dirname(fileURLToPath(import.meta.url));
+  const wfSrc = readFileSync(join(dir, 'morning-workflow.js'), 'utf8');
+  const healSrc = readFileSync(join(dir, 'ladder-heal.js'), 'utf8');
+
+  it('runMorning 的名单自愈必须显式传 allowFallback: false', () => {
+    // 只认「真的作为实参传给 healLadderWatchlist」的那一处：从调用点往后再看 400 字
+    const at = wfSrc.indexOf('healLadderWatchlist(env');
+    expect(at).toBeGreaterThan(-1);
+    const callSite = wfSrc.slice(at, at + 400);
+    expect(callSite).toContain('allowFallback: false');
+    expect(callSite).not.toContain('allowFallback: true');
+  });
+
+  it('morning-workflow 里不许出现 allowFallback: true（任何位置）', () => {
+    expect(wfSrc).not.toContain('allowFallback: true');
+  });
+
+  it('ladder-heal 只能在 allowFallback 为真时才走兜底分支（默认不兜底）', () => {
+    // 兜底行必须被 `else if (o.allowFallback)` 包着 —— 即「不传 / 传 false」都不会写兜底
+    expect(healSrc).toContain('else if (o.allowFallback)');
+    expect(healSrc).not.toContain('o.allowFallback === undefined ? true');
   });
 });

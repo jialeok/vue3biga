@@ -1692,11 +1692,24 @@ export async function runMorning(env) {
       '龙头组不进今日抓取名单；名册由前端在收盘后评选，⛔ 电脑关机时这是已知边界');
   }
 
-  // ---- P4 [LADDER-FALLBACK 2026-11-06] 名单自愈（只在降级轮执行）----
+  // ---- P4 名单自愈（只在降级轮执行）----
   // 放在 P0/P1/P2/P3 之后：竞价数据/区间涨幅已经全部落库，这一步再慢也不会顶穿 9:26 硬指标。
   // ① 名单源在这几十秒内恢复 ⇒ 写今天真实 883410 名单；
-  // ② 仍不可用 ⇒ 写前一交易日正式成员兜底（source=worker-fallback），常规组绝不空着；
-  // ③ 两条都不成立 ⇒ 保持 ladderDegraded=true，第一页源条数显示 `--`（§10 不伪装成 0）。
+  // ② 仍不可用 ⇒ ⛔ 不写任何名单（严格空着），保持 ladderDegraded=true，第一页显示 `名单源不可用`。
+  //
+  // ★★ [NO-FALLBACK 2026-12-07 用户口径 · 反转 2026-11-06 的 LADDER-FALLBACK]
+  //   用户原话：「如果抓不到数据，就要空着……把昨天和明天的最近多板合并才算出当天完整数据，
+  //   但那只是历史复盘时用，当天实时抓取是不能这样的，不然就会搞混数据源。」
+  //
+  //   🔴 11-06 那次为什么写兜底：当天 883410 全挂 ⇒ 常规组整块空白 ⇒ 用户报障「没有票」，
+  //      于是放宽成「读前一日正式成员兜底（source=worker-fallback）」。
+  //   🔴 12-07 实测后果：883410 超时 ⇒ 落库 187 行【前一交易日 12-04 的名单】，
+  //      第一页源条数显示 `名单源不可用`，但常规组仍显示 187 只 ⇒ 与会同花顺软件的真实数量对不上，
+  //      名单里全是昨天的票 ⇒ 复盘/选股全部基于错误数据源。混数据源比空着更危险。
+  //   ✅ 现在：抓不到就空着。空着是"如实告知没有"，兜底是"假装有但其实是昨天的"。
+  //      要补名单走手动入口 `/fetch?point=ladder`（只在 883410 恢复时写真实名单，从不写兜底）。
+  //   ⚠️ 若将来又出现「常规组空白」报障，⛔ 不许改回写兜底；正解是修 883410 取数链路
+  //      （超时/重试/上游可用性），而不是用别日名单冒充今日。
   let ladderHeal = null;
   if (ladderDegraded) {
     try {
@@ -1704,7 +1717,9 @@ export async function runMorning(env) {
         today: today,
         logs: logs,
         prevRows: watchlistResult.fallbackCandidates || [],
-        allowFallback: true
+        // ★ [NO-FALLBACK 2026-12-07 用户口径] ⛔ 绝不写「前一日名单」冒充今天（混数据源）。
+        //   抓不到 883410 ⇒ 名单留空 ⇒ 前端常规组空着、第一页显示「名单源不可用」。
+        allowFallback: false
       });
       mark('名单自愈 ' + (ladderHeal.recovered ? '真实名单' : ladderHeal.fallback ? '兜底名单' : '未补'));
     } catch (e) {
@@ -1718,12 +1733,12 @@ export async function runMorning(env) {
   const finalLadderCount = ladderHeal && ladderHeal.recovered ? ladderHeal.ladderCount : ladderCount;
   const finalLadderDegraded = ladderDegraded && !(ladderHeal && ladderHeal.recovered);
   const finalWatchlistRows = watchlistRows.length + (ladderHeal ? ladderHeal.written : 0);
+  // ★ [NO-FALLBACK 2026-12-07] 不再有「兜底名单」这条文案：allowFallback 恒 false，
+  //   ladderHeal.fallback 永远为 false。保留分支只为兼容字段形状，实际只会走"名单未落库"。
   const ladderNote = !ladderDegraded ? ''
     : (ladderHeal && ladderHeal.recovered)
       ? '✅ 名单源二次尝试已恢复（真实 883410 ' + finalLadderCount + ' 只）；'
-      : (ladderHeal && ladderHeal.fallback)
-        ? '⬇️ 降级运行（名单源不可用，已写前一日正式成员兜底名单）；'
-        : '⬇️ 降级运行（名单源不可用，名单未落库）；';
+      : '⬇️ 降级运行（883410 名单源不可用 ⇒ 今日名单留空，未用别日名单冒充）；';
 
   logs.push('完成: auction_watchlist ' + finalWatchlistRows + ' 行, market_metrics ' + totalMetricsWritten + ' 行, stock_range_pct ' + rangeWritten + ' 行');
   mark('全流程结束');

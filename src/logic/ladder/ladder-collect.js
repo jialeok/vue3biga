@@ -39,7 +39,18 @@ export function collectLadderData(date) {
   if (!date) return _notReady('未选择日期');
 
   const list = getTodayGroupList('auction', date) || [];
-  if (list.length === 0) return _notReady('当日早盘竞价列表为空（数据可能尚未抓取）');
+  if (list.length === 0) {
+    // ★ [EMPTY-REASON 2026-12-07] 「列表为空」有两种完全不同的原因，⛔ 不能共用一句含糊文案：
+    //   ① 正式名单索引【已就绪但为空】= 当天 9:25 名单确实没落库（883410 抓不到时按用户口径严格留空）
+    //      ⇒ 说「名单为空」，并指向第一页「同花顺最近多板」的状态说明（那里写着具体原因）；
+    //   ② 索引【还没就绪】= 数据还在路上 ⇒ 才可以说「可能尚未抓取」。
+    //   旧文案把 ① 也说成「可能尚未抓取」，用户当天看到的就是「到底是我没刷新还是上游挂了」。
+    //   判据复用 _isAuctionWatchlistIndexReady（§6 唯一实现），本文件不新增任何自己的判断。
+    if (_isAuctionWatchlistIndexReady(date)) {
+      return _notReady('当日正式名单为空（9:25 名单未落库，原因见第一页「同花顺最近多板」的状态说明）');
+    }
+    return _notReady('当日早盘竞价列表为空（数据可能尚未抓取）');
+  }
 
   // 连板数是本看板的【分档依据】：没加载 ⇒ 连「几板」都定不了，绝不能显示成「今天没有连板股」
   const streakMap = buildLimitStreakMapForDate(date);

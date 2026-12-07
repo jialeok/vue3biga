@@ -1448,7 +1448,15 @@ export function collectDecisionData(date, opts) {
 
   const prevDate = getPreviousTradingDay(date);
   const list = getTodayGroupList('auction', date) || [];
-  if (list.length === 0) return _notReady('当日早盘竞价列表为空（数据可能尚未抓取）');
+  if (list.length === 0) {
+    // ★ [EMPTY-REASON 2026-12-07] 与 ladder-collect 同口径（§6 一把尺子）：
+    //   正式名单索引【已就绪但为空】= 当天 9:25 名单确实没落库（883410 抓不到时按用户口径严格留空），
+    //   ⇒ 说「正式名单为空」并指向第一页状态说明；索引【未就绪】= 数据还在路上，才说「可能尚未抓取」。
+    if (_isAuctionWatchlistIndexReady(date)) {
+      return _notReady('当日正式名单为空（9:25 名单未落库，原因见第一页「同花顺最近多板」的状态说明），暂不给建议');
+    }
+    return _notReady('当日早盘竞价列表为空（数据可能尚未抓取）');
+  }
 
   // §10 闸门：题材【只数】是买入建议的核心依据（「股票数量n只」直接写进理由）。
   // 正式名单索引未就绪时 getTodayGroupList 会退化成原始列表（含观察组/影子行）→ 只数偏多 →

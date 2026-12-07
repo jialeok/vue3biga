@@ -18,12 +18,19 @@
   · 详见 view-helpers.js 里 rowClassCounts 的整段说明与 logic/auction/row-class-counts.js。
 -->
 <template>
+  <!-- ★ [EMPTY-REASON 2026-12-07 用户报障「显示的数量和我在软件看到的真实数量不一样 / 提示名单源不可用」]
+       下面那行「合计 / 同花顺最近多板 / 正式成员」整块是绑在 `items.length > 0` 上的，
+       ⇒ 名单一旦严格留空（883410 抓不到时不再写前一交易日兜底名单），这行连同「名单源不可用」一起消失，
+       只剩一句「暂无数据」，用户又回到「是我操作错了 / 网慢 / 还是上游挂了」的老困惑。
+       §10：空必须说明【为什么空】。这里只复述 Logic 层 ladderSource 已经给出的原因，
+       ⛔ 模板不自己编原因、⛔ 不显示 0 只（那会被读成「同花顺只有 0 只」）。 -->
   <div
     v-if="!viewData.items || viewData.items.length === 0"
     class="auction-empty"
     @dblclick="openBackend"
   >
-    暂无数据，双击打开后台
+    <div>暂无数据，双击打开后台</div>
+    <div v-if="emptyReasonText" class="auction-empty-reason">{{ emptyReasonText }}</div>
   </div>
 
   <!-- ============================================================
@@ -202,6 +209,20 @@ const ladderSourceText = computed(() => {
   if (!s) return '--';
   if (s.status === 'ready') return s.count + ' 只';
   return s.short || '--';
+});
+
+// ★ [EMPTY-REASON 2026-12-07] 空态下的原因说明（模板见 auction-empty 段注释）。
+//   只做「复述」：文案全部来自 logic/auction/ladder-source.js 的 short（§6 单一真相），
+//   ⛔ 本组件不新增判据、不猜原因、⛔ 不出现任何数字（那会变成「同花顺只有 0 只」）。
+//   为什么不能直接复用 ladderSourceText：那栏只在 `items.length > 0` 时才渲染，
+//   而这里要回答的恰恰是「为什么一只都没有」。
+const emptyReasonText = computed(() => {
+  const s = ladderSource.value;
+  if (!s || s.status === 'ready') return '';
+  if (s.status === 'degraded') {
+    return '同花顺最近多板（883410）名单源不可用 ⇒ 今日名单严格留空，未用前一交易日名单冒充';
+  }
+  return '同花顺最近多板（883410）' + (s.short || '状态未知');
 });
 
 // 【REMOVED 2026-12-03】原 `inject('auctionYiziSupplement')` 解构（补竞价一字的
