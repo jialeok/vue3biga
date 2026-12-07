@@ -2015,7 +2015,11 @@ export function useTopicVolRatioBoard() {
         return;
       }
       const names = collectBuyNames(dec.plan);
-      prevBuyPlanNames.value = { date: prev, names: names, status: 'hit' };
+      // ★★ [FAKE-BREACH 2026-12-07 用户口径] 第41条要区分「昨天没买」和「昨天是【伪破百日】」：
+      //   后者买点侧照样空仓，但文案必须写明「伪破百次日 ⇒ 第41条不启动」，⛔ 不许退化成
+      //   「昨日买点名单读不到 / 昨天没买」那种含糊话（用户会以为又是读档失败）。
+      const prevFakeBreach = !!(dec.plan && dec.plan.newCycle && dec.plan.newCycle.fakeBreach === true);
+      prevBuyPlanNames.value = { date: prev, names: names, status: 'hit', fakeBreach: prevFakeBreach };
       // ★★ [NEXT-DAY-BUY 2026-11-27] 第二十八条【次日承接】：同一份解码结果里取 `newDragon.nextDayBuy`。
       //   · 取到 ⇒ 今天渲染承接块（名单在【昨天收口时】已经剔掉了灰行）；
       //   · 取不到 ⇒ `[]`（那天确实没有次日买，是新龙被灰掉了 / 不是切换日），⛔ 不是「读不到」。
@@ -2150,6 +2154,67 @@ export function useTopicVolRatioBoard() {
     if (Number(f.ready) > 0) return true;
     return f.pending !== true;
   }
+
+  /**
+   * ★★ [FAKE-BREACH 2026-12-07 用户口径] 新周期窗口的【阶段 + 起点 D】—— 提前算一次：
+   *   ① `data` 里的第40/41/42/43条共用这一份（§6 不在两处各算一遍）；
+   *   ② D+2 起要判「窗口起点是不是伪破百日」，那是【跨日存档事实】，需要一个按 D 日期的读取触发点。
+   *   口径与 `data` 原来那段逐字一致（`recent_multi_data` 全表 + 只纳入真实交易日）。
+   */
+  const _ncWindowPhase = computed(function() {
+    const d = String(currentDate.value || '').trim();
+    if (!d) return null;
+    const rm = getRecentMultiData() || {};
+    const counts = new Map();
+    Object.keys(rm).forEach(function(k) {
+      if (!isTradingDay(k)) return;
+      const r = rm[k];
+      const n = (r && r.shuliang !== null && r.shuliang !== undefined && r.shuliang !== '')
+        ? Number(r.shuliang) : NaN;
+      counts.set(k, isFinite(n) ? n : null);
+    });
+    return resolveNewCyclePhase(counts, d);
+  });
+
+  /**
+   * ★★ [FAKE-BREACH 2026-12-07 用户口径] 窗口起点 D 的定稿存档里是不是【伪破百日】。
+   *   · 只有 D+2 起（phase='continue'）才需要读：D 当天由第40条自己判、D+1 由第41条判，都不跨日；
+   *   · `fake: null` = 还没读到 / 读不到 ⇒ 规则层按原行为（⛔ 不猜是不是伪破百）；
+   *   · 状态里带 `firstDay`：注入前必须核对「还是不是这个窗口」，⛔ 不拿别的窗口顶替（§10）。
+   */
+  const windowFirstFake = ref({ firstDay: '', fake: null, status: 'idle' });
+  watch(_ncWindowPhase, function(ph) {
+    const fd = (ph && ph.ok && ph.phase === 'continue') ? String(ph.firstDay || '').trim() : '';
+    if (!fd) {
+      windowFirstFake.value = { firstDay: '', fake: null, status: 'none' };
+      return;
+    }
+    const _cur = windowFirstFake.value;
+    if (_cur.firstDay === fd && _cur.status === 'hit') return;   // 同一窗口已读到 ⇒ 不重复请求
+    windowFirstFake.value = { firstDay: fd, fake: null, status: 'loading' };
+    const _key = String(currentDate.value || '').trim();
+    readPlanSnapshot(fd).then(function(res) {
+      if (String(currentDate.value || '').trim() !== _key) return;              // 竞态：用户已切走
+      const _ph = _ncWindowPhase.value;
+      if (!_ph || String(_ph.firstDay || '') !== fd) return;                    // 竞态：窗口已不是它
+      if (!res || res.status !== 'hit') {
+        windowFirstFake.value = { firstDay: fd, fake: null, status: (res && res.status) || 'error' };
+        _dbgLog('[TVRB-FAKE-BREACH] 窗口起点 D=' + fd + ' 的存档读不到（' + ((res && res.status) || 'error') +
+          '）⇒ 第42/43条按原行为处理（⛔ 不猜是不是伪破百）');
+        return;
+      }
+      const dec = decodePlanSnapshot(res.row && res.row.plan);
+      const fake = !!(dec && dec.ok && dec.plan && dec.plan.newCycle && dec.plan.newCycle.fakeBreach === true);
+      windowFirstFake.value = { firstDay: fd, fake: fake, status: 'hit' };
+      _dbgLog('[TVRB-FAKE-BREACH] 窗口起点 D=' + fd + (fake
+        ? ' 是【伪破百日】⇒ D+2 起第42/43条不启动、回旧规则'
+        : ' 不是伪破百 ⇒ 第42/43条照常'));
+    }).catch(function(e) {
+      if (String(currentDate.value || '').trim() !== _key) return;
+      windowFirstFake.value = { firstDay: fd, fake: null, status: 'error' };
+      _dbgLog('[TVRB-FAKE-BREACH] 读窗口起点 D=' + fd + ' 异常：' + String((e && e.message) || e));
+    });
+  }, { immediate: true });
 
   const data = computed(function() {
     void version.value;                 // 显式声明对刷新信号的依赖
@@ -2554,12 +2619,9 @@ export function useTopicVolRatioBoard() {
       //   污染行（如 2026-08-08 周六 116），会把「首日破百」判到周六、把 08-11 窗口判成 none。
       //   ⇒ 建窗口用 map 时只纳入【真实交易日】（看板顶部的交易日链同一判据），
       //     ⛔ 不物理删除数据库行（避免误杀正常数据），只过滤计算输入。
-      const _ncCountsMap = new Map();
-      Object.keys(_ncRm).forEach(function(k) {
-        if (!isTradingDay(k)) return;
-        _ncCountsMap.set(k, _ncCountOf(k));
-      });
-      const _ncPhase = resolveNewCyclePhase(_ncCountsMap, d);
+      // ★ [FAKE-BREACH 2026-12-07] 阶段改为读提前算好的 `_ncWindowPhase`（与「窗口起点存档」同一份输入，
+      //   §6 不在两处各算一遍；口径完全一致：`recent_multi_data` 全表 + 只纳入真实交易日）。
+      const _ncPhase = _ncWindowPhase.value || resolveNewCyclePhase(new Map(), d);
       // ★★ [TOPIC-SOURCE 2026-12-03 用户报障「题材数量你计算不对吧」] ★★
       //   第42/43条按「数量最多题材」、第40条按「竞价一字最多题材」，都必须和
       //   【早盘竞价看板 · 题材 toggle 统计条】同源：那个统计条 = `getTopicGroups(当日正式名单, 当日)`
@@ -2731,6 +2793,11 @@ export function useTopicVolRatioBoard() {
         prevTvrbBuyNames: (prevBuyPlanNames.value && prevBuyPlanNames.value.date === pd)
           ? prevBuyPlanNames.value.names
           : null,
+        // ★★ [FAKE-BREACH 2026-12-07 用户口径] 昨日存档里写没写「伪破百日」⇒ 第41条今天不启动
+        //   （昨天一只都没买，今天继续空仓）。日期核对红线：不是这一天的 ⇒ false（⛔ 不拿旧日期顶替）。
+        prevTvrbFakeBreach: (prevBuyPlanNames.value && prevBuyPlanNames.value.date === pd)
+          ? prevBuyPlanNames.value.fakeBreach === true
+          : false,
         // ★★ [SWITCH 2026-10-22] 第二十八条「新龙 / 新题材切换日」的三个输入：
         //   prevPrevDate    = 前两个交易日（切换日判据：二次确认退潮正好发生在 D，今天 = D+2）；
         //   top5HistoryEver = 近 20 个交易日【上过前五】的票（判「首次上榜」）；null ⇒ 判不出 ⇒ 不收紧；
@@ -2825,6 +2892,13 @@ export function useTopicVolRatioBoard() {
         //   · range20Rank   = 【20日涨幅 · 9:26 竞价口径】主板名次 Map<name,{pct,rank}>；
         //     竞价榜未就绪 ⇒ 回落当日已落库的竞价名次（日期对不上 ⇒ null ⇒ 简并「判不出」，§10）。
         newCyclePhase: _ncPhase,
+        // ★★ [FAKE-BREACH 2026-12-07 用户口径] 窗口起点 D 的存档写着「伪破百日」⇒ D+2 起第42/43条
+        //   【不启动】、彻底回旧规则（下一次真破百才重新开周期）。
+        //   ⚠️ 只在这个窗口的 `firstDay` 对得上时才认；没读到 / 读不到 ⇒ false（原行为，⛔ 不猜）。
+        newCycleWindowFake: (_ncPhase && windowFirstFake.value.firstDay &&
+          windowFirstFake.value.firstDay === String(_ncPhase.firstDay || ''))
+          ? windowFirstFake.value.fake === true
+          : false,
         range20Rank: _aucReady && _aucBoard
           ? _aucBoard.rankMap
           : ((r20AucDate.value === d) ? r20AucMap.value : null)

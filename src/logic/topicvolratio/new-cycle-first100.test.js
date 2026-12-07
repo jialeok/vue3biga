@@ -10,12 +10,15 @@
 
 import { describe, it, expect } from 'vitest';
 import { judgeNewCycleTrigger, judgeAfterFirst100 } from './new-cycle-first100.js';
-import { _applyNewCycleFirst100, _applyAfterFirst100Cash } from './tvrb-blocks.js';
+import { _applyNewCycleFirst100, _applyAfterFirst100Cash, _applyNewCycleContinue } from './tvrb-blocks.js';
 import {
   NEW_CYCLE_GRAY_TAG,
   NEW_CYCLE_BUY_TAG,
   AFTER_FIRST100_GRAY_TAG,
   AFTER_FIRST100_HOLD_TAG,
+  FAKE_BREACH_GRAY_TAG,
+  FAKE_BREACH_CASH_HEADLINE,
+  AFTER_FAKE_BREACH_CASH_HEADLINE,
   NO_BUY_ACTION_TAGS
 } from './tvrb-constants.js';
 
@@ -29,8 +32,14 @@ function mem(name, opts) {
     aucShare: 12
   }, opts || {});
 }
-function topicBlock(topic, rank, members) {
-  return { topic: topic, rank: rank, count: members.length, yiziCount: 0, members: members };
+function topicBlock(topic, rank, members, yiziCount) {
+  // ★ [FAKE-BREACH 2026-12-07] 默认给 2 只竞价一字（= 真破百，不会被判「伪破百」）；
+  //   要测伪破百的用例显式传 0 / 1。
+  return {
+    topic: topic, rank: rank, count: members.length,
+    yiziCount: (yiziCount === undefined ? 2 : yiziCount),
+    members: members
+  };
 }
 function pick(name, tag) {
   return { name: name, buyActionTag: tag || '竞价买', position: '重仓', holdTag: '持有' };
@@ -213,7 +222,7 @@ describe('第40条 · _applyNewCycleFirst100 接线', function() {
       streakByName: new Map(),
       range20Rank: new Map([['场外龙', { rank: 1, pct: 50 }]]),
       topicGroups: [{
-        topic: '小金属', count: 5, order: 0, yiziCount: 1,
+        topic: '小金属', count: 5, order: 0, yiziCount: 2,
         members: ['甲', '乙', '丙', '丁', '场外龙'],
         membersDetail: [
           mem('甲'), mem('乙'), mem('丙'), mem('丁'),
@@ -527,5 +536,124 @@ describe('第41条 · 首日破百次日 · 全场空仓', function() {
     expect(out.pickCount).toBe(2);
     expect(out.newCycleBuy.isAfterFirst100Hold).toBe(true);
     expect(out.newCycleBuy.picks.map(x => x.name)).toEqual(['哈药股份', '百花医药']);
+  });
+});
+
+// ── 第40条 · 伪破百日（2026-12-07 用户口径）─────────────────────────────────────────────
+describe('第40条 · 伪破百日（破百当天一字不足 2 只 ⇒ 完全空仓）', function() {
+  function mkOut() {
+    const p1 = pick('兴业科技', '竞价买');
+    const p2 = pick('旭光电子', '尾盘买');
+    return {
+      blocks: [{ block: { topic: '半导体' }, picks: [p1, p2], notes: [] }],
+      buy: { heavy: null, candidates: [], newDragonLife: { picks: [pick('续命票')] } },
+      newDragonLife: { picks: [pick('续命票')] },
+      newCycleBuy: null,
+      newCycle: null,
+      abnormal: { show: true },
+      cashAlert: { show: true },
+      buyNames: new Set(['兴业科技', '旭光电子', '续命票']),
+      notes: [],
+      pickCount: 2
+    };
+  }
+
+  it('★ 06-29：题材「半导体」成员 38 只、竞价一字只有 1 只 ⇒ 判伪破百，当天完全空仓', function() {
+    const members = [];
+    for (let i = 0; i < 38; i++) members.push(mem('S' + i, { code: '6000' + (10 + i) }));
+    const list = [topicBlock('半导体', 1, members, 1)];   // 一字 1 只 ＜ 2
+    const out = mkOut();
+    const res = _applyNewCycleFirst100(out, {
+      counts: { todayCount: 140, prevCount: 84 },
+      streakByName: new Map(),
+      range20Rank: new Map([['S0', { rank: 1, pct: 30 }]])
+    }, list, { dragonMap: new Map() });
+
+    expect(res.hit).toBe(true);
+    expect(res.fakeBreach).toBe(true);
+    // 顶部标语
+    expect(out.cashAlert.show).toBe(true);
+    expect(out.cashAlert.kind).toBe('fakeBreach');
+    expect(out.cashAlert.headline).toBe(FAKE_BREACH_CASH_HEADLINE);
+    expect(out.cashAlert.detail).toContain('半导体');
+    expect(out.cashAlert.detail).toContain('只有 1 只');
+    // 一只不留：所有通道（含续命）清空
+    expect(out.newCycleBuy).toBeNull();
+    expect(out.newDragonLife).toBeNull();
+    expect(out.buyNames.size).toBe(0);
+    expect(out.pickCount).toBe(0);
+    // 行全部灰化 + 标签
+    out.blocks[0].picks.forEach(function(p) {
+      expect(p.buyActionTag).toBe(FAKE_BREACH_GRAY_TAG);
+      expect(p.noBuyRowGray).toBe(true);
+      expect(p.fakeBreachGray).toBe(true);
+      expect(p.position).toBe('');
+      expect(p.holdTag).toBe('');
+      expect(p.actionNote).toContain('伪破百');
+    });
+    // 事实留痕（存档 + 次日 41 + D+2 窗口判定都读它）
+    expect(out.newCycle.fakeBreach).toBe(true);
+    expect(out.newCycle.hit).toBe(true);
+    expect(out.newCycle.yiziCount).toBe(1);
+    expect(out.newCycle.picks).toEqual([]);
+    expect(out.newCycle.calc.join(' ')).toContain('伪破百日');
+    expect(out.notes.join(' ')).toContain('伪破百');
+  });
+
+  it('一字 = 2 只 ⇒ 不是伪破百，照常选票（同一份夹具，只改一字数）', function() {
+    const members = [mem('甲'), mem('乙'), mem('丙'), mem('丁'), mem('戊')];
+    const list = [topicBlock('半导体', 1, members, 2)];
+    const out = mkOut();
+    const res = _applyNewCycleFirst100(out, {
+      counts: { todayCount: 140, prevCount: 84 },
+      streakByName: new Map([['丙', { streak: 3 }]]),
+      range20Rank: new Map([['甲', { rank: 1, pct: 40 }], ['丙', { rank: 2, pct: 35 }]])
+    }, list, { dragonMap: new Map() });
+    expect(res.fakeBreach).toBe(false);
+    expect(out.newCycle.fakeBreach).toBe(false);
+    expect(out.newCycle.picks.map(function(p) { return p.name; })).toEqual(['甲', '丙']);
+    expect(out.cashAlert.show).toBe(false);
+  });
+
+  it('伪破百标签必须并入 NO_BUY_ACTION_TAGS（⛔ 不许算进「选股 N 只」）', function() {
+    expect(NO_BUY_ACTION_TAGS.indexOf(FAKE_BREACH_GRAY_TAG) >= 0).toBe(true);
+  });
+
+  it('★ 第41条：昨日是伪破百 ⇒ 第41条不启动、今天继续空仓（不是「读不到」）', function() {
+    const out = {
+      blocks: [{ topic: '半导体', picks: [pick('兴业科技')], notes: [] }],
+      buy: {}, buyNames: new Set(['兴业科技']), notes: [], pickCount: 1,
+      abnormal: { show: true }, cashAlert: { show: false }
+    };
+    const res = _applyAfterFirst100Cash(out, {
+      counts: { today: 209, prev: 140, prev2: 84, prev3: 60 },
+      prevBuyNames: [],
+      prevBuyNamesReady: true,
+      prevFakeBreach: true
+    });
+    expect(res.hit).toBe(true);
+    expect(res.fakeBreach).toBe(true);
+    expect(out.cashAlert.show).toBe(true);
+    expect(out.cashAlert.headline).toBe(AFTER_FAKE_BREACH_CASH_HEADLINE);
+    expect(out.cashAlert.detail).toContain('第41条不启动');
+    expect(out.buyNames.size).toBe(0);
+    expect(out.pickCount).toBe(0);
+    expect(out.newCycleBuy).toBeNull();
+  });
+
+  it('★ 第42/43条：窗口起点 D 是伪破百 ⇒ 不启动、回旧规则（旧买点一行不动）', function() {
+    const p = pick('旧规则票');
+    const out = { blocks: [{ topic: '老题材', picks: [p], notes: [] }], buy: {}, buyNames: new Set(['旧规则票']), notes: [], cashAlert: { show: true } };
+    const before = JSON.stringify(out.blocks[0].picks);
+    const res = _applyNewCycleContinue(out, {
+      phase: { ok: true, phase: 'continue', dayIndex: 2, firstDay: '2026-06-29', todayCount: 130 },
+      streakByName: new Map(), range20Rank: new Map(), windowFake: true
+    }, [topicBlock('半导体', 1, [mem('甲'), mem('乙'), mem('丙'), mem('丁')])], {});
+    expect(res.picks).toEqual([]);
+    expect(res.ruleNo).toBeNull();
+    expect(res.note).toContain('不启动');
+    expect(JSON.stringify(out.blocks[0].picks)).toBe(before);
+    expect(out.buyNames.has('旧规则票')).toBe(true);
+    expect(out.notes.join(' ')).toContain('不启动');
   });
 });

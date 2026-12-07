@@ -20,7 +20,10 @@ AFTER_FIRST100_RULE_NO, AFTER_FIRST100_GRAY_TAG, AFTER_FIRST100_GRAY_TONE,
 AFTER_FIRST100_HOLD_TAG, AFTER_FIRST100_HOLD_TONE, AFTER_FIRST100_HOLD_BLOCK_TOPIC,
 NEW_CYCLE_CONTINUE_RULE_NO, NEW_CYCLE_WINDOW_RULE_NO, NEW_CYCLE_CONTINUE_BUY_TAG,
 NEW_CYCLE_CONTINUE_BUY_TONE, NEW_CYCLE_CONTINUE_GRAY_TAG, NEW_CYCLE_CONTINUE_GRAY_TONE,
-NEW_CYCLE_WINDOW_END_BELOW } from './tvrb-constants.js';
+NEW_CYCLE_WINDOW_END_BELOW,
+// ★★ [FAKE-BREACH 2026-12-07 用户口径] 第40条的【伪破百日】限制（一字 < 2 ⇒ 当天 + 次日空仓、D+2 回旧规则）
+FAKE_BREACH_MIN_YIZI, FAKE_BREACH_CASH_HEADLINE, AFTER_FAKE_BREACH_CASH_HEADLINE,
+FAKE_BREACH_GRAY_TAG, FAKE_BREACH_GRAY_TONE } from './tvrb-constants.js';
 // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条【首日破百 · 新周期】的唯一判定实现（纯函数）
 // ★★ [AFTER-FIRST100 2026-12-03 新增 · 2026-12-07 重修] 第四十一条【首日破百次日 · 持有/买入昨日龙】的判定（同一份文件）
 import { judgeNewCycleTrigger, judgeAfterFirst100 } from './new-cycle-first100.js';
@@ -1336,7 +1339,7 @@ function _pickTopicGroup(list, o, pickMode) {
  * @returns {{hit:boolean, topic:string, count:number|null, picks:Array, note:string}}
  */
 export function _applyNewCycleFirst100(out, opts, list, fOpts) {
-  const res = { hit: false, topic: '', count: null, yiziCount: null, picks: [], note: '' };
+  const res = { hit: false, fakeBreach: false, topic: '', count: null, yiziCount: null, picks: [], note: '' };
   if (!out || typeof out !== 'object') return res;
   const o = opts || {};
   // ★★ [NEW-CYCLE-KEY 2026-12-02 用户报障「11-30 还是老结果」] 🔴 键名对不上：
@@ -1392,6 +1395,107 @@ export function _applyNewCycleFirst100(out, opts, list, fOpts) {
   res.topic = String(topicBlock.topic || '');
   res.count = _num(topicBlock.count);
   res.yiziCount = _num(topicBlock.yiziCount);
+
+  // ★★ [FAKE-BREACH 2026-12-07 用户口径，逐字] 第40条的【伪破百日】限制：★
+  //   「如果破百日，最多一字数量是1的，那个规则是失效的……一字数量大于等于2可以。
+  //     不然破百日也是空仓日，因为太弱了，很容易吃面，大亏。这个叫伪破百日。
+  //     伪破百日空仓，次日也空仓，因为很危险。之后按照旧规则。」
+  //   ⇒ 一字口径与老实盘破百那天选题材【同一把尺子】（`topicBlock.yiziCount` = 题材 toggle 统计条，
+  //     数该题材全部正式成员，含创业板 / 北交所）—— 用户原话「不变啊」。
+  //   ⚠️ 判不出（yiziCount 缺失）⇒ 不当伪破百（§10 判不出 ≠ 空仓），照常走下面的正常选票。
+  if (res.yiziCount !== null && res.yiziCount < FAKE_BREACH_MIN_YIZI) {
+    const _skip = '【第' + NEW_CYCLE_RULE_NO + '条 · 伪破百日】';
+    const _detail = '第' + NEW_CYCLE_RULE_NO + '条：今天虽然「首日破百」（前一交易日 ' + trig.prev +
+      ' 只 ＜ ' + NEW_CYCLE_PREV_BELOW + ' → 今天 ' + trig.today + ' 只 ＞ ' + NEW_CYCLE_TODAY_MIN + '），' +
+      '但【一字最多的题材】是【' + res.topic + '】（成员 ' + (res.count === null ? '—' : res.count) +
+      ' 只），9:25 竞价一字只有 ' + res.yiziCount + ' 只（＜ ' + FAKE_BREACH_MIN_YIZI + '）' +
+      '⇒ 判为【伪破百日】：破百了却凑不出 ' + FAKE_BREACH_MIN_YIZI + ' 只一字，说明是虚火、太弱，' +
+      '当天很容易吃面大亏 ⇒ 今天【完全空仓、一只都不进】（不留观察行）。' +
+      '下一个交易日（D+1）同样空仓；从 D+2 起恢复旧规则（第42/43条新周期窗口不启动），' +
+      '直到下一次【真破百】（一字 ≥ ' + FAKE_BREACH_MIN_YIZI + ' 只）才重新开周期。';
+    res.fakeBreach = true;
+    // ① 顶部标语（cashAlert.show 驱动买点侧整段灰化；kind 触发醒目样式）
+    out.cashAlert = {
+      show: true,
+      kind: 'fakeBreach',
+      ruleNo: NEW_CYCLE_RULE_NO,
+      topic: res.topic,
+      rank: null,
+      avgVolRatio: null,
+      avgVolRatioText: '—',
+      threshold: null,
+      headline: FAKE_BREACH_CASH_HEADLINE,
+      detail: _detail,
+      abnormalNames: []
+    };
+    out.abnormal = TVRB_ABNORMAL_NONE;
+    // ② 全部独立通道让路（含第三十七条续命：用户口径「一只不留，完全空仓」）
+    const _nullKeys = ['roundaboutBuy', 'range10Backup', 'weakHuddle', 'catchUp', 'top30Huddle',
+      'newDragon', 'nextDayCarry', 'divergeBuy', 'ebbBuy', 'noYizi', 'smallTopic', 'bigTopic',
+      'ebbSecond', 'newDragonLife', 'newCycleBuy'];
+    _nullKeys.forEach(function(k) {
+      out[k] = null;
+      if (out.buy && typeof out.buy === 'object') out.buy[k] = null;
+    });
+    // ③ 所有买点行灰化 + 写清原因（⛔ 票不删，供用户核对；买点名单清空）
+    eachBuyBlock(out, function(b) {
+      if (!b || typeof b !== 'object') return;
+      const picks = Array.isArray(b.picks) ? b.picks : [];
+      let gray = 0;
+      picks.forEach(function(p) {
+        if (!p || !p.name) return;
+        const _alreadyNoBuy = !_isBuyablePick(p);
+        gray++;
+        p.position = '';
+        p.holdTag = '';
+        p.noBuyRowGray = true;
+        p.fakeBreachGray = true;
+        if (_alreadyNoBuy) {
+          p.actionNote = String(p.actionNote || '') +
+            '；' + _skip + '今天判为【伪破百日】（一字最多的题材【' + res.topic + '】只有 ' + res.yiziCount +
+            ' 只一字 ＜ ' + FAKE_BREACH_MIN_YIZI + '）⇒ 完全空仓，本股今天同样不买。';
+        } else {
+          p.buyActionTag = FAKE_BREACH_GRAY_TAG;
+          p.buyActionTone = FAKE_BREACH_GRAY_TONE;
+          p.actionNote = _skip + '今天【伪破百日】—— 首日破百但一字最多的题材【' + res.topic +
+            '】只有 ' + res.yiziCount + ' 只竞价一字（＜ ' + FAKE_BREACH_MIN_YIZI +
+            '），太弱、容易吃面 ⇒ 完全空仓，本股今天【不买】（旧规则全部让路，不替补 / 不顺延）。' +
+            '明日（D+1）同样空仓，D+2 起恢复旧规则。';
+        }
+        if (out.buyNames && typeof out.buyNames.delete === 'function') out.buyNames.delete(p.name);
+      });
+      if (gray > 0) b.fakeBreachGray = true;
+    });
+    if (out.buyNames && typeof out.buyNames.clear === 'function') out.buyNames.clear();
+    out.pickCount = 0;
+    // ④ 事实留痕（视图 / 存档 / 次日第41条 / D+2 判窗口是否成立）
+    out.newCycle = {
+      ok: true,
+      hit: true,
+      fakeBreach: true,
+      today: trig.today,
+      prev: trig.prev,
+      prev2: trig.prev2,
+      topic: res.topic,
+      count: res.count,
+      yiziCount: res.yiziCount,
+      picks: [],
+      missing: [],
+      note: '伪破百日（一字不足 ' + FAKE_BREACH_MIN_YIZI + ' 只）⇒ 当天 + 次日空仓，D+2 起回旧规则。',
+      calc: [
+        '【计算过程 · 可逐条对照】① 触发：前一交易日 ' + trig.prev + ' → 当天 ' + trig.today +
+          '（前一交易日 ＜ ' + NEW_CYCLE_PREV_BELOW + '、当天 ＞ ' + NEW_CYCLE_TODAY_MIN + '）⇒ 首日破百成立。',
+        '② 选题材：按竞价一字数量降序 ⇒ 一字最多的是【' + res.topic + '】' +
+          (res.count === null ? '' : '（总成员 ' + res.count + ' 只）') + '，它只有 ' + res.yiziCount + ' 只一字。',
+        '③ 判定：一字 ' + res.yiziCount + ' ＜ ' + FAKE_BREACH_MIN_YIZI + ' ⇒ 【伪破百日】⇒ 今天完全空仓，不进票。',
+        '④ 后续：D+1（下一个交易日）同样空仓；D+2 起恢复旧规则；下一次真破百（一字 ≥ ' +
+          FAKE_BREACH_MIN_YIZI + '）才重新开周期。'
+      ]
+    };
+    out.notes.push('⚠️' + _skip + _detail);
+    res.note = out.newCycle.note;
+    return res;
+  }
 
   // ② 选票（★ 2026-12-07 用户口径：改用第42/43条同一方法 —— 20日总龙 + 连板最高；
   //   含竞价一字，只挂「等下杀买」；总龙=连板最高 ⇒ 只买 1 只）
@@ -1604,6 +1708,9 @@ export function _applyNewCycleFirst100(out, opts, list, fOpts) {
   out.newCycle = {
     ok: true,
     hit: true,
+    // ★ [FAKE-BREACH 2026-12-07] 显式写 false：D 当天的存档要能被 D+2 读到「这个窗口是真破百」，
+    //   ⛔ 不能只有伪破百那天才有这个字段（否则「缺字段」和「不是伪破百」分不开）。
+    fakeBreach: false,
     today: trig.today,
     prev: trig.prev,
     prev2: trig.prev2,
@@ -1694,6 +1801,19 @@ export function _applyNewCycleContinue(out, opts, list, fOpts) {
     return res;
   }
   if (ph.phase !== 'continue') return res;
+
+  // ★★ [FAKE-BREACH 2026-12-07 用户口径] 窗口起点 D 是【伪破百日】⇒ 第42/43条不启动、彻底回旧规则。
+  //   用户原话：「D+1 空仓后，从 D+2 起彻底回到旧规则（第 42/43 条的新周期窗口不启动）；
+  //     下一次真破百（一字≥2）才重新开周期。」
+  //   `windowFake` 由组合式读【D 当天定稿存档】里的 `newCycle.fakeBreach` 得到（跨日事实，规则层不取数）；
+  //   没读到 / 还没读完（null）⇒ 按原行为（不接管也不排除），⛔ 不猜。
+  if (o.windowFake === true) {
+    res.note = '首日破百的窗口起点 D=' + (ph.firstDay || '—') + ' 是【伪破百日】（一字不足 ' +
+      FAKE_BREACH_MIN_YIZI + ' 只）⇒ 第' + NEW_CYCLE_CONTINUE_RULE_NO + '/' + NEW_CYCLE_WINDOW_RULE_NO +
+      '条不启动，今天按旧规则选股。';
+    out.notes.push('⚠️【第' + NEW_CYCLE_CONTINUE_RULE_NO + '/' + NEW_CYCLE_WINDOW_RULE_NO + '条】' + res.note);
+    return res;
+  }
 
   // ① 数量最多的题材（★ 与题材 toggle 统计条同源：核心大类分组；未注入 ⇒ 细分题材块）
   const topicBlock = _pickTopicGroup(list, o);
@@ -2047,6 +2167,22 @@ export function _applyAfterFirst100Cash(out, opts, list, fOpts) {
     out.pickCount = 0;
     out.notes.push('⚠️【第' + AFTER_FIRST100_RULE_NO + '条 · 首日破百次日】' + reason);
   };
+
+  // ★★ [FAKE-BREACH 2026-12-07 用户口径] 昨日（D）是【伪破百日】⇒ 第41条不启动：
+  //   用户原话「伪破百日空仓，次日也空仓，因为很危险」+「卖点侧照常（该卖的照卖）」。
+  //   伪破日第40条已经一只都不买 ⇒ 本来也没有「昨日龙」可持有；这里必须【显式】说清原因，
+  //   否则用户看到的还是「昨天买点侧没有买入的票」这种含糊话（他会怀疑是读档失败）。
+  res.fakeBreach = (o.prevFakeBreach === true);
+  if (res.fakeBreach) {
+    _cashFallback(false,
+      AFTER_FAKE_BREACH_CASH_HEADLINE,
+      '第' + AFTER_FIRST100_RULE_NO + '条：上一交易日（' + trig.prev + ' 只）虽然是【首日破百】，' +
+        '但那天判为【伪破百日】—— 一字最多的题材也凑不出 ' + FAKE_BREACH_MIN_YIZI +
+        ' 只竞价一字 ⇒ 第40条当天已经空仓、一只都没买。' +
+        '⇒ 第41条不启动：今天继续空仓、不进票；卖点侧照常按普通卖出规则提示（该卖的照卖）。',
+      '昨日是【伪破百日】⇒ 第41条不启动，今天继续空仓（伪破日没有买入任何票）。');
+    return res;
+  }
 
   // ① 读档中 ⇒ 占位，不定稿（组合式据此挂「结果确认中」，⛔ 不冻结半成品）
   if (_holdNames === null && !_prevReady) {

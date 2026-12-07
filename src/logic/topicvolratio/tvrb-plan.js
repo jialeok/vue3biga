@@ -7,7 +7,7 @@
 //   opts.dataGateBlocked 为真时，必须走 _clearBuySideForDataGate 把买点侧清空；
 //   ⛔ 只在视图层 v-if 挡不住未来新增的买点通道。
 
-import { TVRB_MIN_COUNT, TVRB_TOPIC_LIMIT, TVRB_SMALL_TOPIC_MAX, TVRB_CASH_ALERT_AVG_VR, EBB_NO_BUY_TAG, EBB_NO_BUY_TONE, WEAK_HUDDLE_RULE_NO, WEAK_HUDDLE_TAG, WEAK_HUDDLE_TOP_N, WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG, CATCH_UP_RULE_NO, CATCH_UP_TAG, CATCH_UP_RANK_FROM, CATCH_UP_RANK_TO, CATCH_UP_MIN_COUNT, CATCH_UP_MAX_COUNT, CATCH_UP_MIN_STREAK, TOPIC_LEADER_LIMITDOWN_RULE_NO, TOPIC_LEADER_LIMITDOWN_TAG, TOPIC_LEADER_LIMITDOWN_NO_BUY_TAG, TVRB_CASH_ALERT_NONE, NEW_DRAGON_TAG, NEW_DRAGON_LOOKBACK_DAYS, NEW_DRAGON_CERTIFY_TOP_N, NEW_DRAGON_FAMILY_MIN_COUNT, ABNORMAL_RULE_NO, ABNORMAL_NO_BUY_TAG, ABNORMAL_NO_BUY_TONE, ABNORMAL_KIND_NEXT_DAY, ABNORMAL_KIND_LEADER_NOW, TVRB_ABNORMAL_NONE, SECOND_TOPIC_VOLWEAK_NO_BUY_TAG, TOP30_HUDDLE_RULE_NO, TOP30_HUDDLE_TAG, EBB_SECOND_RULE_NO, EBB_TOPIC_BAN_TAG, NEW_DRAGON_LIFE_RULE_NO, ROUNDABOUT_RULE_NO, AFTER_FIRST100_RULE_NO, AFTER_FIRST100_HOLD_TAG } from './tvrb-constants.js';
+import { TVRB_MIN_COUNT, TVRB_TOPIC_LIMIT, TVRB_SMALL_TOPIC_MAX, TVRB_CASH_ALERT_AVG_VR, EBB_NO_BUY_TAG, EBB_NO_BUY_TONE, WEAK_HUDDLE_RULE_NO, WEAK_HUDDLE_TAG, WEAK_HUDDLE_TOP_N, WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG, CATCH_UP_RULE_NO, CATCH_UP_TAG, CATCH_UP_RANK_FROM, CATCH_UP_RANK_TO, CATCH_UP_MIN_COUNT, CATCH_UP_MAX_COUNT, CATCH_UP_MIN_STREAK, TOPIC_LEADER_LIMITDOWN_RULE_NO, TOPIC_LEADER_LIMITDOWN_TAG, TOPIC_LEADER_LIMITDOWN_NO_BUY_TAG, TVRB_CASH_ALERT_NONE, NEW_DRAGON_TAG, NEW_DRAGON_LOOKBACK_DAYS, NEW_DRAGON_CERTIFY_TOP_N, NEW_DRAGON_FAMILY_MIN_COUNT, ABNORMAL_RULE_NO, ABNORMAL_NO_BUY_TAG, ABNORMAL_NO_BUY_TONE, ABNORMAL_KIND_NEXT_DAY, ABNORMAL_KIND_LEADER_NOW, TVRB_ABNORMAL_NONE, SECOND_TOPIC_VOLWEAK_NO_BUY_TAG, TOP30_HUDDLE_RULE_NO, TOP30_HUDDLE_TAG, EBB_SECOND_RULE_NO, EBB_TOPIC_BAN_TAG, NEW_DRAGON_LIFE_RULE_NO, ROUNDABOUT_RULE_NO, AFTER_FIRST100_RULE_NO, AFTER_FIRST100_HOLD_TAG, FAKE_BREACH_MIN_YIZI } from './tvrb-constants.js';
 import { pickFamilyNewDragon, splitTopicSegs, isLineageTopic } from './new-dragon-family.js';
 import { _normTopic, _sameTopicLoose, makeEbbTopicBan, ebbBanTopicsOf, buildLeaderEventTimeline, LEADER_EVENT_BASIS, _num, _pct2, _streakWord, _secondTopicLeaderInTop10, _range10RankMapOf, _closeRankOf, _rankTopEntries, _topicTop10Hits, _windowTextOf, _todayRankPhrase, _rankLabelOf, _oldTopicNameOf, _oldTopicBasisOf, _isBuyablePick } from './tvrb-utils.js';
 import { detectEbbDay, secondEbbTopicOfPrevDay, buildEbbDayRecord } from './tvrb-ebb.js';
@@ -2946,7 +2946,10 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
       //   口径不同、且 `_applyAfterFirst100Cash` 当时只认 Array ⇒ 8-12 永远判「读不到」。
       //   存档读不到时才回落到决策层那份（Set 也已兼容）。
       prevBuyNames: Array.isArray(o.prevTvrbBuyNames) ? o.prevTvrbBuyNames : ctx.prevBuyNames,
-      prevBuyNamesReady: ctx.prevBuyNamesReady !== false
+      prevBuyNamesReady: ctx.prevBuyNamesReady !== false,
+      // ★★ [FAKE-BREACH 2026-12-07 用户口径] 昨日（D）的定稿存档里写着「伪破百日」⇒ 第41条不启动，
+      //   今天继续空仓（伪破日一只都没买）；卖点侧照常按普通卖出规则。读不到 ⇒ false（旧行为，⛔ 不猜）。
+      prevFakeBreach: o.prevTvrbFakeBreach === true
     }, list, fOpts);
 
     // ★★ [NEW-CYCLE-CONTINUE 2026-12-03 用户口径] 第四十二/四十三条【新周期延续】：
@@ -2958,7 +2961,10 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
       pctMap: buyPctMap,
       range20Rank: (o.range20Rank instanceof Map) ? o.range20Rank : null,
       // ★★ [TOPIC-SOURCE 2026-12-03 用户报障] 同第四十条：按题材 toggle 的核心大类分组选题材
-      topicGroups: Array.isArray(o.topicGroups) ? o.topicGroups : null
+      topicGroups: Array.isArray(o.topicGroups) ? o.topicGroups : null,
+      // ★★ [FAKE-BREACH 2026-12-07 用户口径] 窗口起点 D 是【伪破百日】⇒ 42/43 不启动、回旧规则。
+      //   组合式读 D 当天存档的 `newCycle.fakeBreach` 得到；读不到 ⇒ false（旧行为，⛔ 不猜）。
+      windowFake: o.newCycleWindowFake === true
     }, list, fOpts);
   }
 
@@ -2983,6 +2989,22 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
           it.actionNote = '【第' + ROUNDABOUT_RULE_NO + '条 · 绕异动成功】今天它仍是唯一可买' +
             '（前两个交易日同一窗口连续逼近红线、今天脱离且 9:25 竞价高开）⇒ 卖点侧维持【持有】，' +
             '不按普通卖出处理。' + (_oldNote ? ' ' + _oldNote : '');
+        });
+      });
+    }
+    // ★★ [FAKE-BREACH 2026-12-07 用户口径 · 铁律 4] 伪破百次日：买点侧空仓，卖点侧【照常提示卖出】。
+    //   用户原话「卖点侧照常（该卖的照卖），只是买点侧空仓」+「卖点那一行写
+    //   第41条不启动（昨日伪破日）⇒ 按普通卖出规则」。铁律 4 要求两侧文案同源 ⇒
+    //   ⛔ 不许沉默（沉默会让用户以为卖点侧也在等「昨日龙」，与买点侧空仓对不上）。
+    if (out.afterFirst100 && out.afterFirst100.fakeBreach === true) {
+      (out.sell || []).forEach(function(g) {
+        (g.items || []).forEach(function(it) {
+          if (!it) return;
+          const _oldNote = String(it.actionNote || '').trim();
+          it.actionNote = '【第' + AFTER_FIRST100_RULE_NO + '条 · 伪破百次日】第' +
+            AFTER_FIRST100_RULE_NO + '条不启动（昨日伪破日：破百日一字不足 ' + FAKE_BREACH_MIN_YIZI +
+            ' 只 ⇒ 昨日买点侧空仓）⇒ 今天按【普通卖出规则】照常提示卖出，不因「昨日首日破百」强制持有。' +
+            (_oldNote ? ' ' + _oldNote : '');
         });
       });
     }

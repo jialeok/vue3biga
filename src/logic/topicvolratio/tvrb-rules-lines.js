@@ -15,7 +15,10 @@ import {
 import { ROUNDABOUT_RULE_NO, ROUNDABOUT_BUY_TAG, ROUNDABOUT_GRAY_TAG,
   NEW_CYCLE_RULE_NO, NEW_CYCLE_BUY_TAG, NEW_CYCLE_GRAY_TAG, NEW_CYCLE_PREV_BELOW, NEW_CYCLE_TODAY_MIN,
   AFTER_FIRST100_RULE_NO, AFTER_FIRST100_GRAY_TAG, AFTER_FIRST100_HOLD_TAG,
-  NEW_CYCLE_WINDOW_END_BELOW } from './tvrb-constants.js';
+  NEW_CYCLE_WINDOW_END_BELOW,
+  // ★★ [FAKE-BREACH 2026-12-07 用户口径] 第40条的【伪破百日】限制（一字 < 2 ⇒ 当天 + 次日空仓、D+2 回旧规则）
+  FAKE_BREACH_MIN_YIZI, FAKE_BREACH_CASH_HEADLINE, AFTER_FAKE_BREACH_CASH_HEADLINE,
+  FAKE_BREACH_GRAY_TAG } from './tvrb-constants.js';
 
 import { SELL_OUT_TAG, HOLD_TAG } from '../decision/decision-rules.js';
 import { PRESENCE_TOP_N } from '../auction/presence-label.js';
@@ -839,6 +842,14 @@ export function buildTvrbRulesLines() {
       '　② 选题材：核心大类按「一字数量」降序（并列看成员数），取第 1 名；' +
       '　③ 选票：该题材里 20日竞价名次最靠前（总龙）+ 连板最高；相同 ⇒ 1 只；' +
       '　④ 候选名单 / 人数 / 名次都写在行内说明与块说明里；数据变了票就跟着变。' +
+      '★ 伪破百日（2026-12-07 用户口径：「破百日，最多一字数量是1的，那个规则是失效的……一字数量大于等于2可以。' +
+      '不然破百日也是空仓日，因为太弱了，很容易吃面，大亏。这个叫伪破百日。伪破百日空仓，次日也空仓」）：' +
+      '　· 判据：按上面同一把尺子算出的「一字最多的题材」竞价一字 < ' + FAKE_BREACH_MIN_YIZI + ' 只 ⇒ 【伪破百日】；' +
+      '　· 当天：完全空仓、一只观察行都不留，顶部标语【' + FAKE_BREACH_CASH_HEADLINE + '】，并列出题材 / 成员数 / 一字数；' +
+      '所有买点行标【' + FAKE_BREACH_GRAY_TAG + '】（不计入「选出 N 只」、不进买点名单）；' +
+      '　· 次日（第四十一条）：不启动、继续空仓（【' + AFTER_FAKE_BREACH_CASH_HEADLINE + '】），卖点侧照常按普通卖出规则；' +
+      '　· D+2 起：第42/43条新周期窗口【不启动】，彻底回旧规则；下一次真破百（一字 ≥ ' + FAKE_BREACH_MIN_YIZI + ' 只）才重新开周期。' +
+      '　· ⛔ 一字数判不出 ⇒ 不当伪破百（判不出 ≠ 空仓），照常走上面的选票。' +
       '★ 后果（覆盖式，优先级最高）：' +
       '　· 命中日【只买选出的 1~2 只】；其它买点行一律灰化 + 【' + NEW_CYCLE_GRAY_TAG + '】、不计入「选出 N 只」、' +
       '从买点名单剔除、⛔ 不替补 / 不顺延。' +
@@ -869,6 +880,10 @@ export function buildTvrbRulesLines() {
       '　· `buyNames` 只保留昨日龙 ⇒ 卖点侧同一批票同步标【持有】，两侧写同一个原因；`pickCount` = 昨日龙只数；' +
       '　· 昨日名单读档中 ⇒ 先挂「结果确认中」不冻结；读失败 / 昨天没买 ⇒ 空仓兜底（⛔ 不瞎猜）。' +
       '★ 理由（用户原文）：次日全市场几乎大跌，能扛跌的只有昨日买入的龙 ⇒ 不空仓，只持有/买入昨日龙。' +
+      '★ 伪破百次日（2026-12-07 用户口径：「伪破百空仓，次日也空仓，因为很危险」）：昨日存档写着【伪破百日】' +
+      '（`newCycle.fakeBreach`）⇒ 本条【不启动】：买点侧继续完全空仓（顶部【' + AFTER_FAKE_BREACH_CASH_HEADLINE +
+      '】+ 写明「昨日伪破日 ⇒ 第41条不启动」）；卖点侧【照常】按普通卖出规则提示，并在每一行说明里写明同一原因' +
+      '（铁律 4：两侧文案同源，⛔ 不许只有买点侧说空仓）。' +
       '⚠️ §10：前一交易日 / 前二交易日计数缺失 ⇒ 判不出、不施加限制；该结论【不入存档】，等计数到货后重算。',
     '四十二条、【首日破百 D+2 · 新周期延续】（★ 2026-12-03 用户口径，编号 42）' +
       '★ 用户原话（逐字）：「首日破百次的次日（D+2），如12月2日，题材选股票数量最多的，' +
@@ -885,6 +900,8 @@ export function buildTvrbRulesLines() {
       '连板并列 ⇒ 20日名次更靠前优先；竞价口径未就绪 ⇒ 退收盘口径并标注。' +
       '★ 动作：只买这 1~2 只，其它买点全部让路（保留第三十七条续命）；卖点侧不变。' +
       '★ 与第四十条 / 第四十一条【互斥】：40 = 破百当天；41 = 次日持有/买入昨日龙；42 = D+2。' +
+      '★ ⛔ 窗口起点 D 若被判【伪破百日】（一字不足 ' + FAKE_BREACH_MIN_YIZI + ' 只）⇒ 本条【不启动】，当天按旧规则选股' +
+      '（用户 2026-12-07 口径：「D+2 起彻底回到旧规则」）；下一次真破百才重开窗口。' +
       '⚠️ §10：20日名次判不出（20日涨幅 9:26 竞价榜 / 名次未就绪）⇒ 当天不接管、旧规则照常，' +
       '说明区写明【缺哪份数据】；旧规则缺这份数据同样提示不出票。窗口计数未到 ⇒ 不入存档。',
     '四十三条、【新周期延续至数量 < 80 后恢复旧规则】（★ 2026-12-03 用户口径，编号 43）' +
@@ -894,6 +911,7 @@ export function buildTvrbRulesLines() {
       '★ 选票：与第四十二条完全同一套方法（数量最多题材 → 总龙 + 连板最高；相同 ⇒ 1 只）。' +
       '★ 结束：任意一天看板数量 < ' + NEW_CYCLE_WINDOW_END_BELOW + ' ⇒ 窗口关闭，恢复原来的全部买点规则；' +
       '之后再出现「首日破百」⇒ 从第四十条重新开始。' +
+      '★ ⛔ 若窗口起点 D 是【伪破百日】（一字不足 ' + FAKE_BREACH_MIN_YIZI + ' 只）⇒ 整个窗口不成立，本条同样不启动。' +
       '★ 数量口径 = 看板顶部「最近多板」合计行数（与 40/41 同源 `recent_multi_data.shuliang`）。' +
       '⚠️ 今天的数量没到 ⇒ 阶段判不出（ok:false），既不延续也不恢复、且不入存档。',
     '三十三、【历史案例对照 · 用户口径复盘】' +
