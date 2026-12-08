@@ -1,12 +1,12 @@
 // ===== bidding-auto-fetch — 单文件打包版（用于 Cloudflare Dashboard 复制粘贴）=====
-// 生成时间: 2026-11-23 03:58:03
+// 生成时间: 2026-12-08 02:33:10
 // 注意: 此文件自动生成，请勿手动编辑
 //
 // ⚠️ 部署自检（粘贴前务必做完这三步）:
 //   1) 编辑器【先全选 (Ctrl+A) 再删除】清空后，再粘贴本文件 ——
 //      若把本文件粘在旧代码下面，会报 Identifier 'beijingNow' has already been declared
 //      （实测行号 = 旧文件行数 + 8）。
-//   2) 粘贴后核对编辑器总行数 = 12472（少了=没粘全，约翻倍=粘重了）。
+//   2) 粘贴后核对编辑器总行数 = 14867（少了=没粘全，约翻倍=粘重了）。
 //   3) Ctrl+F 搜「function beijingNow」→ 正常命中 2 处（本行说明 1 处 + 真函数定义 1 处）；>2 处 = 粘重。
 
 // ────── _shared-source/date-utils.js ──────
@@ -123,8 +123,6 @@ function localIsTradingDay(dateStr) {
 //
 // ⛔ 任何一层都不能「读取失败 → 当成空数据下结论」（§10 / §40）：
 //    读表失败 = 该层弃权，交给下一层；绝不当成「用户没设置过」直接判假期/交易日。
-
-
 /** 用户覆盖表（与 db/create_trading_day_overrides.sql 同名） */
 const TRADING_DAY_OVERRIDES_TABLE = 'trading_day_overrides';
 
@@ -284,8 +282,6 @@ const CONFIG = {
 
 // ────── bidding-auto-fetch/data/fuyao-api.js ──────
 // fuyao-api.js — 同花顺 fuyao 接口（proxy + 直连历史K线）
-
-
 /**
  * ============================================================================
  * [TIMEOUT 2026-09-30] 上游请求一律带【硬超时】—— 没有超时的 fetch 会吊死整轮早盘
@@ -944,7 +940,6 @@ function barsToDailyPctMap(bars) {
 // ⚠️ 代价（刻意取舍）：退回小号会占用小号当天的额度（小号 = 竞价一字看板那把，10 次/天）。
 //    但小号只在「主账号已废」时才被动用，而用户口径是早盘竞价优先级最高。
 // ============================================================================
-
 /** 上游「额度用尽 / 限流」判定（HTTP 或业务码 403、429，或文案里明确说额度/限流） */
 function isQuotaError(msg) {
   const s = String(msg || '');
@@ -1023,6 +1018,20 @@ function isTransientError(e) {
 }
 
 /**
+ * ★★ [TIMEOUT-NORETRY 2026-12-08 用户报障「7 只股票没有竞价量比」] 超时类错误判定。
+ *
+ * 为什么超时要和「网络抖动」分开处理：超时是**已经等满 12s** 的失败，再重试 8s
+ * 会把 9:25 的 P0 预算（09:25:45 硬截止）整段吃满 —— 2026-12-08 实测就是
+ * `12s + 8s = 20s`，两次都超时、两次都扣额度、`market_metrics` 一行没写。
+ * 网络抖动（fetch failed / DNS）通常在几十毫秒内失败，重试几乎不花时间，仍然值得救一次。
+ */
+function isTimeoutError(e) {
+  if (!e) return false;
+  if (e.name === 'TimeoutError' || e.name === 'AbortError') return true;
+  return /timeout|timed out|aborted/i.test(String(e.message || ''));
+}
+
+/**
  * 按候选链请求上游：额度类错误自动换下一把 key。
  * @param {object} env worker env（NUMCAT_API_KEY / NUMCAT_API_KEY_YIZI）
  * @param {object} opt { apiname, url, fields, params, logs }
@@ -1080,6 +1089,15 @@ async function requestWithRetry(o, k, logs) {
     return await postOnce(o.url, k.key, o.apiname, o.fields, o.params);
   } catch (e1) {
     if (!isTransientError(e1)) throw e1;
+    // ★★ [TIMEOUT-NORETRY 2026-12-08] 预算优先：已吃满超时的，不再重试。
+    //   9:25 那次 `daily_auc` 只有 23s 预算（09:25:45 硬截止），12s 超时 + 8s 重试 = 20s
+    //   ⇒ 结果必然是「两次都超时、0 数据、白烧 2 次额度」（12-08 实测）。
+    //   失败交给 9:26 ladder26 / 9:27 snapshot 兜底（候选集已含补位票，见 ladder-recheck.js）。
+    if (o && o.noRetryAfterTimeout === true && isTimeoutError(e1)) {
+      logs.push('⏱ numcat ' + o.apiname + ' 首次超时（' + e1.message + '）⇒ 不再重试：' +
+        '已吃满超时长度，再试会顶穿 9:25 硬截止且白扣额度；交给 9:26/9:27 云端兜底');
+      throw e1;
+    }
     logs.push('↻ numcat ' + o.apiname + ' 首次失败（' + e1.message + '）⇒ 同 key 立刻重试一次（瞬态错误，不是额度问题）');
     try {
       const data = await postOnce(o.url, k.key, o.apiname, o.fields, o.params, NUMCAT_RETRY_TIMEOUT_MS);
@@ -1092,15 +1110,22 @@ async function requestWithRetry(o, k, logs) {
   }
 }
 
-/** 竞价数据（含当天）：竞价量 auc_vol / 竞价涨幅 auc_pct_chg / 反推昨成交量用的 auc_to_pre_vol_pct */
-async function numcatDailyAuc(env, symbols, startDateYMD, endDateYMD, logs) {
+/**
+ * 竞价数据（含当天）：竞价量 auc_vol / 竞价涨幅 auc_pct_chg / 反推昨成交量用的 auc_to_pre_vol_pct
+ *
+ * ★ [TIMEOUT-NORETRY 2026-12-08] opts.noRetryAfterTimeout=true ⇒ 首次超时后【不再重试】。
+ *   只给 9:25 P0 这一条路径用（预算 23s，12+8=20s 重试必然吃掉全部预算且 0 数据）；
+ *   9:26/9:27 的兜底调用不传该开关，保持「瞬态重试一次」的老行为。
+ */
+async function numcatDailyAuc(env, symbols, startDateYMD, endDateYMD, logs, opts) {
   // 【FIX 2026-08-03】改用显式 startdate/enddate（YYYYMMDD），不再用 recentdays
   const res = await postNumcat(env, {
     apiname: 'daily_auc',
     url: CONFIG.NUMCAT_DAILY_AUC_URL,
     fields: 'symbol,name,tradedate,auc_vol,auc_pct_chg,auc_to_pre_vol_pct,um_vol,open_bid_pct,auc_vol_ratio,auc_turnover',
     params: { symbols: symbols, startdate: startDateYMD, enddate: endDateYMD },
-    logs: logs
+    logs: logs,
+    noRetryAfterTimeout: !!(opts && opts.noRetryAfterTimeout === true)
   });
   return res.data;
 }
@@ -1120,7 +1145,6 @@ async function numcatDaily(env, symbols, startDateYMD, endDateYMD, logs) {
 
 // ────── bidding-auto-fetch/data/supabase-write.js ──────
 // supabase-write.js — Supabase 写入接口
-
 function sbHeaders(env) {
   const key = env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY;
   return {
@@ -2686,12 +2710,6 @@ function closeCoverUtcMs(dateStr) {
 //   · 只有「库内该行四要素有缺失」且「numcat 本次给了非空值」才写 → 天然幂等，重复跑零副作用；
 //   · 读取失败必须抛错，绝不能被当成「全都缺」而整体覆盖；
 //   · 整体失败不致命，调用方 try/catch 后继续。
-
-
-
-
-
-
 // ⚠️ 单文件打包（workers/_bundle.mjs）会把所有模块拼进同一个作用域，
 //    顶层标识符必须全局唯一 —— 这里一律加 extras 前缀，避免与其它文件重名导致重复声明。
 const EXTRAS_FIELDS = ['um_vol', 'open_bid_pct', 'auc_vol_ratio', 'auc_turnover'];
@@ -3096,26 +3114,23 @@ async function runTodaySnapshotPatch(env, opts) {
 //     顺手加了「降级时绝不写 auction_watchlist」。它保住了竞价数据，却把【常规组】清空。
 //     §10 的「读取失败 ≠ 空数据」在这里被反过来用成了「读取失败 ⇒ 名单干脆不写」。
 //
-//   本模块的口径（两句话）：
+//   本模块的口径（★★ 2026-12-07 用户口径反转，见下）：
 //     ① 名单源恢复 ⇒ 写【今天真实 883410 名单】；
-//     ② 名单源仍不可用 ⇒ 写【前一交易日正式成员】的兜底名单，并明确标 source='worker-fallback'，
-//        同时保留 ladderDegraded=true ⇒ 第一页「最近多板源条数」显示 `--`（可观测，不伪装成 0）。
-//     ⛔ 无论哪条路都不写「空名单」，也不把观察组壳行 / 20日补位票 / 标签票当正式成员。
+//     ② 名单源仍不可用 ⇒ ⛔ 不写任何名单（严格空着），保留 ladderDegraded=true ⇒ 第一页显示「名单源不可用」。
+//     ⛔ 也不把观察组壳行 / 20日补位票 / 标签票当正式成员。
 //
-//   【成本】0 次猫抓请求；降级时最多 1 次名单源重试；兜底只读已经读过的 Supabase 结果。
+//   ★★ [NO-FALLBACK 2026-12-07 用户口径] 兜底名单已【彻底删除】，不只是关闭开关：
+//   12-07 实测：883410 超时 ⇒ 曾落库 187 行【前一交易日 12-04 的名单】，
+//   第一页明明写着「名单源不可用」，常规组却仍显示 187 只 ⇒ 与同花顺软件真实数量对不上。
+//   用户原话：「如果抓不到数据，就要空着……当天实时抓取不能这样，会搞混数据源」。
+//   ⇒ 现在名单源不可用就一行都不写；本文件不再提供任何「写别日名单」的函数/分支。
+//     若将来又报「常规组空白」，正解是修 883410 取数链路，⛔ 不许再写兜底名单。
+//
+//   【成本】0 次猫抓请求；降级时最多 1 次名单源重试。
 //   【时点】runMorning 里的自愈排在 P0/P1/P2/P3 全部落库之后，绝不会顶穿 9:26 硬指标。
 // ============================================================================
-
-
-
 /** 883410 成分股正常在 55~95 只；少于这个数当成上游返回残缺，⛔ 绝不写进正式名单（§10） */
 const MIN_LADDER_ROWS = 30;
-
-/** 兜底名单至少要有这么多正式成员才值得写，否则宁可不写并报警 */
-const MIN_FALLBACK_ROWS = 20;
-
-/** 这些 source 不是「最近多板成分股」：20日补位票 / 前端观察组壳行 / 影子行 / 热点票 */
-const NON_FORMAL_SOURCES = new Set(['range20', 'manual', 'shadow', 'hot']);
 
 /** 9:25 名单锁定窗口（与 morning-workflow.js#fetchAndWriteWatchlist 同口径，唯一判据） */
 function isMorningWindow(nowBj) {
@@ -3125,7 +3140,7 @@ function isMorningWindow(nowBj) {
 
 /**
  * 纯函数：上游名册 → auction_watchlist 行。
- * 过滤无名/非法 code、按 name 去重；source 由调用方给（真实名单 'worker' / 兜底 'worker-fallback'）。
+ * 过滤无名/非法 code、按 name 去重；source 固定为 'worker'（真实名单）。
  */
 function buildLadderWatchlistRows(ladder, today, nowIso, source) {
   const out = [];
@@ -3150,46 +3165,12 @@ function buildLadderWatchlistRows(ladder, today, nowIso, source) {
 }
 
 /**
- * 纯函数：降级兜底名单 = 前一交易日的【正式成员】，排除观察组 / 补位票 / 影子行。
- * ⚠️ 只用已有读取结果（prevRows / todayRows），不额外发请求。
- * ⚠️ 达到 minRows 才返回，否则返回 [] —— 宁可不写，也不写一份残缺名单（§10 宁缺勿错）。
- */
-function pickFallbackWatchlistRows(prevRows, today, nowIso, minRows) {
-  const isFormal = function (r) {
-    if (!r) return false;
-    if (r.obs_auto_added) return false;                       // 观察组壳行
-    if (NON_FORMAL_SOURCES.has(String(r.source || '').trim())) return false;
-    return /^\d{6}$/.test(String(r.code || '').trim());      // 没 code 的行不能当正式成员
-  };
-  const out = [];
-  const seen = new Set();
-  (prevRows || []).forEach(function (r) {
-    if (!isFormal(r)) return;
-    const name = String(r.name || '').trim();
-    const code = String(r.code || '').trim();
-    if (!name || seen.has(name)) return;
-    seen.add(name);
-    out.push({
-      date: today,
-      stock: name,
-      code: code,
-      source: 'worker-fallback',
-      obs_auto_added: false,
-      updated_at: nowIso,
-      updated_by: 'auto-fetch-worker'
-    });
-  });
-  const need = minRows === undefined ? MIN_FALLBACK_ROWS : minRows;
-  return out.length >= need ? out : [];
-}
-
-/**
- * 补写当日正式名单。三种调用方：
- *   · runMorning 末尾（ladderDegraded=true）：先重试名单源，失败才 allowFallback；
+ * 补写当日正式名单（只补【真实 883410 名单】，⛔ 永不写别日名单）。调用方：
+ *   · runMorning 末尾（ladderDegraded=true）：再重试一次名单源，恢复就补写；
  *   · 手动 /fetch?point=ladder：上游恢复后只补名单，⛔ 不重算行情、⛔ 不烧猫抓额度；
  *   · 不允许「读取当日名单失败」时往下写（§10 读取失败 ≠ 空）。
  *
- * @returns {Promise<{ok:boolean,today:string,written:number,recovered:boolean,fallback:boolean,ladderCount:number|null,logs:string[]}>}
+ * @returns {Promise<{ok:boolean,today:string,written:number,recovered:boolean,ladderCount:number|null,logs:string[]}>}
  */
 async function healLadderWatchlist(env, opts) {
   const o = opts || {};
@@ -3198,7 +3179,7 @@ async function healLadderWatchlist(env, opts) {
   const nowIso = new Date().toISOString();
   const out = {
     ok: false, today: today, written: 0, recovered: false,
-    fallback: false, ladderCount: null, logs: logs
+    ladderCount: null, logs: logs
   };
 
   // 1) 当日名单现状（9:25 名单锁定的唯一依据）。读取失败必须停，不许当成空名单继续写。
@@ -3229,24 +3210,13 @@ async function healLadderWatchlist(env, opts) {
     logs.push('[ladder-heal] ⚠️ 883410 重试仍失败: ' + (e && e.message ? e.message : String(e)));
   }
 
-  // 3) 真实名单优先；仍失败才用前一交易日正式成员兜底
-  let rows;
-  if (ladder) {
-    rows = buildLadderWatchlistRows(ladder, today, nowIso, 'worker');
-  } else if (o.allowFallback) {
-    rows = pickFallbackWatchlistRows(o.prevRows, today, nowIso, MIN_FALLBACK_ROWS);
-    if (rows.length === 0) {
-      logs.push('[ladder-heal] ❌ 前一交易日也没有足量正式成员（<' + MIN_FALLBACK_ROWS +
-        ' 只）→ 本次不写名单，保留可观测的降级状态');
-      return out;
-    }
-    out.fallback = true;
-    logs.push('[ladder-heal] ⬇️ 名单源仍不可用 → 写入前一交易日正式成员兜底名单 ' + rows.length +
-      ' 行（source=worker-fallback，第一页源条数显示 `--`）');
-  } else {
-    logs.push('[ladder-heal] 名单源未恢复且本次不允许兜底 → 不写任何行（手动补名单请稍后重试）');
+  // 3) 只写真实名单。名单源仍不可用 ⇒ 一行都不写（⛔ 没有任何兜底分支）
+  if (!ladder) {
+    logs.push('[ladder-heal] ⛔ 名单源仍未恢复 → 不写任何名单行（保留 ladderDegraded=true，' +
+      '第一页源条数显示 `--`；上游恢复后请手动 /fetch?point=ladder 补真实名单）');
     return out;
   }
+  let rows = buildLadderWatchlistRows(ladder, today, nowIso, 'worker');
 
   // 4) 9:25 名单锁定：窗口外只允许更新已存在的正式成员；
   //    当日正式名单为空 ⇒ 说明 9:25 那轮根本没落库 ⇒ 允许全量补写（2026-09-15 既有口径）。
@@ -3274,8 +3244,7 @@ async function healLadderWatchlist(env, opts) {
   }
   out.written = rows.length;
   out.ok = true;
-  logs.push('[ladder-heal] ✅ auction_watchlist 写入 ' + rows.length + ' 行（' +
-    (out.fallback ? '兜底名单' : '真实 883410 名单') + '）');
+  logs.push('[ladder-heal] ✅ auction_watchlist 写入 ' + rows.length + ' 行（真实 883410 名单）');
   return out;
 }
 
@@ -3465,6 +3434,48 @@ function parseAucPct(raw) {
 }
 
 /**
+ * ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 二修 · 9/16 国芳 / 11/2 新华 没灰化] ★★
+ * 把某日 `market_metrics(scope='auction')` 的行建成 `name -> 竞价涨幅(%)` 的全日 Map（⛔ 只收有值的）。
+ *
+ * 为什么必须有这一份：决策看板的 `rows` 来自「当日正式列表 / 灰行补位」，**不是全市场**；
+ * 抱团票（尤其是 20 日补位 / 市场总龙）可能不在那个列表里 ⇒ 只看行内 `auc_pct_chg` 会读到 null，
+ * 于是「竞价跌停」判不出来（9/16 国芳、11/2 新华就是这么漏掉的）。§6：竞价涨幅只解析一次。
+ *
+ * @param {Array<{stock?:string, auc_pct_chg?:string|number, aucPctChg?:string|number}>|null} rows
+ * @returns {Map<string, number>|null} 空 / 无 rows ⇒ null（= 判不出，⛔ 不伪造成空 Map）
+ */
+function buildAuctionPctMap(rows) {
+    if (!Array.isArray(rows) || rows.length === 0) return null;
+    const m = new Map();
+    rows.forEach(function(r) {
+        if (!r || !r.stock) return;
+        const nm = String(r.stock).trim();
+        if (!nm) return;
+        const v = parseAucPct(r.auc_pct_chg !== undefined && r.auc_pct_chg !== null
+            ? r.auc_pct_chg : r.aucPctChg);
+        if (v === null) return;              // §10：缺数据 ≠ 0
+        m.set(nm, v);
+    });
+    return m.size > 0 ? m : null;
+}
+
+/**
+ * 竞价涨幅的唯一取值口径：全日 Map 优先 → 当日行字段兜底 → null（§10 判不出）。
+ * @param {Map<string, number>|null} map     `buildAuctionPctMap` 的结果
+ * @param {string} name
+ * @param {number|string|null} rowAucPct    当日行里的竞价涨幅（可为字符串）
+ * @returns {number|null}
+ */
+function resolveAuctionPct(map, name, rowAucPct) {
+    if (map && typeof map.get === 'function' && name) {
+        const v = map.get(String(name).trim());
+        if (typeof v === 'number' && isFinite(v)) return v;
+    }
+    const n = parseAucPct(rowAucPct);
+    return n === null ? null : n;
+}
+
+/**
  * 竞价涨幅【展示文本】（与 parseAucPct 配对：一个解析、一个格式化，§6 单一实现）。
  * 口径与早盘竞价看板完全一致：正数补 '+'、固定 2 位小数（如 '+1.20%' / '-2.60%' / '0.00%'）。
  *
@@ -3618,37 +3629,26 @@ function getCloseNameTone(closePct, ctx) {
 
 // ────── bidding-auto-fetch/logic/morning-workflow.js ──────
 // morning-workflow.js — 早盘竞价抓取主流程（runMorning 拆分为若干子函数）
-
 // [TRADING-DAY 2026-09-29] 交易日判定不再各写各的：统一走 _shared-source/trading-day.js。
 //   它把「用户在前端顶栏标的假期（Supabase 覆盖表）」放在最高优先级，其次才周末 / fuyao 日历 / 硬编码表。
-
-
-
 // [KEY-FALLBACK 2026-09-28] configuredKeys/maskKey 只用于把「key 候选链」回显到日志：
 //   小号 Secret 没配时兜底会静默失效，必须在日志里一眼看见（§10 禁止静默失败）。
-
-
-
 // [EXTRAS-PATCH 2026-09-11] 竞价四要素补漏。早盘放在【最后】跑一次（不阻塞 P0/P1/P2）：
 // 猫抓当日行给不给四要素由接口决定（09-11 那天没给，11-05 那天 58/58 全给）——
 // P0 写入时已按当次响应如实落库，所以这里通常零请求返回；
 // 真正的兜底是 16:00 close 与次日窗口重刷。
-
 // [LADDER-FALLBACK 2026-11-06] 883410 名单源失败 ⇒ 常规组一只票都没有（P0）。
 //   降级不再「干脆不写名单」，改为末尾自愈：重试拿真实名单 / 仍失败写前一日正式成员兜底。
-
 // [PLAN-A 2026-09-10] 区间涨幅口径复用前端同一份纯函数（单一真相 §6）：
 // 窗口天数 / 复利累乘 / T 腿竞价占位判定 全部只此一份，前后端不会算出两个结果。
 // ⚠️ 跨目录引用会让 workers/_bundle.mjs 把该文件一并打进单文件产物（Cloudflare 复制粘贴部署），
 //    因此 src/logic/auction/range-window.js 必须保持「零 import 的纯函数」，不得引入 Vue / DOM 依赖。
-
 // [AUC-SANE 2026-10-12 用户口径] 竞价涨幅【物理越界】闸门 —— 唯一实现在 limit-up.js（§6），
 //   前端 isAuctionYiZi 用的是同一份判据。本文件只负责「写入前丢了它」。
 //   为什么必须放在 worker（用户原话：「直接改上游自动获取数据那里…彻底从根源解决掉」）：
 //     numcat 偶尔把「昨收」取错一个交易日 ⇒ 竞价涨幅被整体放大（时代万恒 真值 +6.12% 被写成 +16.74%）
 //     ⇒ 前端按「≥ 涨停幅度即一字」判成【竞价一字·买不进】⇒ 真龙一被跳过、龙二顶替。
 //   闸门只管一件事：**物理不可能的值绝不落库**（丢弃 + 告警），值本身不猜（§10）。
-
 /** 与 range-window.RANGE_WINDOW_DAYS 同源；显式断言避免有人改动窗口天数后 worker 静默失配 */
 const RANGE_DAYS = RANGE_WINDOW_DAYS;
 
@@ -3675,8 +3675,24 @@ const RANGE_DAYS = RANGE_WINDOW_DAYS;
 
 /** 今天数据缺失时的重试等待（秒）。原 [20, 40] 最坏 60s —— 单这一项就能把落库推到 09:26 之后。
  *  猫抓 daily_auc 当日数据实测 9:25:10 前后就绪，25 秒窗口足够，且保证最后一次请求
- *  不晚于 09:25:30 发出，给写入留出时间。 */
-const TODAY_RETRY_DELAYS_SEC = [5, 8, 12];
+ *  不晚于 09:25:30 发出，给写入留出时间。
+ *
+ *  ★★ [QUOTA-RETRY-CUT 2026-12-03 用户报障「早上额度就被用完」] [5, 8, 12] → [5, 12] ★★
+ *
+ *  为什么砍掉一次：**每一次重试 = 再向上游发一次请求 = 再扣 1 次额度**，而猫抓免费额度
+ *  **每天只有 10 次**。本函数在「今天这一行没拿到」时会整轮重抓，原配置 1 次主抓 + 3 次重抓
+ *  = 单是这个环节就能吃掉 4/10 —— 加上 9:25 还有一条 numcatDaily('daily')（十日涨幅腿）、
+ *  16:00 收盘腿、16:03 记忘腿、15:05 range20 补腿，10 次根本不够分。
+ *
+ *  为什么砍到 2 次不担心丢数据：本文件 780 行的取证已经写明 ——
+ *  猫抓对【当日】这一行「可能给、也可能不给」（9-11 那天 0/67，11-05 那天 58/58），
+ *  对「就是不给」的那天，多试第 3 次和第 2 次的结果一样是拿不到，纯粹白烧 1 次额度。
+ *  而真的只是上游慢了几秒的情况，[5, 12]（累计 17s，末次 09:25:17）仍然覆盖得住。
+ *
+ *  ⚠️ 不要改成 [5]（只 1 次）：第一次 5s 太紧，上游 9:25:10 才就绪时容易误判成「今天没有」，
+ *     那会导致当天 market_metrics 一行都不写（比多烧 1 次额度严重得多）。
+ *  ⚠️ 撞 403 时循环里有 break，不会因为次数变少而少退让 —— 那条短路逻辑原样保留。 */
+const TODAY_RETRY_DELAYS_SEC = [5, 12];
 
 // ============================================================================
 // [LATENCY 2026-09-30] P0 硬截止 —— 「等到什么时候就必须收手」
@@ -3853,6 +3869,9 @@ async function checkTradingDay(env, today, cache, logs) {
  *    今天才涨进前 N 的票，今天 9:25 不可能预知，明天 9:25 才落在「昨日完整榜」里被抓到。
  *    11-05 回放里 28 只缺量比中有 10 只属于这种「今日新进榜」，任何「截至昨收」的排名都算不出来。
  */
+// ★★ [RANGE-BONUS-CANDIDATES 2026-12-08] 这两个常量必须 export：9:26 `ladder-recheck.js`
+//   要用【同一份榜、同一个 N】把补位票补进猫抓候选（§6 一处定义，两处消费）。
+//   ⛔ 别在 ladder-recheck 里另写 25/50 —— 两处数字一旦漂移，就会出现「9:25 抓了、9:26 补不到」。
 const RANGE20_FETCH_TOP_N = 25;
 
 /**
@@ -4199,18 +4218,17 @@ async function fetchAndWriteWatchlist(env, today, cache, logs) {
   }
 
   // [DEGRADE 2026-09-15] 降级时【不在这里】写 auction_watchlist：绝不把残缺名册当 9:25 快照。
-  // ⚠️ [LADDER-FALLBACK 2026-11-06] 旧注释在这里写「名单由后续重跑 morning 补写」——**已废弃**：
-  //   ① 重跑整轮 morning 会再烧 1 次猫抓额度，还会在开盘后重算行情（口径风险）；
-  //   ② 更重要的是：不重跑时，当天的 auction_watchlist 就一直只有观察组壳行 ⇒
-  //      常规组【一只票都没有】（11-06 P0 事故，用户原话「这个应用最重要的数据都没有显示出来」）。
-  //   ⇒ 现在把「前一日正式成员」作为兜底候选带出去，由 runMorning 末尾的 healLadderWatchlist
-  //     先重试真实名单、失败才写兜底（⛔ 不写空名单、不伪造 source）。
+  // ⚠️ [NO-FALLBACK 2026-12-07 用户口径] 降级时也【不再写前一日兜底名单】：
+  //   兜底名单会让「昨天最近多板」冒充「今天最近多板」（12-07 用户报障 200+ 只）。
+  //   ⇒ 名单源不可用就保持当天名单为空 + ladderDegraded=true（第一页显示 `--`），
+  //     等上游恢复后手动 /fetch?point=ladder 补真实名单。
+  //   ✅ 前一日名单 / 打标签 / 龙头名册 / 20日榜 / 30日榜 仍然只用于【抓行情】，
+  //     不写进 auction_watchlist（继承组的行情数据照常）。
   if (ladderDegraded) {
-    logs.push('步骤2：⬇️ 降级模式 → 本步跳过名单落库；P0 行情照常落库，末尾统一做名单自愈');
-    const fallbackCandidates = (prevWlRes.ok && prevWlRes.v) || [];
+    logs.push('步骤2：⬇️ 降级模式 → 本步跳过名单落库；P0 行情照常落库，末尾再重试一次真实名单');
     return {
       constituents, watchlistRows: [], nowIso: new Date().toISOString(),
-      ladderDegraded: true, ladderCount, fallbackCandidates,
+      ladderDegraded: true, ladderCount,
       groupBReadFailures: groupBDiag.groupBReadFailures,
       dragonRosterEmpty: groupBDiag.dragonRosterEmpty,
       prevDay: groupBDiag.prevDay
@@ -4267,6 +4285,86 @@ async function fetchAndWriteWatchlist(env, today, cache, logs) {
   };
 }
 
+// ============================================================================
+// ★★ [NARROW-RETRY 2026-11-28] 两次 daily_auc 响应必须【列级并集】合并，⛔ 不许整体替换
+// ----------------------------------------------------------------------------
+// 事故现场（2026-11-27，bidding_fetch_log 09:29 那一轮）：
+//   9:25 首次响应正常（宽表：四要素 + 历史 5 天都在），但当天那一行还没结算 ⇒ 触发重试；
+//   09:29 重试拿到今天了，可它是一份【残响应】：
+//     · 只回当天一行，11-23~11-26 的追溯行 0 条；
+//     · 缺 um_vol / open_bid_pct / auc_vol_ratio 三列。
+//   旧代码直接把重试结果整体替换进内存（items/fields 一把换掉）⇒
+//     ① 历史上那些「本该被刷新」的行当轮全丢；
+//     ② 列索引全部按残响应重建 ⇒ 即便别的行有量比也读不到；
+//     ③ 当天 auc_vol_ratio 整列为空 ⇒ 题材量比选股侧直接报错、当天没选出票。
+//   ⇒ 现在按「(symbol, tradedate) 行对齐 + 字段取并集 + 单元格谁有值用谁」合并：
+//     重试只能【补】，永远不会让数据集变窄（§10：宁可少一次请求，也不能把已有数据抹掉）。
+// ⚠️ 纯内存运算，零新增请求、零额外延迟（不碰 9:26 硬指标）。
+// ============================================================================
+/**
+ * 列级并集合并两份 numcat daily_auc 响应（纯函数，可单测）。
+ * @param {{fields:string[],items:Array<Array>}} base 先到的一份（通常是首次请求）
+ * @param {{fields:string[],items:Array<Array>}} next 后到的一份（通常是重试）
+ * @returns {{fields:string[],items:Array<Array>}} 合并结果；next 为空 ⇒ 原样返回 base
+ */
+function mergeNumcatData(base, next) {
+  const bf = (base && Array.isArray(base.fields)) ? base.fields : [];
+  const bn = (base && Array.isArray(base.items)) ? base.items : [];
+  const nf = (next && Array.isArray(next.fields)) ? next.fields : [];
+  const ni = (next && Array.isArray(next.items)) ? next.items : [];
+  if (nf.length === 0 || ni.length === 0) return { fields: bf.slice(), items: bn.slice() };
+
+  // ① 字段并集：base 的顺序在前（列索引稳定），next 的新列追加在后
+  const fields = bf.slice();
+  nf.forEach(f => { if (fields.indexOf(f) < 0) fields.push(f); });
+
+  const bSym = bf.indexOf('symbol');
+  const bDate = bf.indexOf('tradedate');
+  const nSym = nf.indexOf('symbol');
+  const nDate = nf.indexOf('tradedate');
+
+  const blankRow = () => {
+    const a = new Array(fields.length);
+    for (let i = 0; i < a.length; i++) a[i] = '';
+    return a;
+  };
+  // 按字段名把一行搬到合并后的列序上；⛔ 空值不覆盖已有值（§10 缺值 ≠ 0）
+  const put = (out, srcRow, srcFields) => {
+    for (let i = 0; i < srcFields.length; i++) {
+      const ti = fields.indexOf(srcFields[i]);
+      if (ti < 0) continue;
+      const v = srcRow[i];
+      if (v === null || v === undefined) continue;
+      if (String(v).trim() === '') continue;
+      out[ti] = v;
+    }
+  };
+  const keyOf = (row, symI, dateI) => {
+    if (symI < 0 || dateI < 0) return '';
+    const s = String(row[symI] === undefined || row[symI] === null ? '' : row[symI]).trim();
+    const d = String(row[dateI] === undefined || row[dateI] === null ? '' : row[dateI]).trim();
+    return s && d ? (s + '|' + d) : '';
+  };
+
+  const map = new Map();
+  const out = [];
+  bn.forEach(row => {
+    const k = keyOf(row, bSym, bDate);
+    if (!k) { const r = blankRow(); put(r, row, bf); out.push(r); return; }
+    let r = map.get(k);
+    if (!r) { r = blankRow(); map.set(k, r); out.push(r); }
+    put(r, row, bf);
+  });
+  ni.forEach(row => {
+    const k = keyOf(row, nSym, nDate);
+    if (!k) return;   // 无主键的行不参与合并（写了也是脏行）
+    let r = map.get(k);
+    if (!r) { r = blankRow(); map.set(k, r); out.push(r); }
+    put(r, row, nf);
+  });
+  return { fields: fields, items: out };
+}
+
 // 3. 调 numcat daily_auc 获取竞价数据（含"今天缺失"延迟重试）
 async function fetchNumcatWithRetry(env, constituents, today, cache, logs) {
   const expectedDates = await recentTradingDays(cache, env, today, CONFIG.NUMCAT_RECENT_DAYS);
@@ -4281,13 +4379,15 @@ async function fetchNumcatWithRetry(env, constituents, today, cache, logs) {
   let numcatData;
   try {
     // [KEY-FALLBACK 2026-09-28] 主账号额度用尽会自动退回小号（见 data/numcat-api.js 文件头）
-    numcatData = await numcatDailyAuc(env, symbols, startYMD, endYMD, logs);
+    // ★ [TIMEOUT-NORETRY 2026-12-08] P0 路径禁止「超时后再重试」：12s + 8s = 20s 正好吃满
+    //   23s 预算，12-08 实测两次都超时、0 数据、白烧 2 次额度。失败交给 9:26/9:27 兜底。
+    numcatData = await numcatDailyAuc(env, symbols, startYMD, endYMD, logs, { noRetryAfterTimeout: true });
   } catch (e) {
     logs.push('numcat 调用失败: ' + e.message);
     return { error: 'numcat 调用失败: ' + e.message };
   }
 
-  // ⚠️ 必须 let：重试可能返回更完整的 fields（四要素后到），要整体替换
+  // ⚠️ 必须 let：重试返回的列/行会用 mergeNumcatData 并进内存（⛔ 不是整体替换，见上方长注释）
   let fields = numcatData.fields || [];
   let items = numcatData.items || [];
   logs.push('numcat 返回 fields=' + JSON.stringify(fields) + ' items=' + items.length + '行');
@@ -4339,18 +4439,23 @@ async function fetchNumcatWithRetry(env, constituents, today, cache, logs) {
           '次...（P0 剩余 ' + Math.round(leftMs / 1000) + 's）');
         await new Promise(r => setTimeout(r, waitMs));
         try {
-          const retryData = await numcatDailyAuc(env, symbols, startYMD, endYMD, logs);
-          const retryItems = retryData.items || [];
-          const retryFields = retryData.fields && retryData.fields.length ? retryData.fields : fields;
-          const retryGotDates = computeGotDates(retryItems, retryFields);
-          if (retryGotDates.has(today)) {
-            items = retryItems;
-            fields = retryFields;
-            gotDates = retryGotDates;
-            missingDates = expectedDates.filter(d => !gotDates.has(d));
-            logs.push('✅ 重试第' + (attempt + 1) + '次成功拿到今天数据，items=' + items.length + '行');
+          const retryData = await numcatDailyAuc(env, symbols, startYMD, endYMD, logs, { noRetryAfterTimeout: true });
+          // [NARROW-RETRY 2026-11-28] 列级并集合并，⛔ 绝不整体替换：
+          //   11-27 09:29 那份「只有当天一行 + 缺三列」的残响应就是这么把当天量比抹成整列空白的。
+          const merged = mergeNumcatData({ fields: fields, items: items }, retryData);
+          const retryGotDates = computeGotDates(merged.items, merged.fields);
+          const beforeRows = items.length;
+          const beforeCols = fields.length;
+          items = merged.items;
+          fields = merged.fields;
+          gotDates = retryGotDates;
+          missingDates = expectedDates.filter(d => !gotDates.has(d));
+          if (gotDates.has(today)) {
+            logs.push('✅ 重试第' + (attempt + 1) + '次成功拿到今天数据，items=' + items.length + '行' +
+              '（列级并集：行 ' + beforeRows + '→' + items.length + '，列 ' + beforeCols + '→' + fields.length + '）');
           } else {
-            logs.push('第' + (attempt + 1) + '次重试仍未拿到今天数据（items=' + retryItems.length + '行）');
+            logs.push('第' + (attempt + 1) + '次重试仍未拿到今天数据（合并后 items=' + items.length + '行' +
+              '，列 ' + beforeCols + '→' + fields.length + '）');
           }
         } catch (e) {
           logs.push('第' + (attempt + 1) + '次重试请求失败: ' + e.message);
@@ -4833,6 +4938,50 @@ async function writeMetricsForDates(env, metricsByDate, dateFilter, nowIso, logs
   return { totalMetricsWritten, metricsWriteFailures, dateKeys };
 }
 
+// 7b. [COVERAGE 2026-11-28] 今天这批 market_metrics 行的「关键列覆盖率」统计。
+//   纯内存统计，零请求、零额外延迟（不碰 9:26 硬指标）。
+//   为什么必须有：2026-11-27 当天 auc_vol_ratio 是 0/65 整列空白，可日志里只有一句
+//   ℹ️「四要素不全」，完整性汇总依旧是 ✅ ⇒ 用户 9:26 打开题材量比才发现选不出票。
+//   ⇒ 覆盖率要进汇总（❌/⚠️）并写进 bidding_fetch_log，让「上游残响应」当场可见。
+function buildTodayCoverage(rows) {
+  const list = Array.isArray(rows) ? rows : [];
+  const count = (f) => {
+    let n = 0;
+    list.forEach(m => {
+      if (!m) return;
+      const v = (m[f] === undefined || m[f] === null) ? '' : m[f];
+      if (String(v).trim() !== '') n++;
+    });
+    return n;
+  };
+  // ★ [VOL-COVERAGE 2026-12-03 用户报障「昨天12月2日没获取到昨日成交量」]
+  //   12-02 的日志「竞价量 1 / 222、抢筹幅度 0」但完整性汇总仍打 ✅ —— 用户整天看不到
+  //   竞价量 / 昨日成交量 / 抢筹幅度。⇒ 这四列必须和竞价量比一样进覆盖率与汇总。
+  //   注意：volume=竞价量(万)、yest_volume=昨日成交量(万)，两者都来自上游 auc_vol；
+  //   auc_vol=0 时解析器会「留空不写 0」（见 parseNumcatToMetrics 的假 0 守卫）。
+  const countPositive = (f) => {
+    let n = 0;
+    list.forEach(m => {
+      if (!m) return;
+      const v = (m[f] === undefined || m[f] === null) ? '' : String(m[f]).trim();
+      if (v === '' || v === '0' || v === '0.00' || Number(v) === 0) return;
+      n++;
+    });
+    return n;
+  };
+  return {
+    total: list.length,
+    ratioFilled: count('auc_vol_ratio'),
+    umVolFilled: count('um_vol'),
+    openBidFilled: count('open_bid_pct'),
+    volumeFilled: count('volume'),
+    yestVolFilled: count('yest_volume'),
+    // 竞价量/昨日成交量用「>0」口径：0 就等同上游未结算（假 0 已被解析器留空，这里兜脏历史行）
+    volumePositive: countPositive('volume'),
+    yestVolPositive: countPositive('yest_volume')
+  };
+}
+
 // 7. 构建数据完整性汇总
 //
 // 🔴 [CLOUD-0927-HEAL 2026-11-11] 原版只看 3 项（今天这个「日期」在不在 daily_auc /
@@ -4869,6 +5018,46 @@ function buildCompletenessSummary(today, missingDatesAfterNumcat, phantomDates, 
   //    以前完全不可见，次日龙头组整组缺数据却没人知道（标 ⚠️ 不标 ❌，它可能是正常空）。
   if (x.dragonRosterEmpty === true) {
     summaryParts.push('⚠️ 前一交易日 dragon_leaders 为空 ⇒ 龙头组不进今日抓取名单（前端评选未执行或读失败）');
+  }
+  // ⑤ [COVERAGE 2026-11-28] 竞价量比【整列为空】—— 2026-11-27 事故的直接判据。
+  //   用户后果不是「难看」，而是「不能买」：题材量比选股侧直接报错、当天选不出票。
+  //   ⇒ 只要今天有行、而 auc_vol_ratio 一只都没有，就必须 ❌，⛔ 不许被「✅ 数据完整」盖住。
+  const ratioTotal = Number(x.todayRatioTotal);
+  const ratioFilled = Number(x.todayRatioFilled);
+  if (isFinite(ratioTotal) && ratioTotal > 0) {
+    if (ratioFilled === 0) {
+      summaryParts.push('❌ 今天竞价量比(auc_vol_ratio) 0/' + ratioTotal +
+        ' 整列为空 ⇒ 题材量比选股侧会报错；9:26/9:27 兜底若仍失败，需手动 /fetch?point=extras&today=1（1 次额度）');
+    } else if (ratioFilled / ratioTotal < 0.6) {
+      summaryParts.push('⚠️ 今天竞价量比仅 ' + ratioFilled + '/' + ratioTotal + ' 只非空（<60%，上游可能是残响应）');
+    }
+  }
+  // ⑦ [VOL-COVERAGE 2026-12-03 用户报障] 竞价量 / 昨日成交量 / 抢筹幅度 整片为空也必须 ❌。
+  //   12-02 现场：auc_vol 全为 0（上游未结算）⇒ 解析器留空不写；日志只有一句 ⚠️，
+  //   完整性汇总照样 ✅，用户整天看到「竞价量 / 昨日成交量」空白却不知道要补。
+  const volTotal = Number(x.todayVolumeTotal);
+  const volPositive = Number(x.todayVolumePositive);
+  if (isFinite(volTotal) && volTotal > 0 && isFinite(volPositive)) {
+    if (volPositive === 0) {
+      summaryParts.push('❌ 今天竞价量(volume，含昨日成交量) 0/' + volTotal +
+        ' 整列为空 —— 上游 auc_vol 未结算（假 0 已被留空）⇒ 9:26 ladder26 / 9:27 snapshot 会重抓；' +
+        '仍为空需手动 /fetch?point=morning 或点「获取当天竞价量」');
+    } else if (volPositive / volTotal < 0.3) {
+      summaryParts.push('⚠️ 今天竞价量仅 ' + volPositive + '/' + volTotal +
+        ' 只 >0（<30%，上游 auc_vol 可能未结算完；昨日成交量同步受影响）');
+    }
+  }
+  const obpTotal = Number(x.todayOpenBidTotal);
+  const obpFilled = Number(x.todayOpenBidFilled);
+  if (isFinite(obpTotal) && obpTotal > 0 && isFinite(obpFilled) && obpFilled === 0) {
+    summaryParts.push('⚠️ 今天抢筹幅度(open_bid_pct) 0/' + obpTotal + ' 整列为空（上游未就绪；9:26/9:27 会再抓）');
+  }
+  // ⑥ [COVERAGE 2026-11-28] 窗口只回 1 个交易日 —— 11-27 那份残响应的另一特征。
+  const returnedDates = Number(x.numcatDatesReturned);
+  const expectedN = Number(expectedDates && expectedDates.length);
+  if (isFinite(returnedDates) && isFinite(expectedN) && returnedDates === 1 && expectedN >= 3) {
+    summaryParts.push('⚠️ numcat 本次只返回 1 个交易日（窗口 ' + expectedN +
+      ' 天）⇒ 历史行本轮未刷新，大概率是上游残响应（次日窗口重刷会补）');
   }
   const completenessSummary = summaryParts.length > 0 ? summaryParts.join('；') : '✅ 本次 ' + expectedDates.length + ' 个交易日数据完整';
   logs.push('数据完整性汇总: ' + completenessSummary);
@@ -5028,6 +5217,18 @@ async function runMorning(env) {
   //   误报成「P0 顶穿」——那正是排障日志里最不能失真的一个字段。
   const p0Overrun = todayWrite.totalMetricsWritten > 0 && bjSecondsOfDay() > P0_DEADLINE_BJ_SEC;
 
+  // ---- P0-③b [COVERAGE 2026-11-28] 落库后的覆盖率硬校验（纯内存统计，零请求）----
+  //   判据落地在 buildCompletenessSummary ⑤⑥：整列为空 ⇒ ❌，窗口只回 1 天 ⇒ ⚠️。
+  const todayCov = buildTodayCoverage(metricsByDate[today]);
+  logs.push('今天列覆盖率（' + todayCov.total + ' 行）: 竞价量比 ' + todayCov.ratioFilled +
+    '｜未匹配量 ' + todayCov.umVolFilled + '｜抢筹幅度 ' + todayCov.openBidFilled +
+    '｜竞价量 ' + todayCov.volumeFilled + '（>0: ' + todayCov.volumePositive + '）' +
+    '｜昨日成交量 ' + todayCov.yestVolFilled + '（>0: ' + todayCov.yestVolPositive + '）');
+  if (todayCov.total > 0 && todayCov.ratioFilled === 0) {
+    logs.push('❌ 今天竞价量比整列为空（0/' + todayCov.total + '）⇒ 题材量比选股侧会报错、当天选不出票；' +
+      '上游本次大概率是残响应（见下方 9:26/9:27 兜底与 P3 补漏日志）');
+  }
+
   // ---- P0-④ [AUC-SANE 2026-10-12] 越界竞价涨幅的真值修复（只在检测到越界时才付代价）----
   //   必须在 P1（区间涨幅）之前：T 腿取自 metricsByDate[today].auc_pct_chg，
   //   修晚了该股今天就拿不到十日涨幅 ⇒ 龙位算不出 ⇒ 真龙一照样被漏选（见函数头长注释）。
@@ -5093,7 +5294,16 @@ async function runMorning(env) {
       rangeRows: rangeWritten,
       rangeWriteFailed: !!rangeWriteFailed,
       groupBReadFailures: groupBReadFailures,
-      dragonRosterEmpty: dragonRosterEmpty
+      dragonRosterEmpty: dragonRosterEmpty,
+      // [COVERAGE 2026-11-28] 今天关键列的覆盖率 + 本次真正回了几个交易日
+      todayRatioFilled: todayCov.ratioFilled,
+      todayRatioTotal: todayCov.total,
+      // [VOL-COVERAGE 2026-12-03] 竞价量 / 昨日成交量 / 抢筹幅度 也必须进完整性汇总
+      todayVolumePositive: todayCov.volumePositive,
+      todayVolumeTotal: todayCov.total,
+      todayOpenBidFilled: todayCov.openBidFilled,
+      todayOpenBidTotal: todayCov.total,
+      numcatDatesReturned: expectedDates.length - missingDatesAfterNumcat.length
     }
   );
   if (groupBReadFailures > 0) {
@@ -5104,21 +5314,34 @@ async function runMorning(env) {
       '龙头组不进今日抓取名单；名册由前端在收盘后评选，⛔ 电脑关机时这是已知边界');
   }
 
-  // ---- P4 [LADDER-FALLBACK 2026-11-06] 名单自愈（只在降级轮执行）----
+  // ---- P4 名单自愈（只在降级轮执行）----
   // 放在 P0/P1/P2/P3 之后：竞价数据/区间涨幅已经全部落库，这一步再慢也不会顶穿 9:26 硬指标。
   // ① 名单源在这几十秒内恢复 ⇒ 写今天真实 883410 名单；
-  // ② 仍不可用 ⇒ 写前一交易日正式成员兜底（source=worker-fallback），常规组绝不空着；
-  // ③ 两条都不成立 ⇒ 保持 ladderDegraded=true，第一页源条数显示 `--`（§10 不伪装成 0）。
+  // ② 仍不可用 ⇒ ⛔ 不写任何名单（严格空着），保持 ladderDegraded=true，第一页显示 `名单源不可用`。
+  //
+  // ★★ [NO-FALLBACK 2026-12-07 用户口径 · 反转 2026-11-06 的 LADDER-FALLBACK]
+  //   用户原话：「如果抓不到数据，就要空着……把昨天和明天的最近多板合并才算出当天完整数据，
+  //   但那只是历史复盘时用，当天实时抓取是不能这样的，不然就会搞混数据源。」
+  //
+  //   🔴 11-06 那次为什么写兜底：当天 883410 全挂 ⇒ 常规组整块空白 ⇒ 用户报障「没有票」，
+  //      于是放宽成「读前一日正式成员兜底（source=worker-fallback）」。
+  //   🔴 12-07 实测后果：883410 超时 ⇒ 落库 187 行【前一交易日 12-04 的名单】，
+  //      第一页源条数显示 `名单源不可用`，但常规组仍显示 187 只 ⇒ 与会同花顺软件的真实数量对不上，
+  //      名单里全是昨天的票 ⇒ 复盘/选股全部基于错误数据源。混数据源比空着更危险。
+  //   ✅ 现在：抓不到就空着。空着是"如实告知没有"，兜底是"假装有但其实是昨天的"。
+  //      要补名单走手动入口 `/fetch?point=ladder`（只在 883410 恢复时写真实名单，从不写兜底）。
+  //   ⚠️ 若将来又出现「常规组空白」报障，⛔ 不许改回写兜底；正解是修 883410 取数链路
+  //      （超时/重试/上游可用性），而不是用别日名单冒充今日。
   let ladderHeal = null;
   if (ladderDegraded) {
     try {
+      // ★ [NO-FALLBACK 2026-12-07 用户口径] ⛔ 绝不写「前一日名单」冒充今天（混数据源）。
+      //   抓不到 883410 ⇒ 名单留空 ⇒ 前端常规组空着、第一页显示「名单源不可用」。
       ladderHeal = await healLadderWatchlist(env, {
         today: today,
-        logs: logs,
-        prevRows: watchlistResult.fallbackCandidates || [],
-        allowFallback: true
+        logs: logs
       });
-      mark('名单自愈 ' + (ladderHeal.recovered ? '真实名单' : ladderHeal.fallback ? '兜底名单' : '未补'));
+      mark('名单自愈 ' + (ladderHeal.recovered ? '真实名单' : '未补'));
     } catch (e) {
       logs.push('❌ 名单自愈异常（非致命，竞价数据不受影响）: ' + (e && e.message ? e.message : String(e)));
     }
@@ -5130,12 +5353,11 @@ async function runMorning(env) {
   const finalLadderCount = ladderHeal && ladderHeal.recovered ? ladderHeal.ladderCount : ladderCount;
   const finalLadderDegraded = ladderDegraded && !(ladderHeal && ladderHeal.recovered);
   const finalWatchlistRows = watchlistRows.length + (ladderHeal ? ladderHeal.written : 0);
+  // ★ [NO-FALLBACK 2026-12-07] 兜底名单能力已删除，ladderHeal 只有「真实名单 / 未补」两种结果。
   const ladderNote = !ladderDegraded ? ''
     : (ladderHeal && ladderHeal.recovered)
       ? '✅ 名单源二次尝试已恢复（真实 883410 ' + finalLadderCount + ' 只）；'
-      : (ladderHeal && ladderHeal.fallback)
-        ? '⬇️ 降级运行（名单源不可用，已写前一日正式成员兜底名单）；'
-        : '⬇️ 降级运行（名单源不可用，名单未落库）；';
+      : '⬇️ 降级运行（883410 名单源不可用 ⇒ 今日名单留空，未用别日名单冒充）；';
 
   logs.push('完成: auction_watchlist ' + finalWatchlistRows + ' 行, market_metrics ' + totalMetricsWritten + ' 行, stock_range_pct ' + rangeWritten + ' 行');
   mark('全流程结束');
@@ -5157,6 +5379,13 @@ async function runMorning(env) {
     metricsDates: dateKeys.length,
     metricsWritten: totalMetricsWritten,
     todayMetricsWritten: todayWrite.totalMetricsWritten,
+    // [COVERAGE 2026-11-28] 今天竞价量比覆盖率（进 bidding_fetch_log.detail，事后可核验）
+    todayRatioFilled: todayCov.ratioFilled,
+    todayRatioTotal: todayCov.total,
+    todayUmVolFilled: todayCov.umVolFilled,
+    todayOpenBidFilled: todayCov.openBidFilled,
+    numcatDatesReturned: expectedDates.length - missingDatesAfterNumcat.length,
+    numcatExpectedDates: expectedDates.length,
     elapsedMs: Date.now() - _t0,
     p0Overrun: p0Overrun,
     finishedAtBj: bjClock(),
@@ -5174,9 +5403,9 @@ async function runMorning(env) {
     aucPctOutOfRange: outOfRange.length,
     aucPctRepaired: aucRepair.fixed,
     ladderDegraded: !!finalLadderDegraded,
-    // [LADDER-FALLBACK 2026-11-06] 名单自愈结果：排障时一眼看清「名单到底是真名单还是兜底名单」。
+    // [NO-FALLBACK 2026-12-07] 兜底名单能力已删除；ladderHealFallback 恒 false，仅兼容旧日志读取方。
     ladderHealRecovered: !!(ladderHeal && ladderHeal.recovered),
-    ladderHealFallback: !!(ladderHeal && ladderHeal.fallback),
+    ladderHealFallback: false,
     ladderHealWritten: ladderHeal ? ladderHeal.written : 0,
     watchlistRowsWritten: finalWatchlistRows,
     completenessSummary: ladderNote + completenessSummary,
@@ -5222,27 +5451,18 @@ async function runMorning(env) {
 //   让区间涨幅的修复完全不依赖猫抓额度。缺腿行【绝不】做代数换腿。
 //
 // 【幂等】re-run 安全：change_pct 值相同不写；区间涨幅值/天数相同不写。
-
 // [TRADING-DAY 2026-09-29] 交易日判定统一走 _shared-source/trading-day.js ——
 //   用户在前端顶栏标的假期最高优先，其次周末 / fuyao 日历 / 硬编码表。
-
-
-
-
-
-
 // [EXTRAS-PATCH 2026-09-11] 竞价四要素（未匹配量/抢筹幅度/竞价量比/真换手率）补漏：
 // ✅ [EXTRAS-TRUTH 2026-11-05] 旧理由「猫抓当日行不给四要素、必须等结算」已被实证推翻
 //   （11-05 09:25 写入的 58 只 58/58 全带 auc_vol_ratio）。真实分工是：
 //   9:25 主流程按当次响应如实写入（可能给也可能不给，绝不阻塞），16:00 这一趟只补
 //   【历史日】仍缺的字段；把今天塞进来会与主流程抢同一批字段并白烧 1 次猫抓额度。
 // ⛔ 本链路永不写同花顺 auction_volume_ratio（用户铁口径：量比只认猫抓竞价时间段）。
-
 // 区间涨幅口径单一真相（纯函数，worker 早盘/收盘与前端共用同一份实现）
 // ⚠️ 单文件打包（_bundle.mjs）会把本文件与 range-window.js 拼进同一个作用域，
 //    因此这里【复用】range-window 的 parsePct / RANGE_WINDOW_DAYS，不再自己定义一份
 //    （同名会直接报重复声明）。
-
 /** 北京时间 15:00 收盘（与前端 close-pct-cover / dragon-rank 同口径） */
 const CLOSE_HOUR = 15;
 /** 区间涨幅「值比较」的容差（range_pct 落库保留 2 位小数） */
@@ -5694,11 +5914,6 @@ async function syncRangePct(env, today, closeMs, rangeDates, dailyByCode, pctByC
 //     与 2026-09-15 龙头组事故同构 —— 残缺行只记日志、不落库；
 //   · 只填【库内没有满窗值】的股票，已有的值永不覆盖 ⇒ 天然幂等，重复跑零副作用；
 //   · 整体失败不致命（调用方 try/catch），绝不影响竞价字段补漏那条主链。
-
-
-
-
-
 /**
  * 覆盖率闸门：满窗行数 / 当日竞价行数 ≥ 该值 ⇒ 判定「健康」，不发猫抓请求。
  *
@@ -5911,7 +6126,7 @@ async function runRangePctHeal(env, opts) {
 // 本模块 = 一条独立的云端 cron（wrangler `26 1 * * 2-6`，Cloudflare 免费额度 3/5），
 //   在 09:26（开盘前 4 分钟）做三件事，全部幂等：
 //     ① 9:25 已写入足量【真实 883410 名单】⇒ 直接跳过，0 网络请求、0 猫抓额度（§32）；
-//     ② 否则再问一次真实名单源：恢复 ⇒ 写今天真实名单，并清掉 9:25 的 `worker-fallback` 行；
+//     ② 否则再问一次真实名单源：恢复 ⇒ 写今天真实名单；仍不可用 ⇒ 一行都不写（⛔ 无兜底名单）；
 //     ③ 对「真实名单里有、但今天 market_metrics 还没数据 / 缺竞价量比」的票，
 //        用【猫抓 daily_auc】一次性补上（1 次额度，按请求次数算不按股票数算）。
 //
@@ -5921,8 +6136,9 @@ async function runRangePctHeal(env, opts) {
 //
 // 【成本上限】上游名单源 1 次（自带 12s 预算）+ 猫抓 1 次 + 少量 Supabase REST；
 //  9:26:00 起跑，最坏 9:26:20 完成，仍在用户「最迟 9:26 获取完」的竞价窗口内。
-// 【数据安全】§10 读取失败一律停止；§11 删除只针对当日 `source='worker-fallback'`，
-//  且必须发生在「真实名单写入成功 + 重读复核达标」之后，删除后再复核一次。
+// 【数据安全】§10 读取失败一律停止；§11 删除只针对【历史遗留】的当日 `source='worker-fallback'`
+//  行（新版本已不再产生兜底行，保留清理只为迁移旧数据），且必须发生在
+//  「真实名单写入成功 + 重读复核达标」之后，删除后再复核一次。
 // ============================================================================
 // [WL-CANDIDATES 2026-11-19 事故修复] 「9:26/9:27 补抓空转 + 谎报齐全」时序盲区
 // ----------------------------------------------------------------------------
@@ -5943,11 +6159,8 @@ async function runRangePctHeal(env, opts) {
 //      （supabase-write.js#readMarketMetricsSnapshotFieldsForDate 同步扩列），
 //      yest_volume / change_pct 与量比同源（猫抓 daily_auc 权威输出），只填空不覆盖（§11）。
 // ============================================================================
-
-
-
-
-
+// ★★ [RANGE-BONUS-CANDIDATES 2026-12-08] 补位票的取数只数复用 9:25 的同一份常量（§6）：
+//   9:25 并进抓取名单的是「前一交易日完整榜前 25 / 前 50」，9:26 兜底必须用同一把尺子。
 
 /** 今日正式成员里「真实 883410 名单」的条数（⛔ 兜底名单不算达标） */
 function countRealLadderRows(todayRows) {
@@ -5969,6 +6182,15 @@ function needsLadderRecheck(todayRows, minRows) {
 
 function hasValue(v) {
   return v !== null && v !== undefined && String(v).trim() !== '';
+}
+
+// ★ [VOL-HEAL 2026-12-03 用户报障「12-02 没获取到昨日成交量」]
+//   volume(竞价量)/yest_volume(昨日成交量) 的 0 与空等价：都代表上游 auc_vol 未结算。
+//   ⛔ 不能把「有 0」当成「已补齐」，否则 9:26/9:27 的兜底会 0 请求，白白错过重抓窗口。
+function isZeroish(v) {
+  if (v === null || v === undefined || String(v).trim() === '') return true;
+  const n = Number(v);
+  return isFinite(n) && n === 0;
 }
 
 /**
@@ -6000,7 +6222,10 @@ function pickNumcatTargets(ladder, metricsRows, opts) {
     if (!name || !/^\d{6}$/.test(code) || seenCode.has(code)) return;
     const m = existing !== undefined ? existing : byName.get(name);
     checked++;
-    if (m && hasValue(m.auc_vol_ratio)) return;      // 已有量比 ⇒ 完全不碰（幂等）
+    // ★ [VOL-HEAL 2026-12-03] 旧判据「已有量比 ⇒ 不碰」会把「量比齐全但竞价量/昨日成交量
+    //   整片为空」的残状态当成已补齐（12-02 现场：量比 222/222、竞价量 1/222）。
+    //   ⇒ 只有「量比 + 竞价量>0 + 昨日成交量>0」三者都有值，才算齐全；缺任一就重抓 1 次。
+    if (m && hasValue(m.auc_vol_ratio) && !isZeroish(m.volume) && !isZeroish(m.yest_volume)) return;
     seenCode.add(code);
     symbols.push(code);
     if (!m) fullRows.push({ name: name, code: code });
@@ -6070,7 +6295,13 @@ function buildAucMetricsWriteRows(parsedToday, today, nowIso, targets) {
   });
   (targets.ratioOnly || []).forEach(function (t) {
     const m = byName.get(t.name);
-    if (!m || !hasValue(m.auc_vol_ratio)) return;
+    // ★ [VOL-HEAL 2026-12-03] 目标也可能是「量比有、竞价量/昨日成交量缺」的行：
+    //   这时上游返回的 auc_vol 必须能写进去，否则重抓一趟还是不修。三列任一新值即可写行。
+    if (!m) return;
+    const gotRatio = hasValue(m.auc_vol_ratio);
+    // ⛔ 猫抓没回量比 ⇒ 一行都不写（旧口径保留：⛔ 不拿同花顺顶替、不写残行）；
+    //   12-02 的 VOL-HEAL 场景是「量比有、竞价量缺」⇒ gotRatio=true 仍可写。
+    if (!gotRatio) return;
     // ★ [FULLFIELDS 2026-11-19] 旧实现只带 auc_vol_ratio 一列 ⇒ 11-19 事故里已有行的
     //   yest_volume / change_pct 全空却永远补不上（昨成交量列 / 当天涨幅列整天空白）。
     //   现改为「量比 + 该行【当前为空】的 FULL_FIELDS 字段」：
@@ -6084,22 +6315,116 @@ function buildAucMetricsWriteRows(parsedToday, today, nowIso, targets) {
       date: today,
       stock: t.name,
       scope: 'auction',
-      auc_vol_ratio: m.auc_vol_ratio,
       updated_at: nowIso,
       updated_by: 'auto-fetch-worker',
     };
+    // ★ [VOL-HEAL 2026-12-03] 量比有值才带（上游残响应时可能缺这列，⛔ 不写 undefined）
+    if (gotRatio) row.auc_vol_ratio = m.auc_vol_ratio;
     // ⛔ 没有 existing（拿不到行内现状）⇒ 绝不敢写其它字段：只能补量比一列
     //    （merge-duplicates 是 SET col=EXCLUDED.col，盲写会把 worker 已写好的值抹掉，§11）。
     if (existing) {
       FULL_FIELDS.forEach(function (k) {
-        if (k === 'auc_vol_ratio') return;               // 上面已带
-        if (hasValue(existing[k])) return;               // 行内已有值 ⇒ 绝不覆盖（§11）
-        if (hasValue(m[k])) row[k] = m[k];               // 猫抓确实给了值才带（空值不写库）
+        if (k === 'auc_vol_ratio') return;               // 上面已处理
+        // ★ [VOL-HEAL 2026-12-03] volume / yest_volume 的旧 0 视作空：
+        //   12-02 就是「有行、有量比、竞价量留空/0」的残状态，必须允许用本次真值覆盖 0。
+        const zeroable = (k === 'volume' || k === 'yest_volume');
+        if (zeroable) {
+          if (!isZeroish(existing[k])) return;           // 已有 >0 真值 ⇒ 绝不覆盖（§11）
+        } else if (hasValue(existing[k])) return;        // 其它字段：已有值 ⇒ 绝不覆盖（§11）
+        if (!hasValue(m[k])) return;                     // 猫抓没给值 ⇒ 不写空
+        if (zeroable && isZeroish(m[k])) return;         // 猫抓还是 0 ⇒ 不拿 0 覆盖（假 0 守卫）
+        row[k] = m[k];
       });
     }
     rows.push(row);
   });
   return rows;
+}
+
+/**
+ * ★★★ [RANGE-BONUS-CANDIDATES 2026-12-08 用户报障「7 只股票没有竞价量比」] 补位票候选。
+ *
+ * 🔴 事故原型（2026-12-08，逐环取证）：
+ *   ① 9:25 `daily_auc` 连续两次超时（12s + 8s）⇒ 当日 `market_metrics` **0 行**；
+ *   ② 9:26 补抓的候选集 = 「883410 名单 + auction_watchlist + 当日已有 metrics 行」，
+ *      而 **20/30 日补位票按设计不写 watchlist**（见 morning-workflow#mergeRankedStocksIntoConstituents）
+ *      且当时没有 metrics 行 ⇒ 整批不可见 ⇒ 只补了 883410 的 52 只；
+ *   ③ 9:27 snapshot 候选集同形 ⇒ 0 次请求；
+ *   ④ 09:28 浏览器 `ths-patch` 用同花顺给这 7 只建行（竞价量/昨量/涨幅），
+ *      而红线「同花顺永不许补竞价量比」⇒ 7 只竞价量比全天为空（16:00 收盘也不补量比）。
+ *   实测名单：北特科技 603009 / 华懋科技 603306 / 华正新材 603186 / 汉鑫科技 920092 /
+ *            神州数码 000034 / 金沃股份 300984 / 飞亚达 000026（12-07 它们都有量比，说明是「本该有」）。
+ *
+ * 为什么读【前一交易日】的榜：9:26 时今天的榜还没算出来（当天榜要收盘后才完整，r20-prefill 也晚于本函数），
+ *   这与 9:25 并名单的口径**完全一致**（同一份榜、同一个 N，见 morning-workflow 的两个常量）。
+ *
+ * 成本：**0 猫抓额度**（候选并进同一次 daily_auc 请求，额度按请求次数算、不按股票数算），
+ *   只多 3~4 次 Supabase REST 读（前一交易日 1 次 + 两张榜各 1 次 + 按名补 code 1~2 次）。
+ * §10：读榜/补 code 失败一律降级为「不加候选」并留痕，⛔ 不许把「读失败」伪装成「没有补位票」。
+ *
+ * @returns {Promise<Array<{name:string, code:string}>>} 只返回带 6 位 code 的票（⛔ 不猜代码）
+ */
+async function readRangeBonusCandidates(env, today, logs) {
+  const out = [];
+  let prevDate = '';
+  try {
+    const prev = await readPreviousAuctionWatchlist(env, today);
+    prevDate = (prev && prev.date) ? String(prev.date).slice(0, 10) : '';
+  } catch (e) {
+    logs.push('[ladder26] ⚠️ 读取前一交易日失败（本次不加 20/30 日补位票候选）: ' + ((e && e.message) || e));
+    return out;
+  }
+  if (!prevDate) {
+    logs.push('[ladder26] ⚠️ 库里找不到前一交易日名单 ⇒ 本次不加 20/30 日补位票候选');
+    return out;
+  }
+  const names = [];
+  const collect = function (rows) {
+    (rows || []).forEach(function (r) {
+      const n = r && r.name ? String(r.name).trim() : '';
+      if (n) names.push(n);
+    });
+  };
+  // 两张榜互不依赖 ⇒ 并行读；任一张失败只少那一张的候选（不连坐）
+  const [r20, r30] = await Promise.all([
+    readRange20TopForDate(env, prevDate, RANGE20_FETCH_TOP_N).then(
+      function (v) { return { ok: true, v: v }; },
+      function (e) { return { ok: false, e: e }; }),
+    readRange30TopForDate(env, prevDate, RANGE30_FETCH_TOP_N).then(
+      function (v) { return { ok: true, v: v }; },
+      function (e) { return { ok: false, e: e }; }),
+  ]);
+  if (!r20.ok) logs.push('[ladder26] ⚠️ 读取 ' + prevDate + ' 20 日涨幅榜失败（非致命）: ' + ((r20.e && r20.e.message) || r20.e));
+  if (!r30.ok) logs.push('[ladder26] ⚠️ 读取 ' + prevDate + ' 30 日涨幅榜失败（非致命）: ' + ((r30.e && r30.e.message) || r30.e));
+  collect(r20.ok ? r20.v : []);
+  collect(r30.ok ? r30.v : []);
+  const uniq = Array.from(new Set(names));
+  if (uniq.length === 0) return out;
+  // 两张榜都没有 code 列 ⇒ 走 9:25 同一条两段补码链（stockcodemap → market_metrics 历史行）
+  let codeMap = {};
+  try {
+    codeMap = (await readStockCodeMapByNames(env, uniq)) || {};
+  } catch (e) {
+    codeMap = {};
+  }
+  const missed = uniq.filter(function (n) { return !/^\d{6}$/.test(String(codeMap[n] || '').trim()); });
+  if (missed.length > 0) {
+    try {
+      const more = (await readCodesFromMetricsByNames(env, missed)) || {};
+      Object.keys(more).forEach(function (n) { if (!codeMap[n]) codeMap[n] = more[n]; });
+    } catch (e) {
+      // 兜底层失败只降级，不影响其余候选
+    }
+  }
+  const noCode = [];
+  uniq.forEach(function (n) {
+    const c = String(codeMap[n] || '').trim();
+    if (/^\d{6}$/.test(c)) out.push({ name: n, code: c });
+    else noCode.push(n);
+  });
+  logs.push('[ladder26] 20/30 日补位票候选（基于 ' + prevDate + ' 完整榜）: ' + out.length + ' 只带 code' +
+    (noCode.length > 0 ? '，' + noCode.length + ' 只查不到 code 已跳过（' + noCode.join('、') + '）' : ''));
+  return out;
 }
 
 /**
@@ -6137,13 +6462,19 @@ async function fillAucFromNumcat(env, today, ladder, logs) {
   }
   // ★ [RANGE20-RATIO-HEAL 2026-11-11] 打开「当日已有行但缺量比」的补抓（含 20 日补位票）。
   //   仍严格只在有缺口时才发 1 次请求；9:25 全抓全时 0 请求、0 猫抓额度（§32）。
-  const targets = pickNumcatTargets(ladder, metricsRows, { includeAllRows: true, extraCandidates: extraCandidates });
+  // ★★ [RANGE-BONUS-CANDIDATES 2026-12-08] 再把「20/30 日补位票」本身并进候选：
+  //   它们**连 metrics 行都没有**时（9:25 整轮失败），上面三条候选源全都看不见它们
+  //   ⇒ 9:26/9:27 0 请求 ⇒ 只能等浏览器同花顺补行（量比按红线永远补不了）。
+  //   候选多几张票 = 同一次请求，0 额外额度。
+  const bonusCandidates = await readRangeBonusCandidates(env, today, logs);
+  const allExtraCandidates = extraCandidates.concat(bonusCandidates);
+  const targets = pickNumcatTargets(ladder, metricsRows, { includeAllRows: true, extraCandidates: allExtraCandidates });
   out.symbols = targets.symbols.length;
   if (targets.symbols.length === 0) {
     // ★ [WL-CANDIDATES 2026-11-19] 日志必须如实区分「真齐全」与「根本没候选」——
     //   11-19 的「量比齐全」就是一条掩盖了空转的假话（§10）。
     out.skipped = targets.checked > 0
-      ? '当日 ' + targets.checked + ' 只候选竞价量比齐全 → 0 次猫抓请求'
+      ? '当日 ' + targets.checked + ' 只候选「竞价量比 + 竞价量 + 昨日成交量」齐全 → 0 次猫抓请求'
       : '当日无带 6 位 code 的候选（metrics 行与正式名单均为空）→ 0 次猫抓请求';
     logs.push('[ladder26] ✅ ' + out.skipped);
     return out;
@@ -6268,26 +6599,17 @@ async function runLadderRecheck(env, opts) {
     logs.push('[ladder26] ⚠️ 883410 仍不可用: ' + (e && e.message ? e.message : String(e)));
   }
 
-  // ③ 名单源仍挂 + 当日一个正式成员都没有 ⇒ 写前一日兜底（9:25 整轮可能压根没跑成）
+  // ③ 名单源仍挂 ⇒ 一行都不写（⛔ 不再写前一日兜底名单）。
+  //    当日已有正式成员则原样保留；没有就保持空名单 + ladderDegraded=true（前端显示 `--`）。
+  //    龙头组 / 观察组 / 20日补 / 30日补 的行情补抓仍然继续（见 finish）。
   if (!ladder) {
     if (officialNames.size > 0) {
       logs.push('[ladder26] 名单源未恢复，但当日已有 ' + officialNames.size +
-        ' 行正式成员（含 9:25 兜底）⇒ 保留现状，⛔ 不覆盖、不删除');
+        ' 行正式成员 ⇒ 保留现状，⛔ 不覆盖、不删除');
       out.ok = true;
-      return finish();
-    }
-    const fb = pickFallbackWatchlistRows(o.prevRows, today, nowIso, MIN_FALLBACK_ROWS);
-    if (fb.length === 0) {
-      logs.push('[ladder26] ❌ 名单源未恢复且无足量前一日正式成员 → 不写名单，保留可观测的降级状态');
-      return finish();
-    }
-    try {
-      await upsertAuctionWatchlist(env, fb);
-      out.written = fb.length;
-      out.ok = true;
-      logs.push('[ladder26] ⬇️ 写入前一日正式成员兜底 ' + fb.length + ' 行（source=worker-fallback）');
-    } catch (e) {
-      logs.push('[ladder26] ❌ 兜底名单写入失败: ' + (e && e.message ? e.message : String(e)));
+    } else {
+      logs.push('[ladder26] ⛔ 名单源未恢复且当日名单为空 → 不写任何名单行（不写兜底；' +
+        '第一页源条数显示 `--`，上游恢复后手动 /fetch?point=ladder 补真实名单）');
     }
     return finish();
   }
@@ -6327,7 +6649,7 @@ async function runLadderRecheck(env, opts) {
     try {
       const deleted = await deleteLadderFallbackRows(env, today);
       out.fallbackCleared = deleted;
-      logs.push('[ladder26] ✅ 清理当日 source=worker-fallback 兜底行 ' + deleted + ' 行（带结果确认）');
+      logs.push('[ladder26] ✅ 清理历史遗留的 source=worker-fallback 行 ' + deleted + ' 行（带结果确认）');
       // [CLOUD-0927-HEAL 2026-11-11] readAuctionWatchlistForDate 现在读失败会抛错（§10）。
       //   删除后的复核必须单独接住，否则「复核读失败」会被下面那条 catch 误报成「清理兜底行失败」。
       try {
@@ -6382,11 +6704,6 @@ async function runLadderRecheck(env, opts) {
 // 部署：worker 由 .github/workflows/deploy-worker.yml 自动 wrangler deploy，
 //   ⛔ 不需要用户在 Supabase Dashboard 手工重贴 Edge Function（这是选 worker 而不是 Edge 的原因）。
 // ============================================================================
-
-
-
-
-
 /** 与 Edge WINDOW_DAYS-1 完全一致：19 根历史腿 + 1 根 T 腿 = 20 日 */
 const RANGE20_LEG_DAYS = 19;
 
@@ -6966,16 +7283,23 @@ function range30InWindow(bars, win, opts) {
 //
 // §10 读取失败立即停、不写；§11 只 upsert 本轮真算出来的行，算不出绝不写空。
 // ============================================================================
-
-
-
-
-
 /** 拉日线时向前多留的自然日（要拿到 baseDate 那根 bar，长假也够） */
 const R30_BAR_BUFFER_DAYS = 20;
 
-/** 单趟最多补多少只（33 只 = 4 批；上限只是防止有人传进来几百只把配额打穿） */
-const R30_MAX_STOCKS = 80;
+/**
+ * 单趟最多补多少只。
+ *
+ * ★ [R30-CAP 2026-11-30 用户报障「30 日涨幅那一列全空」] 80 → 200。
+ *
+ *   🔴 旧值 80 是按「当天名单通常 33 只」估的，但名单实际早已过百：
+ *     11-30 实测 `auction_watchlist` **103 只** ⇒ `need.slice(0, 80)` 把后 23 只**静默丢掉**
+ *     （联域股份 / 荣联科技 / 襄阳轴承… 全都没值），而且被丢的那批永远轮不到下一趟 ——
+ *     下一趟算 `need` 时它们仍然缺，但依然排在 80 之后 ⇒ 天天缺同样那 23 只。
+ *   ⇒ 上限改 200（≈ 20 次同花顺批量请求，仍在单次 invocation 50 次配额内留足余量），
+ *     并且**真的触顶时必须往日志里写清楚丢了几只**（§10 禁止静默）。
+ *   ⚠️ 真要突破 200（名单规模翻倍）时，应该改成「按批分多次 invocation」，⛔ 不建议继续抬这个数。
+ */
+const R30_MAX_STOCKS = 200;
 
 // ⚠️ 单文件打包共作用域 ⇒ 顶层名必须全局唯一（_bundle.mjs 会体检拦截）
 function r30ShiftDays(dateStr, delta) {
@@ -7073,7 +7397,14 @@ async function runRange30Fill(env, opts) {
   }
 
   // ④ 批量取日线（10 只/批）→ 逐只套用同一份纯函数
-  const limited = need.slice(0, Math.max(1, Number(o.maxStocks) || R30_MAX_STOCKS));
+  const cap = Math.max(1, Number(o.maxStocks) || R30_MAX_STOCKS);
+  const limited = need.slice(0, cap);
+  // ★ [R30-CAP 2026-11-30] 触顶必须留痕：静默丢票 = 「某些票永远没有 30 日涨幅」且查不出原因。
+  if (need.length > limited.length) {
+    logs.push('[r30-fill] ⚠️ 待补 ' + need.length + ' 只，超过单趟上限 ' + cap +
+      ' ⇒ 本次只补前 ' + limited.length + ' 只，剩 ' + (need.length - limited.length) +
+      ' 只留给下一趟（名单规模已超过上限，需分批）');
+  }
   const codes = [];
   const noCode = [];
   limited.forEach(function (s) {
@@ -7185,12 +7516,6 @@ async function runRange30Fill(env, opts) {
 // 【额度】
 //   · 1 次猫抓 `daily_auc`（区间覆盖整个窗口）。
 //   · 同花顺批量日线：0 猫抓额度（10 只/批）。
-
-
-
-
-
-
 /** 与早盘 worker 完全相同的九个竞价字段（键集一致才好分桶） */
 const R30BF_FIELDS = ['volume', 'yest_volume', 'change_pct', 'auc_pct_chg',
   'um_vol', 'open_bid_pct', 'auc_vol_ratio', 'auc_turnover'];
@@ -7503,8 +7828,6 @@ async function runInjectedMetricsBackfill(env, opts) {
 // 【成本】0 个上游请求、0 猫抓额度；只有 Supabase REST 读写。
 // 【数据安全】§10 任一步读取失败立即停、不写；§11 纯新增，不删不改。
 // ============================================================================
-
-
 /** 回看自然日（覆盖周末 + 小长假；与 Edge HEAL_LOOKBACK_DAYS=8 同量级，略放宽） */
 const DAILY_LEGS_LOOKBACK_DAYS = 12;
 
@@ -7656,8 +7979,6 @@ async function runDailyLegsHeal(env, opts) {
 //   · 只 upsert 最近 N 个自然日的腿（幂等：PK=(date,stock,scope)，重复写不产生新行）；
 //   · ⛔ 不删任何行、⛔ 不碰 scope='auction' / 'hot' 的数据。
 // ══════════════════════════════════════════════════════════════════════════════════════
-
-
 const QT_BASE = 'https://web.ifzq.gtimg.cn/appstock/app/fqkline/get';
 const QT_TIMEOUT_MS = 9000;
 
@@ -7845,7 +8166,6 @@ async function runIndexLegsWrite(env, opts) {
 //   `leg='auc'` 的行原值就是竞价口径 ⇒ ⛔ 不再反解。
 //
 // §10：`rangeRows` 为 null ⇒ 返回 null（判不出），⛔ 绝不返回空 Map 冒充「这天没有数据」。
-
 /**
  * 数值解析：空 / 非法 ⇒ null（⛔ 不返回 0，§10）。
  * ⚠️ 加 `Pct` 后缀：`workers/_bundle.mjs` 是朴素拼接式打包器（非 esbuild），
@@ -7974,10 +8294,8 @@ const RANGE20_LEADER_MIN_LEGS = 6;
 //   ③ 排序：涨幅降序 → 天数多者优先 → 名字升序（可复现）。
 //   §10：任一前提不满足 ⇒ 该票不进榜（⛔ 不补 0、不猜板块）；读失败 ⇒ ready=false（⛔ 不返空数组冒充
 //        「今天没有龙头」）。
-
 // 「只主板」的判据与发布侧同一个函数（`range20-leaders.js#isMainBoardOnly` 的实现就是这一行）。
 // ⚠️ 这里引 `limit-up.js`（零 import 的纯模块），引不到 `range20-leaders.js`（那是浏览器模块）。
-
 /**
  * 数值解析：空 / 非法 ⇒ null（⛔ 不返回 0，§10）；与 range20-auction-leg.js#_num 同口径。
  * ⚠️ 名字加 `Brd` 后缀是为了让 `workers/_bundle.mjs`（朴素拼接式打包器，非 esbuild）
@@ -8193,7 +8511,6 @@ function sortIndicesByRangePct(order, rows, rangeMap) {
 
 // [MAIN-BOARD-RANK 2026-10-24 用户口径] 「排名只算主板」的判据走 limit-up.js 的唯一实现（§6），
 //   ⛔ 不在这里手写 /^30|68|43/ 前缀（板块分类只有 getBoardKind 一处真相）。
-
 /** 打标只数（用户口径：前十名）。与 range20-top5-label.js#RANGE20_TOTAL_DRAGON_TOP_N 是同族常量但含义不同。 */
 const PRESENCE_TOP_N = 10;
 /** 统计窗口（交易日数）：10 = 「10日涨幅」toggle；20 = 「20日涨幅」toggle。 */
@@ -8406,11 +8723,8 @@ function assignPresenceLabels(items, topN, opts) {
  *   ⛔ 不在这里另写一份「按 pct 降序」—— 缺数据置底 / 稳定排序这两个细节一旦分叉，
  *   候补就会从「屏幕上第 8 行」滑到别的票上。
  */
-
 // [MAIN-BOARD-RANK] 「只有主板占名次」的判据走 limit-up.js 的唯一实现（§6），
 //   ⛔ 不在这里手写 /^30|68|43/ 前缀（板块分类只有 getBoardKind 一处真相）。
-
-
 /** 用户口径编号（规则手册「第二十九条」；本模块只供文案引用，⛔ 不参与判定） */
 const RANGE10_BACKUP_RULE_NO = '二十九';
 /** 窗口天数：候补看的是「10 日涨幅」周期（用户：「20 日老周期结束，现在轮到十日周期」） */
@@ -8640,6 +8954,1779 @@ function pickRange10Backup(pool, opts) {
 }
 
 
+// ────── ../src/logic/util/num-text.js ──────
+// num-text.js — 数据库「文本型数字」的统一解析（§6 单一实现）
+//
+// 【为什么需要它 · 2026-11-13 线上实证】
+//   `market_metrics.auc_pct_chg` / `change_pct` 存的是**带百分号的字符串**：
+//     '+2.30%' / '-0.84%' / '+10.02%'
+//   而 `Number('+2.30%') === NaN`。原来各处直接 `Number(v)` 后再 `isFinite` 判否 ⇒ 静默变 null。
+//   后果（第二十五条）：
+//     D1「竞价低开（aucPct < 0）」和 D2「高开低走收绿（aucPct > 0 且 closePct < 0）」
+//     两类判据**永远不会触发**，只剩 D3「占比塌陷」在工作 —— 而且**完全不报错**。
+//   实测现场：`point=divergedays` 写入 tvrb_leader_diverge 的 11-13 那行，
+//     逐日留痕 20 天的 `aucPct` 全是 null（同期库里 `auc_pct_chg` 明明有 '+2.30%'），
+//     于是「11-04 高开 +4.68% 却收 −4.09%」这种最典型的 D2 分歧被判成了「不是分歧」。
+//
+// ⚠️ 单测为什么没抓到：夹具里全是数字（`R('2026-11-04', 4.68, -4.09, 14.93, false)`），
+//    而真实数据是字符串。⇒ 凡「来自 DB 文本列」的数值，夹具必须用**真实形态**，
+//    本文件配套的 num-text.test.js 与 leader-diverge.test.js 的 [NUM-TEXT] 用例就是补这一课。
+//
+// 规则（宁缺勿错，§10）：
+//   · null / undefined ⇒ null（缺数据不是 0）
+//   · 数字 ⇒ 原样（非有限数 ⇒ null）
+//   · 字符串 ⇒ 去掉 `%`、千分位 `,`/`，`、全/半角空白、全/半角 `+` 后再 parse
+//   · 解析不出来（'-'、'—'、'N/A'、''）⇒ null
+//   · ⛔ 绝不返回 0 冒充「没有」
+
+/**
+ * @param {*} v 原始值（DB 里的 text / numeric / null）
+ * @returns {number|null} 有限数；否则 null
+ */
+function numOfText(v) {
+  if (v === null || v === undefined) return null;
+  if (typeof v === 'number') return isFinite(v) ? v : null;
+  const s = String(v)
+    .replace(/[%％]/g, '')
+    .replace(/[,，]/g, '')
+    .replace(/[\s\u3000]/g, '')
+    .replace(/^[+＋]/, '');
+  if (s === '') return null;
+  const n = Number(s);
+  return isFinite(n) ? n : null;
+}
+
+
+// ────── ../src/logic/auction/abnormal-deviation.js ──────
+// abnormal-deviation.js — 【官方「收盘价格涨跌幅偏离值」】的唯一计算实现（Logic 层纯函数，§15 可单测）
+//
+// ══════════════════════════════════════════════════════════════════════════════════════
+// 【为什么必须换算法（2026-11-14 用户原话）】
+// ══════════════════════════════════════════════════════════════════════════════════════
+//   「现在我自己计算的 20 日涨幅 100% 股票成异动不是很准确，它要计算和大盘指数的偏值，
+//     才可以算出官方异动」「本来异动之后，这只股票就会被监管，然后停牌，但是 10 月它涨到
+//     135% 都没事，说明我说的 100% 不够准确」
+//
+//   实测（.tmpdiag/_abn-official-dev.mjs，2026-11-14）：
+//     新华传媒 600825 十日【原始涨幅】10-08 就 >100%，之后一路上到 135%+ 却照涨不误；
+//     而官方 `abnormal-monitor-list` 记的严重异动 start_date 是 10-09。
+//     ⇒ 「原始涨幅 ≥100%」既会误报，也会漏报。真正的官方尺子是【偏离值】。
+//
+// ── 官方条文（沪深《交易规则》2026 修订版 5.4.2 / 5.4.3，逐字）─────────────────────
+//   收盘价格涨跌幅偏离值累计值 =
+//     (单只证券期末收盘价 / 期初前收盘价 − 1) × 100%
+//   − (对应指数期末收盘点数 / 期初前收盘点数 − 1) × 100%
+//   如期间内证券发生过除权除息，则对收盘价格做相应调整。
+//
+//   三个要害（⛔ 少一个就是错，而且错得很隐蔽）：
+//     ① 是【区间累计涨跌幅之差】，不是「逐日偏离相加」——
+//        实测 9 个官方案例：累加式 4 只判「未触发」（系统性低估），复利式 6/6 命中。
+//     ② 期初 = 窗口第一天【之前】那一日的前收盘（10 日窗口 = 倒数第 11 根腿的收盘）。
+//     ③ 必须扣【对应指数】，而且「对应指数」不是上证/深证成指/创业板指（见 DEV_INDEX 表）。
+//
+// ── 阈值阶梯（沪深主板 / 创业板·科创板）──────────────────────────────────────────
+//     异常波动：连续 3 日偏离累计            ±20%（ST ±12%）  |  ±30%
+//     严重异动①：10 日内同向异动次数        4 次              |  3 次     ← 需历史名单，本次不做
+//     严重异动②：连续 10 日偏离累计          +100%（−50%）    |  同
+//     严重异动③：连续 30 日偏离累计          +200%（−70%）    |  同
+//   ⚠️ 重置：「异常/严重异常波动指标自交易所公布的次一交易日或复牌之日起重新计算」
+//      ⇒ 公布即清零，重叠窗口不重复计数。本模块只算【连续窗口】，⛔ 不假装处理了重置。
+//   ⚠️ 严重异动 ≠ 停牌：官方原文是「应当于次一交易日披露核查公告；无法披露的，才申请停牌」。
+//      新华传媒 10-09 就进监控、交完公告继续涨，就是这条。
+//
+// ── 数据来源（§5 只读原料，本模块不认识数据库）─────────────────────────────────
+//   · stockLegs / indexLegs = [{ date:'YYYY-MM-DD', pct:number|'+3.21' }] 升序【逐日涨幅腿】
+//     —— 用逐日腿而不是收盘价序列，是因为库里的原料就是腿（`stock_daily_pct`），
+//        且复利连乘 = 官方公式的 期末/期初，两者数学等价（前复权口径）。
+//   · ⛔ 本模块绝不取数、绝不落库、绝不发请求。
+//
+// ── §10 红线 ────────────────────────────────────────────────────────────────────
+//   · 指数缺腿 ⇒ null（判不出），⛔ 绝不拿「其他指数」或「0」顶替；
+//   · 个股中间缺腿 ⇒ 按 0 计入（停牌前收盘不变，数学上正确）**但必须记账** `missingLegs`，
+//     上屏文案要如实写出「含 N 日停牌/缺腿」—— 缺数据 ≠ 0%（§10）；
+//   · 个股末腿缺失 ⇒ null（那一日没交易，判不了这个窗口）；
+//   · 北交所（4/8/92）⇒ board='' ⇒ null（官方口径不同，§40 不猜）。
+// ══════════════════════════════════════════════════════════════════════════════════════
+// ────────────────────────────────────────────────────────────────────────────────
+// ① 对应指数（⛔ 不是 000001/399001/399006 —— 这是本项目最容易踩错的一格）
+// ────────────────────────────────────────────────────────────────────────────────
+/**
+ * 官方「对应指数」表。
+ * 来源：沪深交易所《交易规则》配套的《异常波动指标计算指引》里「对应指数」一栏。
+ * ⛔ 上证综指(000001)/深证成指(399001)/创业板指(399006) **都不是**这一栏里的指数。
+ */
+const DEV_INDEX = {
+  // 沪市主板 A 股 → 上证A股指数
+  shMain: { code: 'sh000002', name: '上证A股指数', board: 'main' },
+  // 深市主板 A 股 → 深证A股指数
+  szMain: { code: 'sz399107', name: '深证A股指数', board: 'main' },
+  // 创业板 → 创业板综合指数（不是「创业板指 399006」）
+  growth: { code: 'sz399102', name: '创业板综指', board: 'growth' },
+  // 科创板 → 上证科创板50成份指数
+  star: { code: 'sh000688', name: '科创50', board: 'star' }
+};
+
+/**
+ * ★ [IDX-LABEL 2026-11-14 用户原话]「对应指数同期涨幅，这个对应指数指的是什么？
+ *   大盘指数？还是沪市指数，还是深市指数？你在股票名称后面标注下，顺便在提示板上面说明下」
+ *
+ *   答：是交易所《交易规则》异常波动指标里【按上市板块指定】的那一个，
+ *   ⛔ 不是笼统的「大盘」，也⛔ 不是上证综指 000001 / 深证成指 399001 / 创业板指 399006。
+ *   沪主板扣沪市的、深主板扣深市的，创业/科创扣各自板块的。
+ *   ⇒ 说明文字放面板顶部（用户看得到），票名后放一枚短标签（每行各自那一个）。
+ *   ⚠️ 文案必须来自 DEV_INDEX 这张表，⛔ 不许在视图里手写映射（§6 单一数据源）。
+ */
+const DEV_INDEX_NOTE_LINES = [
+  '「对应指数」= 交易所《交易规则》异常波动指标里【按上市板块指定】的那一个指数；' +
+    '⛔ 不是笼统的「大盘指数」，也不是上证综指 000001 / 深证成指 399001 / 创业板指 399006。',
+  '沪主板 60x → 上证A股指数 sh000002　｜　深主板 000/001/002/003 → 深证A股指数 sz399107',
+  '创业板 300/301 → 创业板综指 sz399102　｜　科创板 688/689 → 科创50 sh000688　｜　北交所不计算',
+  '偏离值 = 个股区间涨幅 − 该指数同期区间涨幅。票名后面的小标签就是本行用的那一个（悬停可看代码与板块）。'
+];
+
+/**
+ * 【纯函数】票名后那枚「对应指数」小标签（§21 模板零计算）。
+ * @returns {{text:string, title:string}} 判不出 ⇒ 两个空串（§10 ⛔ 不编指数名）
+ */
+function deviationIndexLabel(fact) {
+  const f = fact || {};
+  const empty = { text: '', title: '' };
+  const code = String(f.indexCode || '').trim();
+  if (!code) return empty;                            // 代码都没有 ⇒ 判不出（§10 不编）
+  // ⚠️ 即使 dev 值判不出（缺腿），只要代码在，【该用哪个指数】是确定的 ⇒ 照常标注。
+  //   这正是用户要的「这行减的是谁」，⛔ 别因为数值未就绪就把口径也藏起来。
+  const name = f.indexName || devIndexName(code);
+  if (!name || name === code) return empty;           // 查不到中文名 ⇒ 原样返回的是代码，不编名字
+  const pick = pickBaseIndexForCode(f.code);
+  const boardText = { main: '主板', growth: '创业板', star: '科创板' }[pick && pick.board] || '';
+  const market = /^sh/.test(code)
+    ? '沪市'
+    : (/^sz/.test(code) ? '深市' : '');
+  return {
+    text: name,
+    title: '对应指数：' + name + '（' + code + '）· ' + market + boardText +
+      '；按上市板块取，⛔ 不是上证综指/深证成指/创业板指。偏离值要减的就是它同期的区间涨幅'
+  };
+}
+
+/** 所有需要采集的指数代码（Worker 收盘写腿 / 前端兜底拉取共用，§6 单一清单） */
+const DEV_INDEX_CODES = [
+  DEV_INDEX.shMain.code, DEV_INDEX.szMain.code, DEV_INDEX.growth.code, DEV_INDEX.star.code
+];
+
+/** 指数代码 → 中文名（上屏用；查不到就原样返回，⛔ 不编名字） */
+function devIndexName(code) {
+  const c = String(code || '').trim();
+  const keys = Object.keys(DEV_INDEX);
+  for (let i = 0; i < keys.length; i++) {
+    if (DEV_INDEX[keys[i]].code === c) return DEV_INDEX[keys[i]].name;
+  }
+  return c;
+}
+
+// ────────────────────────────────────────────────────────────────────────────────
+// ② 阈值阶梯
+// ────────────────────────────────────────────────────────────────────────────────
+/**
+ * 每个板块的阈值。
+ *   dev3   = 连续 3 日偏离累计（「异常波动」，最早触发、也最容易被忽略的一档）
+ *   dev10  = 连续 10 日偏离累计（「严重异常波动」正方向）
+ *   dev30  = 连续 30 日偏离累计
+ *   neg10 / neg30 = 负方向（官方同时管杀跌）
+ *   times10 = 10 日内同向异动次数（主板 4 / 创业科创 3）—— 需要官方历史名单，本模块只带出常量
+ */
+const DEV_THRESHOLDS = {
+  main: { dev3: 20, dev10: 100, dev30: 200, neg10: -50, neg30: -70, times10: 4 },
+  growth: { dev3: 30, dev10: 100, dev30: 200, neg10: -50, neg30: -70, times10: 3 },
+  star: { dev3: 30, dev10: 100, dev30: 200, neg10: -50, neg30: -70, times10: 3 }
+};
+
+/**
+ * 深市 ST / *ST 的三日阈值。
+ * 来源：深交所《交易规则》5.4.3「ST 和 *ST 股票连续三个交易日内日收盘价涨跌幅偏离值累计达到 ±12%」。
+ * ⚠️ 沪市 ST 的对应条款【未核实】⇒ 沪市 ST 仍按主板 20% 判（§40 不猜数字），详情里如实注明。
+ * ⚠️ 严重异常波动那两档（10 日 +100%/−50%、30 日 +200%/−70%）官方【不区分 ST】⇒ 沿用 main。
+ */
+const DEV_THRESHOLDS_SZ_ST = { dev3: 12, dev10: 100, dev30: 200, neg10: -50, neg30: -70, times10: 4 };
+
+/** 【纯函数】票名是否 ST / *ST / 退市整理（深市三日阈值要降到 ±12%） */
+function isStName(name) {
+  const s = String(name || '').replace(/\s/g, '').toUpperCase();
+  return /^(S?\*?ST|退市)/.test(s);
+}
+
+/**
+ * 【纯函数】按「板块 + 市场 + 是否 ST」取阈值（§6 一份实现）。
+ * @param {string} board 'main' | 'growth' | 'star'
+ * @param {string} [code] 6 位代码（用来区分沪深；深市 = 0 开头）
+ * @param {string} [name] 票名（用来判 ST）
+ */
+function thresholdsForStock(board, code, name) {
+  const th = thresholdsForBoard(board);
+  if (!th) return null;
+  // 深市 ST/*ST 三日阈值 ±12%（沪市未核实 ⇒ 不动）
+  if (isStName(name) && /^0/.test(String(code || '').trim())) return DEV_THRESHOLDS_SZ_ST;
+  return th;
+}
+
+/** 「接近」系数：dev10 ≥ 90 / dev30 ≥ 180 就进预警带（= 官方红线的 90%） */
+const DEV_NEAR_RATIO = 0.9;
+/** 「留意」系数：dev10 ≥ 70 / dev30 ≥ 140（只用于榜单单行提示，不吓人） */
+const DEV_WATCH_RATIO = 0.7;
+
+/** 档位（严重度递增）。⛔ 顺序是判据的一部分，别调换。 */
+const DEV_STAGE_UNKNOWN = 'unknown';
+const DEV_STAGE_OK = 'ok';
+const DEV_STAGE_WATCH = 'watch';
+const DEV_STAGE_NEAR = 'near';
+const DEV_STAGE_SEVERE = 'severe';
+
+const _STAGE_RANK = {
+  [DEV_STAGE_UNKNOWN]: 0,
+  [DEV_STAGE_OK]: 1,
+  [DEV_STAGE_WATCH]: 2,
+  [DEV_STAGE_NEAR]: 3,
+  [DEV_STAGE_SEVERE]: 4
+};
+
+/**
+ * 【纯函数】6 位代码 → 官方「对应指数」。
+ * @param {string} code '600825' / '002242' / '301313' / '688137'
+ * @returns {{code:string, name:string, board:string}|null} 北交所 / 非法代码 ⇒ null（§40 不猜）
+ */
+function pickBaseIndexForCode(code) {
+  const c = String(code || '').trim();
+  if (!/^\d{6}$/.test(c)) return null;
+  if (/^68/.test(c)) return DEV_INDEX.star;      // 688/689 科创板
+  if (/^30/.test(c)) return DEV_INDEX.growth;    // 300/301 创业板
+  if (/^6/.test(c)) return DEV_INDEX.shMain;     // 60x 沪主板
+  if (/^0/.test(c)) return DEV_INDEX.szMain;     // 000/001/002/003 深主板
+  return null;                                    // 43/83/87/88/92 北交所 ⇒ 官方口径不同
+}
+
+/** 板块 key → 阈值；板块判不出 ⇒ null（§10） */
+function thresholdsForBoard(board) {
+  const b = String(board || '').trim();
+  return DEV_THRESHOLDS[b] || null;
+}
+
+// ────────────────────────────────────────────────────────────────────────────────
+// ②-b 竞价口径 / 收盘口径（时点判据，纯函数 —— ⛔ 别把这段散落在 composable 里）
+// ────────────────────────────────────────────────────────────────────────────────
+/**
+ * 收盘判定线（北京时区）。过了这条线，当天就应该用【收盘口径】重算。
+ * 与 `jiwang-close-write.js#JW_CLOSE_HHMM` 同一口径（15:05 是给记忘留的抓取余量，这里只判口径）。
+ */
+const DEV_CLOSE_HHMM = '15:00';
+
+/**
+ * 【纯函数】这一屏该用哪个口径。
+ *
+ * 🔴🔴 [DEV-BASIS 2026-11-24 用户原话第一轮]「我要求的是在竞价时间就可以知道它的偏离值看是否触发，
+ *   所以用竞价口径，等到收盘，再覆盖下，再计算，这是原来我一直要求的。」
+ * 🔴🔴 [DEV-BASIS-DEFAULT 2026-11-24 第二轮用户当场纠正]
+ *   「我说默认打开时是竞价口径，现在怎么又是收盘口径，竞价口径要点一次才是变成竞价口径？
+ *     我的意思是不用点竞价口径，默认是竞价口径，点开后才变成收盘口径。
+ *     你应该把竞价口径 toggle 变成收盘口径，我想看收盘口径时点开就可以看了。」
+ *   ⇒ **交易时间内的默认口径永远是 auction**，哪怕 9:25 竞价涨幅还没落库（那时面板显示「—」
+ *     + 文案「竞价涨幅 09:25 抓取中，到货自动出数」，而不是退回昨天的收盘数）。
+ *     「没数据」不许被翻译成「换个口径」—— 那是两种完全不同的语义（§10）。
+ *
+ * 判据（顺序即优先级，⛔ 别调换）：
+ *   ① 不是今天（复盘历史日）⇒ close —— 历史日永远收盘腿（§11 稳定复盘）
+ *   ② 今天的收盘腿已经入库 ⇒ close —— **收盘覆盖**：哪怕还在 15:00 前后，只要有真收盘涨幅就用它
+ *   ③ 已过 15:00 但收盘腿还没入库（16:00 才写）⇒ close（此时窗口自然停在上一交易日，靠文案交代）
+ *   ④ 其余（今天且 15:00 前）⇒ auction —— **默认口径，不看数据到没到**
+ *      ⚠️ 数据没到 ⇒ `deviationBasisNote` 会如实写「09:25 抓取中」，并且 `[DEV-AUC-WAIT]`
+ *         每 12 秒重读一次，到货当片切成真竞价口径。
+ *
+ * @param {{date:string, today:string, hhmm:string,
+ *          auctionReady?:boolean, closeLegReady?:boolean}} o
+ * @returns {'auction'|'close'}
+ */
+function deviationBasisFor(o) {
+  const x = o || {};
+  const date = String(x.date || '').slice(0, 10);
+  const today = String(x.today || '').slice(0, 10);
+  if (!date || !today || date !== today) return 'close';
+  if (x.closeLegReady === true) return 'close';
+  if (String(x.hhmm || '') >= DEV_CLOSE_HHMM) return 'close';
+  return 'auction';                      // ★ [DEV-BASIS-DEFAULT] 交易时间内默认就是竞价口径
+}
+
+/**
+ * 【纯函数】口径说明句（面板 `meta.warnText` / 悬停用）。
+ * §10：口径与事实不符是最坏的一种错 —— 所以这里必须如实写「现在算到哪一天 / 数据到没到」。
+ *
+ * @param {{basis:string, asOf:string, today:string, hhmm:string,
+ *          auctionReady?:boolean, closeLegReady?:boolean}} o
+ * @returns {string} 无需提示 ⇒ ''
+ */
+function deviationBasisNote(o) {
+  const x = o || {};
+  const asOf = String(x.asOf || '').slice(0, 10);
+  const today = String(x.today || '').slice(0, 10);
+  if (x.basis === 'auction') {
+    // ★ [DEV-BASIS-DEFAULT] 默认口径 = 竞价；但「数据还没到」必须说清楚，⛔ 不许含糊成「就是竞价数」
+    if (x.auctionReady !== true) {
+      return '竞价口径（默认）：今日 9:25 竞价涨幅还没落库（09:25 抓取中）⇒ 这一屏暂时是「—」，' +
+        '到货自动出数（不是「没有异动」）；收盘后自动改为收盘口径。';
+    }
+    return '竞价口径（默认）：今日个股用 9:25 竞价涨幅、对应指数按不动计；收盘后自动改为收盘口径。';
+  }
+  if (!asOf || !today || asOf !== today) return '';
+  if (x.closeLegReady === true) return '收盘口径：今日收盘腿已入库，已按收盘涨幅重算。';
+  if (String(x.hhmm || '') >= DEV_CLOSE_HHMM) {
+    return '⚠️ 今日收盘腿尚未入库（16:00 后生成）⇒ 当前显示的是【截至上一交易日收盘】的偏离值，稍后自动刷新。';
+  }
+  return '';
+}
+
+// ────────────────────────────────────────────────────────────────────────────────
+// ③ 官方公式本体
+// ────────────────────────────────────────────────────────────────────────────────
+/** 腿数组 → Map<date, number|null>（pct 用 numOfText 解析，兼容 '+3.21' 这种 DB 文本） */
+function _legMap(legs) {
+  const m = new Map();
+  (legs || []).forEach(function (x) {
+    if (!x || !x.date) return;
+    const d = String(x.date).slice(0, 10);
+    const v = numOfText(x.pct);
+    m.set(d, (v === null ? null : v));
+  });
+  return m;
+}
+
+/**
+ * 【内部纯函数 · 窗口核心】在【已建好、已按 asOf 过滤并排序】的日期表上取一段窗口。
+ *
+ * ⛔ 这是 `cumulativeDeviation` 的唯一实现体。抽出来只为让 [ABN-TRIGGER] 的逐日复算
+ *    不必每天重建两次 `_legMap`（O(N) → O(窗口)），**语义与原来逐字一致**。
+ *
+ * @param {Map<string, number|null>} s 个股腿 Map
+ * @param {Map<string, number|null>} ix 指数腿 Map
+ * @param {number} k 窗口交易日数
+ * @param {string[]} dates 已排序、已按 asOf 过滤的指数交易日数组
+ * @param {number} endIdx 窗口末日在该数组中的下标
+ */
+function _deviationCore(s, ix, k, dates, endIdx) {
+  if (!(k > 0)) return null;
+  if (!ix || ix.size === 0) return null;
+  const end = (endIdx === undefined || endIdx === null) ? dates.length - 1 : endIdx;
+  if (!(end >= 0) || end + 1 < k) return null;          // 指数腿不够一整个窗口
+  const win = dates.slice(end + 1 - k, end + 1);
+  const lastDate = win[win.length - 1];
+  if (!s.has(lastDate) || s.get(lastDate) === null) return null;  // 末腿没有 ⇒ 这个窗口判不了
+
+  let cs = 1;
+  let ci = 1;
+  let missing = 0;
+  for (let i = 0; i < win.length; i++) {
+    const d = win[i];
+    const iv = ix.get(d);
+    if (iv === null || iv === undefined) return null;   // 指数缺腿 ⇒ 判不出（⛔ 不补 0）
+    let sv = s.has(d) ? s.get(d) : null;
+    if (sv === null) { missing++; sv = 0; }            // 个股缺腿 = 当日无成交（停牌）⇒ 按 0，但记账
+    cs *= 1 + sv / 100;
+    ci *= 1 + iv / 100;
+  }
+  const dev = (cs - ci) * 100;
+  if (!isFinite(dev)) return null;
+  return {
+    dev: dev,
+    stockChain: (cs - 1) * 100,
+    indexChain: (ci - 1) * 100,
+    from: win[0],
+    to: lastDate,
+    missingLegs: missing
+  };
+}
+
+/**
+ * 【纯函数 · 官方公式】连续 n 个交易日的收盘价格涨跌幅偏离值累计值（单位 = %）。
+ *
+ * ★★ 这是整个模块的心脏，⛔ 三个要害一个都不能省：
+ *   ① 复利连乘（区间累计涨跌幅之差），不是逐日偏离相加；
+ *   ② 窗口 = 指数日历的最后 n 个交易日（指数不停牌，它才是交易日历的权威）；
+ *      「期初前收盘」= 这 n 根腿之前那一根 ⇒ 正好等价于 ∏(1+pct) 而不是 ∏ 从第 1 根起；
+ *   ③ 个股与指数【同一天对齐】扣减。
+ *
+ * @param {Array<{date:string,pct:number|string}>} stockLegs 升序逐日涨幅腿
+ * @param {Array<{date:string,pct:number|string}>} indexLegs 升序逐日涨幅腿（对应指数）
+ * @param {number} n 窗口交易日数（3 / 10 / 30）
+ * @param {string} [asOf] 窗口末日（'YYYY-MM-DD'）。缺省 = 指数腿最后一天。
+ *        ★ 复盘某个历史交易日时必须显式传 —— 否则永远算「最新那天」，历史回测全错。
+ * @returns {{dev:number, stockChain:number, indexChain:number,
+ *            from:string, to:string, missingLegs:number}|null}
+ *          dev = 偏离值（%）；stockChain/indexChain = 同期区间涨幅（%）。
+ *          判不出 ⇒ null（⛔ 不补 0、不换指数）。
+ */
+function cumulativeDeviation(stockLegs, indexLegs, n, asOf) {
+  const k = Math.floor(Number(n));
+  if (!(k > 0)) return null;
+  const s = _legMap(stockLegs);
+  const ix = _legMap(indexLegs);
+  if (ix.size === 0) return null;                       // 指数一股都没有 ⇒ 判不出
+  const cutoff = asOf ? String(asOf).slice(0, 10) : '';
+  let dates = Array.from(ix.keys()).sort();
+  if (cutoff) dates = dates.filter(function (d) { return d <= cutoff; });
+  if (dates.length < k) return null;                    // 指数腿不够一整个窗口
+  return _deviationCore(s, ix, k, dates, dates.length - 1);
+}
+
+/**
+ * 【纯函数】指数不动假设下，个股还要涨多少（%）才能把偏离值顶到 thr。
+ *
+ * 推导：(1+S)(1+r) / (1+I) = 1 + thr/100  ⇒  r = (1 + I + thr/100) / (1 + S) − 1
+ *   其中 S = 个股区间涨幅（小数）、I = 指数区间涨幅（小数）、thr = 偏离阈值（百分点）。
+ *   ★ 用户 11-13 那句「九阳股份 30 日偏离 199.9 ⇒ 周一只要不跌就构成严重异常波动」，
+ *     就是这条公式在 thr=200 时算出 r ≈ +0.05% 的结果。
+ *
+ * @param {number|null} stockChain 个股区间涨幅（%）
+ * @param {number|null} indexChain 指数区间涨幅（%）
+ * @param {number|null} thr 偏离阈值（百分点，如 100 / 200）
+ * @returns {number|null} 还需涨幅（%）；已越线 ⇒ ≤ 0；判不出 ⇒ null
+ */
+function needGainToThreshold(stockChain, indexChain, thr) {
+  const S = numOfText(stockChain);
+  const I = numOfText(indexChain);
+  const T = numOfText(thr);
+  if (S === null || I === null || T === null) return null;
+  const base = 1 + S / 100;
+  if (!(base > 0)) return null;                          // 个股区间跌幅 ≥ 100% ⇒ 数据异常，判不出
+  const g = (1 + I / 100 + T / 100) / base - 1;
+  if (!isFinite(g)) return null;
+  return g * 100;
+}
+
+// ────────────────────────────────────────────────────────────────────────────────
+// ④ 分级
+// ────────────────────────────────────────────────────────────────────────────────
+function _pickStage(hits) {
+  let st = DEV_STAGE_OK;
+  hits.forEach(function (h) {
+    if (_STAGE_RANK[h.stage] > _STAGE_RANK[st]) st = h.stage;
+  });
+  return st;
+}
+
+/** 单条判据 → { code, label, thr, value, over, stage } */
+function _hit(code, label, thr, value, stageWhenOver) {
+  const v = numOfText(value);
+  const t = numOfText(thr);
+  if (v === null || t === null) return null;
+  const over = t >= 0 ? v >= t : v <= t;                 // 负阈值（−50/−70）方向相反
+  return { code: code, label: label, thr: t, value: v, over: over, stage: over ? stageWhenOver : '' };
+}
+
+/**
+ * 【纯函数】把三档偏离值判成一个档位 + 一串命中项。
+ *
+ * 🔴 [DEV-NEG-WARN 2026-11-24] 用户要求「竞价时就知道会不会触发」之后复核出的缺陷：
+ *   预警带（near / watch）原来只判【正向】（`d10 >= thr*0.9`）⇒ 一只 30 日跌 60.2%
+ *   （距 −70% 只差 9.8 点）会被判成「正常」，而官方负向红线跟正向一样是要公告的。
+ *   ⇒ 现在两个方向都判：正向比 dev10/dev30，负向比 neg10/neg30（−50 / −70）。
+ *
+ * @param {{board:string, code?:string, name?:string,
+ *          dev3?:number|null, dev10?:number|null, dev30?:number|null}} o
+ * @returns {{stage:string, stageText:string, hits:Array, hasSevere10:boolean, hasSevere30:boolean}}
+ */
+function classifyDeviation(o) {
+  const x = o || {};
+  const th = thresholdsForStock(x.board, x.code, x.name);
+  const d3 = numOfText(x.dev3);
+  const d10 = numOfText(x.dev10);
+  const d30 = numOfText(x.dev30);
+  if (!th || (d3 === null && d10 === null && d30 === null)) {
+    return {
+      stage: DEV_STAGE_UNKNOWN, stageText: '偏离值判不出', hits: [],
+      hasSevere10: false, hasSevere30: false
+    };
+  }
+  const hits = [];
+  const push = function (h) { if (h) hits.push(h); };
+  // 严重异动②：连续 10 日偏离 ≥ +100% / ≤ −50%
+  push(_hit('D10', '10日偏离', th.dev10, d10, DEV_STAGE_SEVERE));
+  push(_hit('N10', '10日偏离（跌）', th.neg10, d10, DEV_STAGE_SEVERE));
+  // 严重异动③：连续 30 日偏离 ≥ +200% / ≤ −70%
+  push(_hit('D30', '30日偏离', th.dev30, d30, DEV_STAGE_SEVERE));
+  push(_hit('N30', '30日偏离（跌）', th.neg30, d30, DEV_STAGE_SEVERE));
+  // 异常波动：连续 3 日偏离 ≥ ±dev3（ST 深市 ±12%，见 thresholdsForStock）
+  push(_hit('D3', '3日偏离', th.dev3, d3, DEV_STAGE_WATCH));
+  push(_hit('N3', '3日偏离（跌）', -th.dev3, d3, DEV_STAGE_WATCH));
+
+  // 预警带：没越线但已经很近 ⇒ near（必须在 over 之后判，否则 199.9 会被判 near）
+  const hitCodes = new Set(hits.filter(function (h) { return h.over; }).map(function (h) { return h.code; }));
+  let stage = _pickStage(hits);
+  if (stage !== DEV_STAGE_SEVERE) {
+    // ★ [DEV-NEG-WARN] 两个方向都判：正向比 dev10/dev30，负向比 neg10/neg30
+    const near10 = d10 !== null &&
+      (d10 >= th.dev10 * DEV_NEAR_RATIO || d10 <= th.neg10 * DEV_NEAR_RATIO) &&
+      !hitCodes.has('D10') && !hitCodes.has('N10');
+    const near30 = d30 !== null &&
+      (d30 >= th.dev30 * DEV_NEAR_RATIO || d30 <= th.neg30 * DEV_NEAR_RATIO) &&
+      !hitCodes.has('D30') && !hitCodes.has('N30');
+    if (near10 || near30) stage = DEV_STAGE_NEAR;
+    else if (stage !== DEV_STAGE_WATCH) {
+      const watch10 = d10 !== null &&
+        (d10 >= th.dev10 * DEV_WATCH_RATIO || d10 <= th.neg10 * DEV_WATCH_RATIO);
+      const watch30 = d30 !== null &&
+        (d30 >= th.dev30 * DEV_WATCH_RATIO || d30 <= th.neg30 * DEV_WATCH_RATIO);
+      if (watch10 || watch30) stage = DEV_STAGE_WATCH;
+    }
+  }
+
+  const hasSevere10 = hitCodes.has('D10') || hitCodes.has('N10');
+  const hasSevere30 = hitCodes.has('D30') || hitCodes.has('N30');
+  return {
+    stage: stage,
+    stageText: STAGE_TEXT[stage] || '',
+    hits: hits.filter(function (h) { return h.over; }),
+    hasSevere10: hasSevere10,
+    hasSevere30: hasSevere30
+  };
+}
+
+// ────────────────────────────────────────────────────────────────────────────────
+// ④-b [ABN-TRIGGER 2026-11-15 用户口径] 严重异常波动的「第几次触发」
+// ────────────────────────────────────────────────────────────────────────────────
+// 用户原话：「你在官方偏离值那里（原版）给已达到交易所严重异常波动标准的股票，打上标签，
+//   首次触发，二次触发，三次触发等字样，这样我就知道它是第几次，这样我好采取不同策略」
+//
+// ── 口径（必须写清楚，因为它不是交易所原文里的一个字段）─────────────────────────
+//   · 「触发日」= 该交易日【收盘后】这只票的 10 日偏离或 30 日偏离任一向越线
+//     （10 日 ≥ +100% 或 ≤ −50%；30 日 ≥ +200% 或 ≤ −70%；板块阈值见 DEV_THRESHOLDS）；
+//   · 「第 N 次」= asOf 当天是连续第几个触发日 ⇒ **逐日递增，不是按事件合并**。
+//     🔴🔴 [ABN-TRIGGER-2 2026-11-16 用户当场纠正] 旧实现把「连续的触发日合并成一次」，
+//        于是 10-08 / 10-09 / 10-12（新华传媒连续 3 天越线）**三天全印「首次触发」**。
+//        用户原话：「10月8日新华传媒显示首次触发，10月9日显示也是首次触发，明显不对
+//        你的代码有问题……要精准啊，不要瞎改」。
+//        ⇒ 「第几次」只能有一个读法：第几个触发日。10-08 首次 / 10-09 二次 / 10-12 三次。
+//   · 断开条件：某一天**明确判出「未触发」**才归零（下次再从「首次」起）。
+//     判不出 ≠ 未触发 ⇒ streak 保持不变（§10：不能证明它回落了）。
+//   · 同时保留「累计几次独立触发」（断开计一次）：这是「被监管过几次」的信息，
+//     进 title，⛔ 不上主标签（主标签一个数字就够，两个数字用户会看错）。
+//   ⚠️ 官方原文：「异常/严重异常波动指标自交易所公布的次一交易日或复牌之日起重新计算」
+//      ⇒ 交易所公布后窗口会重算，所以本函数的序号是【本项目复算值】，可能比官方更细。
+//        这句话必须进 title，⛔ 不许让用户以为这是官方公布的次数。
+//
+// ── §10 红线 ────────────────────────────────────────────────────────────────────
+//   · 指数腿 / 个股腿不足 ⇒ ok=false + reason，⛔ 绝不返回「首次」（那是最危险的假结论）；
+//   · 某一天窗口算不出 ⇒ 跳过并计入 gapDays，**streak 与事件都保持不变**
+//     （不能证明它回落了），但要在 title 里如实写出「有 N 天判不出」；
+//   · asOf 当天判不出 / 未触发 ⇒ ordinal=0 ⇒ 不显示标签（⛔ 不拿上一次的序号冒充这次）。
+
+/** 回看多少个交易日（更早的触发对「这次是第几次」没有意义，且指数腿未必覆盖） */
+const ABN_TRIGGER_LOOKBACK_DAYS = 60;
+
+const _ORDINAL_CN = ['', '首次', '二次', '三次', '四次', '五次', '六次', '七次', '八次', '九次', '十次'];
+
+/**
+ * 【纯函数】触发序号 → 中文标签。
+ *   1 ⇒ '首次触发'，2 ⇒ '二次触发'，…，10 ⇒ '十次触发'，11+ ⇒ '第 11 次触发'
+ *   非法 / 0 ⇒ ''（视图据此不渲染，⛔ 不写占位）
+ */
+function severeOrdinalText(n) {
+  const k = Math.floor(Number(n));
+  if (!(k > 0)) return '';
+  const cn = (k <= 10) ? _ORDINAL_CN[k] : ('第 ' + k + ' 次');
+  return cn + '触发';
+}
+
+/**
+ * 【纯函数】统计「严重异常波动」的触发序号（逐日复算 + 连续天数）。
+ *
+ * @param {object} o
+ * @param {string} o.code 6 位代码（决定板块阈值与对应指数，⛔ 不猜）
+ * @param {Array<{date:string,pct:number|string}>} o.stockLegs 个股升序逐日腿
+ *        ⚠️ 竞价时点调用方已把 asOf 那根换成竞价涨幅（`buildDeviationMap` 的 todayPctOf），
+ *           本函数直接用 —— 这样「面板显示今天已触发」与「今天是第几次」不会互相打架。
+ * @param {Array<{date:string,pct:number|string}>} o.indexLegs 对应指数升序逐日腿
+ * @param {string} o.asOf 截至哪一天（含）
+ * @param {number} [o.maxLookback] 最多回看多少个交易日（默认 ABN_TRIGGER_LOOKBACK_DAYS）
+ * @returns {{ok:boolean, reason:string, count:number, ordinal:number,
+ *            text:string, tone:string, events:Array, judgedDays:number, gapDays:number,
+ *            from:string, to:string, lookback:number, title:string}}
+ *          ok=false ⇒ 判不出（⛔ 不返回「首次」）；
+ *          ordinal = asOf 当天是**连续第几个触发日**（1 = 首次），未触发/判不出 ⇒ 0；
+ *          count  = 窗口内**独立触发次数**（断开计一次，只进 title，⛔ 不上主标签）。
+ */
+function countSevereTriggers(o) {
+  const x = o || {};
+  const blank = function (reason) {
+    return {
+      ok: false, reason: reason || '',
+      count: 0, ordinal: 0, text: '', tone: '',
+      events: [], judgedDays: 0, gapDays: 0,
+      from: '', to: '', lookback: 0, title: reason || ''
+    };
+  };
+  const idx = pickBaseIndexForCode(x.code);
+  if (!idx) return blank('北交所 / 代码不全 ⇒ 官方这套口径不适用，不计数');
+  const th = thresholdsForStock(idx.board, x.code, x.name);
+  if (!th) return blank('板块判不出 ⇒ 不计数');
+
+  const sMap = _legMap(x.stockLegs);
+  const ixMap = _legMap(x.indexLegs);
+  if (ixMap.size === 0) return blank('对应指数腿未就绪 ⇒ 判不出第几次（不是「首次」）');
+  if (sMap.size === 0) return blank('个股逐日腿未就绪 ⇒ 判不出第几次（不是「首次」）');
+
+  const asOf = String(x.asOf || '').slice(0, 10);
+  const allDates = Array.from(ixMap.keys()).sort().filter(function (d) {
+    return !asOf || d <= asOf;
+  });
+  if (allDates.length === 0) return blank('截至 ' + (asOf || '该日') + ' 没有任何指数腿 ⇒ 判不出');
+
+  const capRaw = Math.floor(Number(x.maxLookback));
+  const cap = (isFinite(capRaw) && capRaw > 0) ? capRaw : ABN_TRIGGER_LOOKBACK_DAYS;
+  const startIdx = Math.max(0, allDates.length - cap);
+
+  const events = [];       // 独立事件（断开计一次），只用于 title
+  let cur = null;
+  let streak = 0;          // ★ 连续触发天数 = 本次事件内的第 N 天 ⇒ 主标签就用它
+  let judged = 0;
+  let gap = 0;
+  let asOfStreak = 0;      // asOf【当天自己】是触发日时的 streak，否则 0
+
+  for (let i = startIdx; i < allDates.length; i++) {
+    const d = allDates[i];
+    const isLast = (i === allDates.length - 1);
+    const d10 = _deviationCore(sMap, ixMap, 10, allDates, i);
+    const d30 = _deviationCore(sMap, ixMap, 30, allDates, i);
+    const v10 = d10 ? d10.dev : null;
+    const v30 = d30 ? d30.dev : null;
+    if (v10 === null && v30 === null) {
+      // §10：判不出 ≠ 未触发（不能证明它回落了）⇒ streak 与事件都【保持不变】；
+      //     但 asOf 当天判不出 ⇒ 不许拿上一次的序号冒充（§10 红线）
+      gap++;
+      if (isLast) asOfStreak = 0;
+      continue;
+    }
+    judged++;
+    const severe = (v10 !== null && (v10 >= th.dev10 || v10 <= th.neg10)) ||
+      (v30 !== null && (v30 >= th.dev30 || v30 <= th.neg30));
+    if (severe) {
+      streak++;                       // ★ 逐日递增：10-08=1、10-09=2、10-12=3
+      if (!cur) {
+        cur = { start: d, end: d, days: 1, peakDev10: v10, peakDev30: v30 };
+        events.push(cur);
+      } else {
+        cur.end = d;
+        cur.days++;
+        if (v10 !== null && (cur.peakDev10 === null || v10 > cur.peakDev10)) cur.peakDev10 = v10;
+        if (v30 !== null && (cur.peakDev30 === null || v30 > cur.peakDev30)) cur.peakDev30 = v30;
+      }
+      if (isLast) asOfStreak = streak;
+    } else {
+      streak = 0;                     // 明确判出「未触发」⇒ 归零，下次再从「首次」起
+      cur = null;
+      if (isLast) asOfStreak = 0;
+    }
+  }
+
+  if (judged === 0) {
+    return blank('指数腿不足一个完整窗口（10 日 / 30 日）⇒ 一天都判不出，不计数');
+  }
+
+  const lastDate = allDates[allDates.length - 1];
+  // 🔴 asOf 必须【自己就是触发日】才算「本次是第几次」：
+  //    · asOf 与最后一天不是同一天（当天没有指数腿）⇒ 0；
+  //    · 当天判不出 / 未触发 ⇒ asOfStreak 已被置 0（⛔ 不沿用上一次的序号）
+  const ordinal = (asOf && asOf === lastDate) ? asOfStreak : 0;
+  const tone = ordinal === 0 ? '' : (ordinal === 1 ? 'first' : 'repeat');
+  const from = allDates[startIdx];
+  const lookback = allDates.length - startIdx;
+
+  const fmt = function (v) {
+    if (v === null || v === undefined) return '—';
+    return (v >= 0 ? '+' : '') + Number(v).toFixed(1) + '%';
+  };
+  const parts = [];
+  parts.push('「第几次触发」口径（本项目复算，⛔ 不是交易所公布的官方计数）：对近 ' + lookback +
+    ' 个交易日【逐日复算】10 日 / 30 日偏离值，任一向越线（10 日 ≥ +' + th.dev10 + '% 或 ≤ ' +
+    th.neg10 + '%；30 日 ≥ +' + th.dev30 + '% 或 ≤ ' + th.neg30 + '%）即算「当日触发」；' +
+    '序号 = 这是连续第几个触发日（逐日递增），某天明确判出「未触发」才归零。');
+  parts.push('官方原文：「异常/严重异常波动指标自交易所公布的次一交易日或复牌之日起重新计算」' +
+    '⇒ 交易所公布后窗口会重算，所以这里的序号可能比官方实际公布次数更细。');
+  // ★ [DEV-TIMES10 2026-11-24] 官方第①条判据（10 日内 4 次同向异动）本模块没算 —— 如实交代，
+  //   ⛔ 别让用户以为「序号是 0」就等于「官方不会认定严重异动」。
+  parts.push('⚠️ 官方判据①（连续 10 个交易日内 4 次同向异常波动，创业板/科创板 3 次）本面板未接入，' +
+    '这里只按判据②③（10 日 / 30 日偏离）复算。');
+  if (ordinal > 0) {
+    parts.push('本次：连续第 ' + ordinal + ' 个触发日。');
+  }
+  if (events.length) {
+    parts.push('近 ' + lookback + ' 个交易日内共 ' + events.length + ' 次独立触发（断开计一次）：' +
+      events.map(function (e, i) {
+        return '第 ' + (i + 1) + ' 段 ' + e.start + '~' + e.end + '（' + e.days + ' 个触发日，峰值 10 日 ' +
+          fmt(e.peakDev10) + ' / 30 日 ' + fmt(e.peakDev30) + '）';
+      }).join('；'));
+  } else {
+    parts.push('近 ' + judged + ' 个可判定交易日里【一次都没有】触发。');
+  }
+  if (gap > 0) {
+    parts.push('⚠️ 其中 ' + gap + ' 个交易日因腿不足判不出（已跳过，⛔ 未当成「未触发」，' +
+      '也不打断连续计数）');
+  }
+  parts.push('可判定 ' + judged + ' 天（指数腿覆盖 ' + from + ' → ' + lastDate + '）；对应指数 ' +
+    idx.name + '（' + idx.code + '）');
+
+  return {
+    ok: true, reason: '',
+    count: events.length,
+    ordinal: ordinal,
+    text: severeOrdinalText(ordinal),
+    tone: tone,
+    events: events,
+    judgedDays: judged,
+    gapDays: gap,
+    from: from,
+    to: lastDate,
+    lookback: lookback,
+    title: parts.join(' ')
+  };
+}
+
+/** 档位中文（§21：文案在 Logic 层拼好，模板零计算） */
+const STAGE_TEXT = {
+  [DEV_STAGE_UNKNOWN]: '偏离值判不出',
+  [DEV_STAGE_OK]: '正常',
+  [DEV_STAGE_WATCH]: '偏离放大（留意）',
+  [DEV_STAGE_NEAR]: '逼近交易所偏离红线',
+  [DEV_STAGE_SEVERE]: '已达交易所严重异常波动标准'
+};
+
+/** 档位 → 色调标记（模板只读这个字符串，⛔ 不在模板里判数字） */
+const STAGE_TONE = {
+  [DEV_STAGE_UNKNOWN]: 'muted',
+  [DEV_STAGE_OK]: 'normal',
+  [DEV_STAGE_WATCH]: 'watch',
+  [DEV_STAGE_NEAR]: 'near',
+  [DEV_STAGE_SEVERE]: 'severe'
+};
+
+// ────────────────────────────────────────────────────────────────────────────────
+// ⑤ 上屏文案
+// ────────────────────────────────────────────────────────────────────────────────
+/** 偏离值 → 文本：'+72.7%' / '—'（⛔ 判不出就写 —，不写 0.0%） */
+function devText(v) {
+  const n = numOfText(v);
+  if (n === null) return '—';
+  return (n >= 0 ? '+' : '') + n.toFixed(1) + '%';
+}
+
+/** 还需涨幅 → 文本：'还需 +16%' / '已越线' / '—' */
+function needText(n) {
+  const v = numOfText(n);
+  if (v === null) return '—';
+  if (v <= 0) return '已越线';
+  return '还需 +' + (v >= 10 ? Math.round(v) : v.toFixed(1)) + '%';
+}
+
+/**
+ * 【纯函数】把「今天是竞价口径」这件事落成一根真实的指数腿（pct = 0）。
+ *
+ * 🔴🔴 [DEV-AUC-WIN 2026-11-24 用户原话]「我要求的是在竞价时间就可以知道它的偏离值看是否触发，
+ *   所以用竞价口径，等到收盘，再覆盖下，再计算，这是原来我一直要求的。」
+ *
+ *   旧实现的死结：窗口锚在**指数腿**上，而指数没有集合竞价价 ⇒ 库里/接口里都没有「今天」那根腿
+ *   ⇒ `cumulativeDeviation` 的窗口静默前移一天 ⇒ `todayPctOf` 注入的今日竞价涨幅落在窗口**外面**，
+ *   被直接丢弃。表现为：9:25 显示的数与昨晚收盘一模一样，而文案却写「截至今日 9:25 竞价」。
+ *   ⇒ 竞价口径下显式补一根 `{date: asOf, pct: 0}`（= 指数不动），窗口才真正含今天。
+ *
+ * ⚠️ `force=true`（竞价口径专用）时，即使 asOf 那天已有指数腿也**覆盖成 0** ——
+ *    因为「9:25 那一刻」指数根本还没有价格，拿收盘/盘中涨幅去算就不是竞价口径了。
+ *    ⛔ 只动 asOf 那一天，别的日期一律不碰（给历史日补 0 = 编造）。
+ * @param {Array} indexLegs 指数逐日腿
+ * @param {string} asOf 窗口末日
+ * @param {number|string} [pct=0] 指数当日的假定涨幅（竞价时点 = 0）
+ * @param {boolean} [force=false] 已存在也覆盖
+ * @returns {Array} 新数组（不修改入参，§11）
+ */
+function withIndexFlatLeg(indexLegs, asOf, pct, force) {
+  const d = String(asOf || '').slice(0, 10);
+  const src = Array.isArray(indexLegs) ? indexLegs : [];
+  if (!d) return src.slice();
+  const v = numOfText(pct);
+  const flat = (v === null ? 0 : v);
+  const has = src.some(function (x) { return x && String(x.date).slice(0, 10) === d; });
+  if (has && force !== true) return src.slice();
+  const a = src.filter(function (x) { return !(x && String(x.date).slice(0, 10) === d); });
+  a.push({ date: d, pct: flat });
+  a.sort(function (p, q) { return p.date < q.date ? -1 : (p.date > q.date ? 1 : 0); });
+  return a;
+}
+
+/**
+ * 【纯函数】偏离值 → 一行可渲染的事实（买点行徽标 / 榜单行 / 说明区共用同一份）。
+ *
+ * @param {object} o
+ * @param {string} o.code 6 位代码
+ * @param {string} [o.name] 票名（只用来判 ST：深市 ST/*ST 三日阈值 ±12%）
+ * @param {Array}  o.stockLegs 升序逐日腿 [{date,pct}]
+ * @param {Array}  o.indexLegs 对应指数升序逐日腿
+ * @param {'close'|'auction'} [o.basis='close'] 末腿口径（只用于文案，⛔ 不参与计算）
+ * @param {string} [o.asOf] 窗口末日（复盘历史日必须传，见 cumulativeDeviation）
+ * @param {boolean} [o.indexTodayFlat=false] 竞价口径：指数缺 asOf 腿时补一根 pct=0（见 withIndexFlatLeg）
+ * @returns {object} 形状见返回值；判不出 ⇒ { ok:false, ... } 且 dev10/dev30 全 null（§10）
+ */
+function computeDeviation(o) {
+  const x = o || {};
+  const code = String(x.code || '').trim();
+  const idx = pickBaseIndexForCode(code);
+  // ⚠️ 必须是【函数】而不是共享常量对象：`hits: []` 是引用，共享会被下游 push 污染（跨股票串味）。
+  const makeEmpty = function () { return {
+    ok: false,
+    code: code,
+    board: idx ? idx.board : '',
+    indexCode: idx ? idx.code : '',
+    indexName: idx ? idx.name : '',
+    basis: x.basis || 'close',
+    dev3: null, dev10: null, dev30: null,
+    stockChain3: null, stockChain10: null, stockChain30: null,
+    indexChain3: null, indexChain10: null, indexChain30: null,
+    thr3: null, thr10: null, thr30: null, thr10Neg: null, thr30Neg: null,
+    gap10: null, gap30: null,
+    need10: null, need30: null,
+    stage: DEV_STAGE_UNKNOWN,
+    stageText: STAGE_TEXT[DEV_STAGE_UNKNOWN],
+    tone: STAGE_TONE[DEV_STAGE_UNKNOWN],
+    hits: [],
+    missingLegs: 0,
+    badge: '',
+    gapText: '',
+    gapShort: '',
+    calcText: '',
+    needValueText: '',
+    needDir: '涨',
+    needAlert: false,
+    indexBeta: null,
+    indexMoveText: '',
+    // ★ [ABN-TRIGGER 2026-11-15 用户口径] 「严重异常波动第几次触发」——
+    //   缺省全空 / 0（⛔ 绝不写「首次」占位：那是最危险的假结论，§10）。
+    trigger: null,
+    triggerText: '',
+    triggerTone: '',
+    triggerTitle: '',
+    triggerCount: 0,
+    triggerOrdinal: 0,
+    line: ''
+  }; };
+  if (!idx) return makeEmpty();                          // 北交所 / 代码缺失 ⇒ 判不出
+
+  const th = thresholdsForStock(idx.board, code, x.name);
+  const asOf = x.asOf || '';
+  // ★ [DEV-AUC-WIN] 竞价口径：对应指数「当日那一根」强制按 0（9:25 指数还没有价格）
+  const iLegs = x.indexTodayFlat === true ? withIndexFlatLeg(x.indexLegs, asOf, 0, true) : x.indexLegs;
+  const d3 = cumulativeDeviation(x.stockLegs, iLegs, 3, asOf);
+  const d10 = cumulativeDeviation(x.stockLegs, iLegs, 10, asOf);
+  const d30 = cumulativeDeviation(x.stockLegs, iLegs, 30, asOf);
+  if (!d3 && !d10 && !d30) {
+    return Object.assign(makeEmpty(), {
+      thr3: th.dev3, thr10: th.dev10, thr30: th.dev30,
+      thr10Neg: th.neg10, thr30Neg: th.neg30
+    });
+  }
+
+  const cls = classifyDeviation({
+    board: idx.board,
+    code: code,
+    name: x.name,
+    dev3: d3 ? d3.dev : null,
+    dev10: d10 ? d10.dev : null,
+    dev30: d30 ? d30.dev : null
+  });
+
+  const need10 = d10 ? needGainToThreshold(d10.stockChain, d10.indexChain, th.dev10) : null;
+  const need30 = d30 ? needGainToThreshold(d30.stockChain, d30.indexChain, th.dev30) : null;
+  const gap10 = (d10 && cls.hasSevere10 === false) ? Math.max(0, th.dev10 - d10.dev) : 0;
+  const gap30 = (d30 && cls.hasSevere30 === false) ? Math.max(0, th.dev30 - d30.dev) : 0;
+
+  const fact = Object.assign(makeEmpty(), {
+    ok: true,
+    thr3: th.dev3, thr10: th.dev10, thr30: th.dev30,
+    thr10Neg: th.neg10, thr30Neg: th.neg30,
+    dev3: d3 ? d3.dev : null,
+    dev10: d10 ? d10.dev : null,
+    dev30: d30 ? d30.dev : null,
+    stockChain3: d3 ? d3.stockChain : null,
+    stockChain10: d10 ? d10.stockChain : null,
+    stockChain30: d30 ? d30.stockChain : null,
+    indexChain3: d3 ? d3.indexChain : null,
+    indexChain10: d10 ? d10.indexChain : null,
+    indexChain30: d30 ? d30.indexChain : null,
+    gap10: gap10,
+    gap30: gap30,
+    need10: need10,
+    need30: need30,
+    stage: cls.stage,
+    stageText: cls.stageText,
+    tone: STAGE_TONE[cls.stage] || 'muted',
+    hits: cls.hits,
+    missingLegs: Math.max(d3 ? d3.missingLegs : 0, d10 ? d10.missingLegs : 0, d30 ? d30.missingLegs : 0)
+  });
+  fact.badge = deviationBadge(fact);
+  fact.gapText = deviationGapText(fact);
+  fact.gapShort = deviationGapShort(fact);       // 买点行用短版（只留点差），⛔ 别把长句塞进行内
+  fact.calcText = deviationCalcText(fact);       // 面板第二行「自核」：个股 − 指数 = 偏离
+  // ★ [IDX-MOVE 2026-11-14] 「股价再涨」是条件估算 ⇒ 数值、警示色、指数敏感度都由 Logic 层给
+  fact.needValueText = deviationNeedValueText(fact);
+  fact.needDir = deviationNeedDir(fact);         // '涨' / '跌'（视图据此选词，⛔ 不自己判数字）
+  fact.needAlert = deviationNeedAlert(fact);
+  fact.indexBeta = deviationIndexBeta(fact);
+  fact.indexMoveText = deviationIndexMoveText(fact);
+  fact.line = fact.badge + (fact.gapText ? ' · ' + fact.gapText : '');
+  // ★★ [ABN-TRIGGER 2026-11-15 用户口径] 「首次触发 / 二次触发 / 三次触发」
+  //   ⛔ 默认不跑（`withTrigger !== true`）⇒ 买点行徽标那条老路径的耗时与结果【零变化】（§11）。
+  //   ⚠️ 只在面板需要逐行标序号时由 `buildDeviationMap` 透传 true。
+  if (x.withTrigger === true) {
+    const trg = countSevereTriggers({
+      code: code,
+      name: x.name,
+      stockLegs: x.stockLegs,
+      // ⚠️ 必须用【补齐后的】指数腿（竞价口径那根 pct=0）：逐日复算与「今天的数」必须是同一份尺子，
+      //   否则 9:25 会出现「面板说已触发、序号却说没触发」这种自相矛盾。
+      indexLegs: iLegs,
+      asOf: asOf,
+      maxLookback: x.triggerLookback
+    });
+    fact.trigger = trg;
+    fact.triggerText = trg.text;
+    fact.triggerTone = trg.tone;
+    fact.triggerTitle = trg.title;
+    fact.triggerCount = trg.count;
+    fact.triggerOrdinal = trg.ordinal;
+  }
+  return fact;
+}
+
+/**
+ * 【纯函数】挑「离红线最近的那一档」—— 「占本方向红线的比例」越大就越近。
+ * ★ 徽标与「距红线」**必须共用同一个选择器**，否则会出现
+ *   「徽标说 30日、括号里算的却是 10日」这种自相矛盾（2026-11-14 用户就是靠这行自核的）。
+ *
+ * 🔴 [DEV-NEG-WARN 2026-11-24] 旧实现只用 `dev / 正阈值` 当比值 ⇒ 负偏离的比值恒为负，
+ *   四个候选里永远挑不出「离负向红线最近」的那一档（−60.2% 会被配到 +200% 上去）。
+ *   ⇒ 现在按【方向】取各自的阈值：dev ≥ 0 比 thr10/thr30，dev < 0 比 neg10/neg30。
+ *
+ * @returns {{code:'D10'|'D30'|'N10'|'N30', thr:number|null, dev:number|null, ratio:number|null}}
+ *          ⚠️ thr 带符号：负向档返回 −50 / −70（下游「距 X% 差 N 点」直接印它）
+ */
+function _nearestWindow(f) {
+  const cand = [];
+  const add = function (code, dev, thr) {
+    const d = numOfText(dev);
+    const t = numOfText(thr);
+    if (d === null || t === null || t === 0) return;
+    if (d >= 0 && t < 0) return;             // 正向偏离不配负向阈值
+    if (d < 0 && t > 0) return;              // 负向偏离不配正向阈值
+    cand.push({ code: code, thr: t, dev: d, ratio: Math.abs(d) / Math.abs(t) });
+  };
+  add('D10', f.dev10, f.thr10);
+  add('N10', f.dev10, f.thr10Neg);
+  add('D30', f.dev30, f.thr30);
+  add('N30', f.dev30, f.thr30Neg);
+  if (cand.length === 0) return { code: 'D10', thr: null, dev: null, ratio: null };
+  // 比例最大者优先；相同则取更长窗口（与旧行为一致：r30 >= r10 时用 30 日）
+  let best = cand[0];
+  cand.forEach(function (c) {
+    if (c.ratio > best.ratio) best = c;
+    else if (c.ratio === best.ratio && _winIsLong(c.code) && !_winIsLong(best.code)) best = c;
+  });
+  return best;
+}
+
+/** 这一档是不是 30 日窗口（D30 / N30） */
+function _winIsLong(code) { return code === 'D30' || code === 'N30'; }
+
+/** 档位代码 → 「30 日 / 10 日」（上屏文案唯一来源，⛔ 别在视图里判 code） */
+function _winName(code) { return _winIsLong(code) ? '30 日' : '10 日'; }
+
+/** 百分点差值的显示精度：< 1 点给两位小数（否则「差 0.05 点」会印成「0.0 点」） */
+function _ptsText(v) {
+  const n = numOfText(v);
+  if (n === null) return '—';
+  if (n === 0) return '0';
+  return n < 1 ? n.toFixed(2) : n.toFixed(1);
+}
+
+/**
+ * 🔴🔴 【纯函数 · 屏幕上必须能相加对上】把「偏离值」与「距阈值点差」按**同一个精度**取整。
+ *
+ * 用户 2026-11-14 两次质疑同一个病根：「185.5% + 5.2% = 190.7%，还没到 200%」——
+ *   第一次是【单位混用】（点差 vs 股价涨幅），第二次是【取整不一致】：
+ *   真实偏离 199.95，徽标 `toFixed(1)` 印成 +199.9%，点差却按 199.95 算成 0.05 点
+ *   ⇒ 199.9 + 0.05 = 199.95 ≠ 200，照样对不上。
+ *
+ * 规则（⛔ 别改，改了屏幕上就会重新出现「加起来不等于阈值」）：
+ *   ① 默认 1 位小数；
+ *   ② 若 1 位小数会把【未越线】显示成「已达阈值」（199.96 → 200.0），退到 2 位小数；
+ *   ③ 点差 = 阈值 − 【显示出来的那个数】，精度与 ① ② 一致。
+ *   ⇒ 保证 `显示偏离 + 点差 === 阈值` 逐字成立。
+ *
+ * @param {number} dev 真实偏离值（百分点）
+ * @param {number} thr 阈值（百分点）
+ * @returns {{shown:number, dp:number, gap:number}}
+ */
+function _devGapPair(dev, thr) {
+  const d = numOfText(dev);
+  const t = numOfText(thr);
+  if (d === null || t === null) return { shown: null, dp: 1, gap: null };
+  /** 取整后看着「已越线」但真值没越线 ⇒ 要加精度（负向阈值比较方向相反） */
+  const shownOver = function (v) { return t >= 0 ? v >= t : v <= t; };
+  const reallyOver = shownOver(d);
+  let dp = 1;
+  let shown = Number(d.toFixed(dp));
+  if (shownOver(shown) && !reallyOver) {   // ② 取整把「还没到」说成「到了」⇒ 加精度
+    dp = 2;
+    shown = Number(d.toFixed(dp));
+  }
+  // 正向：差 = 阈值 − 显示值；负向：差 = 显示值 − 阈值（都是「还差多少点」，恒 ≥ 0）
+  const gap = Math.max(0, Number((t >= 0 ? (t - shown) : (shown - t)).toFixed(dp)));
+  return { shown: shown, dp: dp, gap: gap };
+}
+
+/** 按指定小数位印偏离值（'+199.9%' / '+199.96%'） */
+function _devTextDp(v, dp) {
+  const n = numOfText(v);
+  if (n === null) return '—';
+  return (n >= 0 ? '+' : '') + n.toFixed(dp) + '%';
+}
+
+/**
+ * 股价还需涨幅的显示精度：< 1% 给两位小数（卡线票），< 10% 给一位，其余取整。
+ * @param {number} v 需要变动多少（正数 = 幅度）
+ * @param {'涨'|'跌'} [dir] 负向档传 '跌' ⇒ 不带 '+'（否则会读成「还要涨」）
+ */
+function _needPctText(v, dir) {
+  const n = numOfText(v);
+  if (n === null) return '';
+  if (n <= 0) return '+0%';
+  const s = n < 1 ? n.toFixed(2) : (n < 10 ? n.toFixed(1) : String(Math.round(n)));
+  return (dir === '跌' ? '' : '+') + s + '%';
+}
+
+/**
+ * 🔴🔴 【纯函数 · 一个窗口所有上屏数字的唯一来源】
+ *
+ * [ABN-CHECK 2026-11-14] 用户「查下 11月13日九阳股份偏离值是多少？我核对下」时实测抓到：
+ *   真实库 dev30 = 199.9592 点。徽标按 2 位印 `+199.96%`，但表格「30日偏离」列和
+ *   detailLine 仍用固定 1 位的 `devText()` ⇒ 印成 **`+200.0%`**（看起来已经越线！），
+ *   而自核算式 `+184.87% − (-15.08%)` 又只加到 199.95，等号右边却是 199.96 ⇒ 三处互相打架。
+ *
+ * 根因：`round(a,dp) − round(b,dp) ≠ round(a−b,dp)`。⛔ 只修一处必然留下别处不一致。
+ * ⇒ 改成【先按同一精度取整两条区间涨幅，再用它们的差作为显示的偏离值】：
+ *     scS = round(个股区间涨幅, dp)、icS = round(指数区间涨幅, dp)
+ *     shown = scS − icS、gap = thr − shown
+ *   这样 徽标 / 点差 / 表格列 / 自核算式 / detailLine 五处**逐字相加都对得上**。
+ *   dp 仍由 `_devGapPair` 定；若取整后 shown 会把「未越线」说成「已达阈值」⇒ 自动再加一位。
+ *
+ * @returns {{code:string, thr:number, dp:number, shown:number, gap:number,
+ *            scS:number|null, icS:number|null}|null} 判不出 ⇒ null
+ */
+function _windowDisplay(f) {
+  const x = f || {};
+  if (!x.ok) return null;
+  const w = _nearestWindow(x);
+  if (w.dev === null || w.thr === null) return null;
+  const base = _devGapPair(w.dev, w.thr);
+  const isLong = _winIsLong(w.code);
+  const sc = numOfText(isLong ? x.stockChain30 : x.stockChain10);
+  const ic = numOfText(isLong ? x.indexChain30 : x.indexChain10);
+  if (sc === null || ic === null) {
+    // 合成/残缺 fact（单测夹具常缺腿）⇒ 退回旧口径，⛔ 不编造两条区间涨幅
+    return { code: w.code, thr: w.thr, dp: base.dp, shown: base.shown, gap: base.gap, scS: null, icS: null };
+  }
+  const over = function (v) { return w.thr >= 0 ? v >= w.thr : v <= w.thr; };
+  let dp = base.dp;
+  let scS, icS, shown;
+  for (let k = 0; k < 3; k++) {
+    scS = Number(sc.toFixed(dp));
+    icS = Number(ic.toFixed(dp));
+    shown = Number((scS - icS).toFixed(dp));
+    if (!(over(shown) && !over(w.dev))) break;
+    dp += 1;
+  }
+  const gap = Math.max(0, Number((w.thr >= 0 ? (w.thr - shown) : (shown - w.thr)).toFixed(dp)));
+  return { code: w.code, thr: w.thr, dp: dp, shown: shown, gap: gap, scS: scS, icS: icS };
+}
+
+/**
+ * 【纯函数】面板「10日偏离 / 30日偏离」两列的文本（§21 视图零计算）。
+ * 🔴 离红线最近的那一档必须与徽标**同一个数、同一精度**，否则表格印 `+200.0%`、
+ *    徽标却印 `+199.96%`，用户会以为已经触发严重异动。
+ */
+function deviationCellTexts(fact) {
+  const f = fact || {};
+  const fallback = { dev10Text: devText(f.dev10), dev30Text: devText(f.dev30) };
+  const d = _windowDisplay(f);
+  if (!d) return fallback;
+  if (f.stage === DEV_STAGE_SEVERE || d.shown === null) return fallback;
+  const t = _devTextDp(d.shown, d.dp);
+  return _winIsLong(d.code)
+    ? { dev10Text: fallback.dev10Text, dev30Text: t }
+    : { dev10Text: t, dev30Text: fallback.dev30Text };
+}
+
+/**
+ * 【纯函数】徽标短文本 —— 挑「离红线最近的那一档」来说，⛔ 不说废话。
+ *   已触发   ⇒ '30日偏离 +200.3%'
+ *   逼近     ⇒ '10日偏离 +72.7%'
+ *   正常     ⇒ '10日偏离 +48.8%'
+ *   判不出   ⇒ ''（视图据此不渲染，⛔ 不写「—」占位）
+ * ⚠️ 取整精度与点差 / 表格列 / 自核算式**共用 `_windowDisplay`**，保证五处相加都对得上。
+ */
+function deviationBadge(fact) {
+  const f = fact || {};
+  if (!f.ok) return '';
+  const w = _nearestWindow(f);
+  if (w.ratio === null || w.dev === null) return '';
+  const label = _winIsLong(w.code) ? '30日偏离 ' : '10日偏离 ';
+  if (f.stage === DEV_STAGE_SEVERE) return label + devText(w.dev);
+  const d = _windowDisplay(f);
+  if (!d) return '';
+  return label + _devTextDp(d.shown, d.dp);
+}
+
+/**
+ * 【纯函数】徽标上说的是【哪个窗口】（10 日 / 30 日），供「5 日趋势图」跟着标签走。
+ *
+ * ★★ [DEV-TREND 2026-11-28 用户口径] 「小标签是 10 日，就做 10 日偏离值的；如果是 30 日的，
+ *   就做 30 日偏离值的……这个要根据它的提示」。
+ *   ⛔ 视图不许自己再去判「10 日还是 30 日」：徽标挑哪一档由 `_nearestWindow` 决定，
+ *      这里必须复用**同一个选择器**，否则会出现「徽标写 30 日、趋势图画的是 10 日」。
+ *
+ * @returns {10|30|null} 判不出（fact.ok=false / 两档都没有数）⇒ null
+ */
+function deviationBadgeWindow(fact) {
+  const f = fact || {};
+  if (!f.ok) return null;
+  const w = _nearestWindow(f);
+  if (w.dev === null) return null;
+  return _winIsLong(w.code) ? 30 : 10;
+}
+
+/**
+ * 【纯函数】「距红线还有多远」—— ★ 必须同时给【偏离点差】与【股价还需涨幅】两个单位。
+ *
+ * 🔴🔴 [ABN-DEV-UNIT 2026-11-14 用户当场质疑] 用户原话：
+ *   「为什么还需 5.2% 呢？185.5% + 5.2% = 190.7%，30 日还没到 200% 啊，怎么算的？」
+ *
+ *   他没错，是原来那行**只写了股价涨幅、没写点数差**，两个单位混在一行里没法自核。
+ *     偏离（点） = 个股区间涨幅 − 指数区间涨幅      ← 官方条文原式，⛔ 不是 (1+S)/(1+I)−1
+ *     股价再涨 g ⇒ 偏离增加 (1+S)·g **个点**，不是 g 个点（S = 个股区间涨幅）
+ *     ⇒ 股价还需涨幅 = 点差 ÷ (1+S)，这个除法就是两个单位之间的汇率。
+ *   新华传媒 10-28（真实库实测）：30 日 S = +178.91%、I = -6.57% ⇒ 汇率 (1+S) = 2.789
+ *   ⇒ 差 14.5 个点只要涨 14.5/2.789 ≈ 5.2%。这就是用户看到「+185.5% 还需 +5.2%」的来历。
+ *   ⇒ 现在固定写成 `距 200% 差 14.5 点（股价再涨约 +5.2%）`：
+ *     前半句能与表里的「30日偏离 +185.5%」直接相加核对，后半句才是可执行的「还能涨多少」。
+ *   ⚠️ 别把它俩写成同一个数：差 14.5 点 ≠ 涨 14.5%，用户第一眼就是在这里对不上。
+ *
+ *   已触发   ⇒ '已触发（30日偏离 +200.3%）'
+ *   判不出   ⇒ ''（视图不渲染）
+ */
+function deviationGapText(fact) {
+  return _gapCore(fact).gapText;
+}
+
+/**
+ * 【纯函数】「距红线」的**短版**（只留点差、不带「股价再涨约」那句）。
+ *
+ * 买点行是横向挤在一行的（龙标 + 名次 + 涨幅 + 竞价 + 量比…），塞进
+ * `距 100% 差 27.3 点（股价再涨约 +16%）` 会折行、把整行挤乱。
+ * ⇒ 行上印短版，完整版在「距红线」面板与鼠标悬停的 title 里。
+ * ⚠️ 短版仍然是【能与徽标相加的那个数】，⛔ 不许改成股价涨幅（那正是用户对不上的原因）。
+ */
+function deviationGapShort(fact) {
+  return _gapCore(fact).gapShort;
+}
+
+/** 两版共用同一份计算，⛔ 不许各写一份（一旦分叉，两个地方会印出不同的数） */
+function _gapCore(fact) {
+  const f = fact || {};
+  const none = { gapText: '', gapShort: '', needValue: null, needValueText: '', win: null, gap: null };
+  if (!f.ok) return none;
+  if (f.stage === DEV_STAGE_SEVERE) {
+    const parts = [];
+    if (f.hits && f.hits.length) {
+      // ★ [DEV-WRAP 2026-11-16] 每段省掉重复的「偏离」二字（徽标本身已写「10日偏离」），
+      //   两段并排时从「10日偏离 +178.6%、30日偏离 +223.4%」缩到「10日 +178.6% · 30日 +223.4%」，
+      //   手机端才不会撑出卡片右边（配套 CSS 也已允许折行，双保险）。
+      f.hits.forEach(function (h) {
+        // ★ [DEV-NEG-WARN] 负方向的 label 是「10日偏离（跌）」，再套进 `已触发（…）` 会变成
+        //   `已触发（10日（跌） -52.8%）`（括号套括号）。跌幅本身带负号，方向已一目了然
+        //   ⇒ 上屏时把「（跌）」去掉，title / hits 里仍保留完整 label。
+        parts.push(String(h.label || '').replace('偏离', '').replace('（跌）', '') + ' ' + devText(h.value));
+      });
+    }
+    const s = parts.length ? '已触发（' + parts.join(' · ') + '）' : '已触发严重异动';
+    return Object.assign({}, none, { gapText: s, gapShort: s });
+  }
+  if (f.stage === DEV_STAGE_UNKNOWN) return none;
+
+  const d = _windowDisplay(f);                        // 与徽标/表格列/自核算式同一组显示数字
+  if (!d) return none;
+  const w = d;                                       // code / thr 与 _nearestWindow 一致
+  const scRaw = numOfText(_winIsLong(w.code) ? f.stockChain30 : f.stockChain10);
+  const cs = scRaw === null ? null : 1 + scRaw / 100;
+  // 🔴 用【屏幕上那个点差】反推股价涨幅，⛔ 别拿原始 dev 另算 —— 否则
+  //    「差 0.05 点」与「股价再涨 +0.01%」对不上（0.05/2.849 ≈ 0.02%）。
+  const need = (cs !== null && cs > 0)
+    ? d.gap / cs
+    : numOfText(_winIsLong(w.code) ? f.need30 : f.need10);
+  // ★ [DEV-NEG-WARN 2026-11-24] 负向档印「距 -70% 差 9.8 点（股价再跌约 24.6%）」；
+  //   ⛔ 旧的「差 260 点（股价再涨约 +654%）」是拿 +200 套在跌 60% 的票上，必须消失。
+  const dir = w.thr >= 0 ? '涨' : '跌';
+  const short = '距 ' + w.thr + '% 差 ' + d.gap.toFixed(d.dp) + ' 点';
+  const needValueText = (need !== null && need > 0) ? _needPctText(need, dir) : '';
+  const long = needValueText
+    ? short + '（股价再' + dir + '约 ' + needValueText + '）'
+    : short;
+  return {
+    gapText: long, gapShort: short,
+    needValue: need, needValueText: needValueText, needDir: dir,
+    win: w, gap: d.gap
+  };
+}
+
+/** 【纯函数】「股价再涨 / 再跌」的方向字（'涨' / '跌'）—— 视图据此选词，⛔ 不自己判数字 */
+function deviationNeedDir(fact) {
+  const c = _gapCore(fact);
+  return c.needDir || '涨';
+}
+
+/**
+ * 【纯函数】「股价再涨」那个数值（'+5.2%'），已越线/判不出 ⇒ ''。
+ * ★ 视图要把它单独上色（接近警示标红），⛔ 不许在模板里从句子里切字符串。
+ */
+function deviationNeedValueText(fact) {
+  return _gapCore(fact).needValueText;
+}
+
+/**
+ * 🔴🔴 【纯函数 · 指数敏感度 β】(2026-11-14 用户原话)
+ *   「这个不是和同期的指数一起吗？如果同期指数变化，这个股价再涨百分之几，
+ *     这个不是很准确吧？只能做一个大概的推测对吧？」
+ *
+ *   他完全说对了。推导（本模块口径 dev = cs − ci，cs=个股复利因子、ci=指数复利因子）：
+ *     股价再涨 g、指数额外涨 h  ⇒  cs(1+g) − ci(1+h) = thr/100
+ *     ⇒ g(h) = g₀ + (ci/cs)·h       其中 g₀ = needGainToThreshold 给的就是「指数不动」那个数
+ *     ⇒ **β = ci/cs = (1 + 指数区间涨幅) / (1 + 个股区间涨幅)**
+ *
+ *   因为个股涨得比指数多 ⇒ β < 1 ⇒ 指数涨跌的影响被压缩：
+ *     指数【涨】⇒ 偏离被扣得更多 ⇒ 要涨【更多】；指数【跌】⇒ 更容易触发 ⇒ 要涨【更少】。
+ *   新华传媒 10-28：cs=2.789、ci=0.934 ⇒ β=0.335 ⇒ 指数 ±1% 只让所需涨幅动 ±0.335 个点。
+ *
+ *   ⚠️ 而且 h 指的是【整段窗口指数因子的额外变动】。30 日窗口每天滚动（最老一天滚出、
+ *      新一天滚进），所以「指数不动」严格说是「新进那天与滚出那天的涨幅相抵」，
+ *      ⛔ 不是「明天指数不涨」。⇒ 这一列只能是**大概推测**，不是精确预测，上屏必须如实写。
+ *
+ * @returns {number|null} β；判不出 ⇒ null（§10 不补 0）
+ */
+function deviationIndexBeta(fact) {
+  const f = fact || {};
+  const c = _gapCore(fact);
+  if (!c.win) return null;                            // 与点差同一档（⛔ 不许拿 30 日的 β 配 10 日的 need）
+  const isLong = _winIsLong(c.win.code);
+  const S = numOfText(isLong ? f.stockChain30 : f.stockChain10);
+  const I = numOfText(isLong ? f.indexChain30 : f.indexChain10);
+  if (S === null || I === null) return null;
+  const cs = 1 + S / 100;
+  const ci = 1 + I / 100;
+  if (!(cs > 0) || !(ci > 0)) return null;
+  const beta = ci / cs;
+  return isFinite(beta) ? beta : null;
+}
+
+/**
+ * 【纯函数】指数额外变动 hPct 个百分点时，「股价还需涨幅」变成多少（百分数）。
+ * 负数结果 = 光靠指数下跌就已经触发，股价不用涨 ⇒ 视图写「已触发」。
+ * ⚠️ 条件估算，⛔ 别当预测用（见 deviationIndexBeta 的窗口滚动说明）。
+ */
+function deviationNeedWithIndexMove(fact, hPct) {
+  const c = _gapCore(fact);
+  const h = numOfText(hPct);
+  const beta = deviationIndexBeta(fact);
+  if (!c.win || c.needValue === null || h === null || beta === null) return null;
+  // ★ [DEV-NEG-WARN] 正负两个方向的符号相反（同一式推出来的）：
+  //   正向 dev' = cs(1+g) − ci(1+h) = thr ⇒ g = g₀ + β·h（指数涨 ⇒ 要多涨）
+  //   负向 dev' = cs(1−g) − ci(1+h) = thr ⇒ g = g₀ − β·h（指数涨 ⇒ 偏离更负 ⇒ 少跌即可）
+  return c.needDir === '跌' ? (c.needValue - beta * h) : (c.needValue + beta * h);
+}
+
+/** 指数敏感度那行的显示文本：<=0 ⇒ 「已触发」，⛔ 不写 '+0%'（会读成「还得涨 0%」） */
+function _movePctText(v, dir) {
+  if (v === null) return '—';
+  if (v <= 0) return '已触发';
+  return _needPctText(v, dir);
+}
+
+/**
+ * 【纯函数】每只票第二行尾部的「指数 ±1% 会怎样」小字（用户要「具体影响多少」）。
+ * 例：'指数 ±1% ⇒ 需涨 +5.5% / +4.9%（β0.33）'
+ *     负向档 → '指数 ±1% ⇒ 需跌 24.7% / 24.5%（β0.42）'
+ */
+function deviationIndexMoveText(fact) {
+  const beta = deviationIndexBeta(fact);
+  if (beta === null) return '';
+  const up = deviationNeedWithIndexMove(fact, 1);
+  const dn = deviationNeedWithIndexMove(fact, -1);
+  if (up === null || dn === null) return '';
+  const dir = deviationNeedDir(fact);
+  return '指数 ±1% ⇒ 需' + dir + ' ' + _movePctText(up, dir) + ' / ' + _movePctText(dn, dir) +
+    '（β' + beta.toFixed(3) + '）';
+}
+
+/**
+ * 【纯函数】「股价再涨」那个数值要不要标红（2026-11-14 用户「接近警示再标为红色」）。
+ * 判据 = 已进预警带（near / severe）**或** 所需涨幅 ≤ 10%（再涨一点就触发）。
+ * ⛔ 别用「距红线比率」另起一把尺子 —— 与 `isDeviationAlert` 同源，避免满屏红。
+ */
+function deviationNeedAlert(fact) {
+  const f = fact || {};
+  if (!f.ok) return false;
+  const c = _gapCore(fact);
+  if (!c.needValueText || c.needValue === null) return false;
+  return f.stage === DEV_STAGE_NEAR || f.stage === DEV_STAGE_SEVERE ||
+    (c.needValue > 0 && c.needValue <= 10);
+}
+
+/** 「股价再涨」后面的限定语（用户质疑精度 ⇒ 这半句必须常驻，⛔ 不许省） */
+const DEV_NEED_HINT = '（同期指数不动 · 条件估算）';
+
+/**
+ * 【纯函数】说明区用的一整行（含指数名与停牌提示，§10 如实交代口径）。
+ *
+ * ★ [ABN-DEV-UNIT 2026-11-14] `gapText` 现在自带「哪一档 + 点数差 + 股价还需涨幅」三段，
+ *   而它说的那一档**可能是 30 日**（挑最近的那档）。⛔ 不许再把它塞进「10日偏离（…）」的括号里
+ *   —— 那就变成「10 日偏离 +9.8%（…距 200% 差 14.5 点…）」，两个窗口混在一句里，正是用户质疑的那类表述。
+ *   现在它单独成句放在最后。
+ *
+ * 例：'10日偏离 +9.8%（上证A股指数 同期 +12.6%）；30日偏离 +185.5%（上证A股指数 同期 +35.5%）；
+ *      ★ 距红线：距 200% 差 14.5 点（股价再涨约 +5.2%）；口径：截至最近一个收盘日'
+ */
+function deviationDetailLine(fact) {
+  const f = fact || {};
+  if (!f.ok) {
+    if (!f.code) return '';
+    return '偏离值：' + (f.board ? '数据未就绪' : '北交所/代码不全 ⇒ 官方不吃这套口径，不计算');
+  }
+  const idxName = f.indexName || devIndexName(f.indexCode);
+  const idxCode = String(f.indexCode || '').trim();
+  // ★ [IDX-LABEL] 连指数代码一起写，用户才不用猜「这到底是哪个指数」
+  const idxTag = idxName + (idxCode ? ' ' + idxCode : '');
+  const cells = deviationCellTexts(f);                 // 🔴 与徽标同一个数（⛔ 别再印 +200.0%）
+  const parts = [];
+  parts.push('10日偏离 ' + cells.dev10Text + '（' + idxTag + ' 同期 ' + devText(f.indexChain10) + '）');
+  parts.push('30日偏离 ' + cells.dev30Text + '（' + idxTag + ' 同期 ' + devText(f.indexChain30) + '）');
+  let s = parts.join('；');
+  if (f.gapText) s += '；★ 距红线：' + f.gapText;
+  const d = _windowDisplay(f);
+  if (d && d.scS !== null && d.icS !== null) {
+    // 让用户能自核「为什么差 14.5 个点只需涨 5%」：偏离 = 个股区间涨幅 − 指数区间涨幅，
+    // 而股价再涨 g 带来的是 (1+S)·g 个点（复利）—— 这个乘数就是两个单位之间的汇率。
+    // ★ [ABN-CHECK] 与 calcText 同一档、同一组已取整的数，⛔ 一堆 30 日、一堆 10 日会读乱。
+    const mkt = (1 + d.scS / 100);
+    s += '；自核：' + _winName(d.code) + '偏离 = 个股区间涨幅 ' +
+      _devTextDp(d.scS, d.dp) + ' − 指数区间涨幅 ' + _devTextDp(d.icS, d.dp) +
+      ' = ' + _devTextDp(d.shown, d.dp) +
+      // ★ [DEV-NEG-WARN] 负向档股价在跌 ⇒ 措辞必须跟着换，⛔ 别让跌 60% 的票说「再涨」
+      (d.thr >= 0
+        ? '；股价每再涨 1%，偏离约增加 ' + _ptsText(mkt) + ' 个点'
+        : '；股价每再跌 1%，偏离约再降 ' + _ptsText(mkt) + ' 个点');
+  }
+  const beta = numOfText(f.indexBeta);
+  if (beta !== null) {
+    // [IDX-MOVE 2026-11-14] 用户当场指出「同期指数也在变」⇒ 悬停说明里也必须交代这是条件估算
+    const dir = deviationNeedDir(f);
+    s += '；⚠️「股价再' + dir + '」按同期指数不动估算：指数每额外涨 1%，所需股价' + dir +
+      '幅度约 ' + (dir === '跌' ? '-' : '+') + beta.toFixed(3) + ' 个点，' +
+      (dir === '跌' ? '跌 1% 则反向' : '跌 1% 则少这么多') + '（β=' + beta.toFixed(3) +
+      '，窗口每日滚动，仅作推测）';
+  }
+  if (f.missingLegs > 0) {
+    s += '；⚠️ 窗口内有 ' + f.missingLegs + ' 个交易日无成交腿（停牌/未采集），已按 0 计入';
+  }
+  if (f.basis === 'auction') {
+    // ★ [DEV-AUC-WIN 2026-11-24] 这句现在**真的成立**了：今日竞价涨幅已进窗口，指数按不动计。
+    s += '；口径：截至今日 9:25 竞价（今日个股用竞价涨幅、对应指数按不动计；收盘后自动改为收盘口径重算）';
+  } else {
+    s += '；口径：截至最近一个收盘日';
+  }
+  return s;
+}
+
+/**
+ * 【纯函数】单只票的【自核算例行】—— 把「偏离值是怎么减出来的」摊开给用户自己对一遍。
+ *
+ * ★ [ABN-DEV-UX 2026-11-14 用户原话]「还有把计算公式具体的也一起标注在上头，我自己也要验证下。」
+ *   所以这一行必须与「距红线」那一行走**同一个窗口、同一份精度**（都用 `_nearestWindow` + `_devGapPair`），
+ *   否则用户算出来差 0.1 个点又会来问（§10/th 那条取整病的同源）。
+ *
+ *   输出例：'自核 30日：+178.9% − (-6.6%) = +185.5%'
+ *     ↑ 个股区间涨幅 − 对应指数区间涨幅 = 偏离值（三个数都是屏幕上能相加对上的）
+ *   判不出 ⇒ ''（视图不渲染，⛔ 不写「— = —」占位）
+ *
+ * @param {object} fact computeDeviation 的返回值
+ * @returns {string}
+ */
+function deviationCalcText(fact) {
+  const d = _windowDisplay(fact);
+  if (!d || d.scS === null || d.icS === null) return '';
+  // 🔴 等号两边都取自同一组【已取整】的数 ⇒ 屏幕上真的加得起来（⛔ 不许一边 round(dev)、
+  //    一边 round(sc)−round(ic)，那会差 0.01 点，正是用户核对时会抓到的那种不一致）
+  return '自核 ' + _winName(d.code).replace(' ', '') + '：' +
+    _devTextDp(d.scS, d.dp) + ' − (' + _devTextDp(d.icS, d.dp) + ') = ' +
+    _devTextDp(d.shown, d.dp);
+}
+
+/**
+ * 面板顶部那张「计算公式」说明（§21：文案在 Logic 层，视图只 v-for）。
+ *
+ * ★ [ABN-DEV-UX 2026-11-14] 用户连着两轮问「怎么算的」「我自己也要验证下」——
+ *   ⇒ 把三行公式直接印在表头上方，而不是只放在悬停 title 里（他看不到 title）。
+ * ⚠️ 每条都必须与代码里的等式**逐字一致**，改算法就要回来改这张表（否则说明与实现分叉）。
+ */
+const DEV_FORMULA_LINES = [
+  '① 偏离值（点）= 个股区间涨幅 − 对应指数同期涨幅（交易规则 5.4.2）；' +
+    '例：新华传媒 10-28 三十日 +178.9% − (-6.6%) = +185.5%',
+  '② 距红线点差 = 阈值 − 偏离值 ⇒ 「偏离值 + 点差」刚好等于阈值，可直接相加对账；' +
+    '例：200 − 185.5 = 14.5 点',
+  '③ 股价还需涨幅 = 点差 ÷ (1 + 个股区间涨幅)；例：14.5 ÷ 2.789 ≈ +5.2%' +
+    '（涨得越多，涨 1% 换来的点数越多）',
+  '④ 「股价再涨」只是【同期指数不动】下的条件估算，⛔ 不是精确预测：指数额外涨 h% ⇒ ' +
+    '所需涨幅 + β·h%，β = (1+指数区间涨幅) ÷ (1+个股区间涨幅)；30 日窗口每天滚动' +
+    '（最老一天滚出、新一天滚进），「指数不动」严格说是新进与滚出两天的涨幅相抵',
+  '⑤ 指数涨 ⇒ 偏离被扣得更多 ⇒ 要涨更多；指数跌 ⇒ 更容易触发 ⇒ 要涨更少。' +
+    '例（10-28 新华传媒 β=0.335）：+1% ⇒ 需涨 +5.5%，−1% ⇒ +4.9%，' +
+    '+2% ⇒ +5.9%，−2% ⇒ +4.5%；每行末尾另给该票自己的 β 与 ±1% 影响',
+  // ★ [DEV-NEG-WARN 2026-11-24] 负向（杀跌）同一套算法、阈值不同，必须一起印出来，
+  //   否则用户看到「距 -70% 差 9.8 点（股价再跌约 24.6%）」会不知道 -70% 是哪来的。
+  '⑥ 跌的方向同一套算法，只是阈值不同：10 日 ≤ −50%、30 日 ≤ −70%（交易所原文与正向并列）；' +
+    '此时点差 = 偏离值 − 阈值，股价还需「跌」多少 = 点差 ÷ (1 + 个股区间涨幅)',
+  // ★ [DEV-TIMES10 2026-11-24] 官方严重异常波动有三条判据，本面板只算其中两条 —— 必须如实写，
+  //   否则「面板说正常」会被误读成「官方不会认定严重异动」。
+  '⑦ 官方「严重异常波动」共三条判据：① 连续 10 个交易日内 4 次（创业板/科创板 3 次）同向异常波动；' +
+    '② 10 日偏离 ≥ +100%（≤ −50%）；③ 30 日偏离 ≥ +200%（≤ −70%）。' +
+    '本面板只算 ②③（① 需要交易所异动名单，暂未接入）⇒ 显示「正常」不等于官方一定不认定严重异动'
+];
+
+/**
+ * 【纯函数】第三十四条用：这只票的偏离值是否已触发【官方严重异常波动】。
+ *
+ * ★★ [DEV-RULE 2026-11-25 用户口径] 现在全项目**只剩这一把尺子**：
+ *   旧的自定义尺子 `abnormal-10d.js#isOverRange10Cap`（十日原始涨幅 ＞ 97%）**已删除（repealed）** ——
+ *   用户原话：「之前我自定义的100%涨幅那个就触发监管异动，那个有些不准……确实是需要改下统一口径
+ *   是官方偏离值那里产生异动监管，而不是自定义的。」
+ *   ⇒ 规则层要判「越没越线」请用 `deviation-rule-facts.js#isDeviationOverRedLine`（同一份事实的适配层），
+ *     ⛔ 不要再造第三把尺子，也 ⛔ 不要复活 97%。
+ */
+function isDeviationSevere(fact) {
+  return !!(fact && fact.ok && fact.stage === DEV_STAGE_SEVERE);
+}
+
+/** 【纯函数】档位是否进「预警带」（near / severe）—— 上屏才需要提醒的那批 */
+function isDeviationAlert(fact) {
+  return !!(fact && fact.ok &&
+    (fact.stage === DEV_STAGE_NEAR || fact.stage === DEV_STAGE_SEVERE));
+}
+
+/**
+ * 【纯函数】批量算一批票的偏离值 —— 买点侧 / 前十榜的唯一入口（§6 一份实现）。
+ *
+ * @param {object} o
+ * @param {string[]} o.names 要算的票名
+ * @param {Map<string, Map<string, number|string>>} o.dailyByStock
+ *        `stock_daily_pct` 的读回形态：票名 → { 交易日 → 当日涨幅 }
+ * @param {Map<string, Array<{date:string,pct:number}>>} o.indexLegs 指数代码 → 升序腿
+ * @param {function(string):string} o.codeOf 票名 → 6 位代码（取名册，⛔ 不猜）
+ * @param {string} o.asOf 窗口末日（YYYY-MM-DD）
+ * @param {function(string):(number|string|null)} [o.todayPctOf]
+ *        末腿替换：竞价时点用「今日竞价涨幅」顶替当日收盘腿（收盘后不传）
+ * @param {'close'|'auction'} [o.basis='close']
+ * @param {boolean} [o.indexTodayFlat=false] ★ [DEV-AUC-WIN] 竞价口径：指数缺 asOf 腿时补 pct=0
+ * @param {boolean} [o.withTrigger=false] ★ [ABN-TRIGGER 2026-11-15] 是否额外复算「第几次触发」
+ *        （面板要逐行标序号 ⇒ true；买点行徽标 ⇒ 不传，零额外耗时）
+ * @param {number} [o.triggerLookback] 回看多少个交易日（缺省 ABN_TRIGGER_LOOKBACK_DAYS）
+ * @returns {{ map: Map<string, object>, ready: number, total: number }}
+ *          map = 票名 → computeDeviation 的 fact（判不出也有 fact，ok=false）
+ */
+function buildDeviationMap(o) {
+  const x = o || {};
+  const names = Array.isArray(x.names) ? x.names : [];
+  const daily = x.dailyByStock;
+  const idxMap = x.indexLegs;
+  const codeOf = typeof x.codeOf === 'function' ? x.codeOf : function () { return ''; };
+  const todayPctOf = typeof x.todayPctOf === 'function' ? x.todayPctOf : null;
+  const asOf = String(x.asOf || '').slice(0, 10);
+  const out = new Map();
+  let ready = 0;
+
+  names.forEach(function (rawName) {
+    const name = String(rawName || '').trim();
+    if (!name) return;
+    const code = String(codeOf(name) || '').trim();
+    // 个股腿：Map<date, pct> → 升序数组；竞价时点用今日竞价涨幅顶替末腿
+    const dayMap = (daily && typeof daily.get === 'function') ? daily.get(name) : null;
+    const stockLegs = [];
+    if (dayMap && typeof dayMap.forEach === 'function') {
+      dayMap.forEach(function (pct, date) {
+        const d = String(date || '').slice(0, 10);
+        if (!d) return;
+        if (asOf && d > asOf) return;
+        stockLegs.push({ date: d, pct: pct });
+      });
+    }
+    stockLegs.sort(function (a, b) { return a.date < b.date ? -1 : (a.date > b.date ? 1 : 0); });
+    if (todayPctOf && asOf) {
+      const tp = numOfText(todayPctOf(name));
+      if (tp !== null) {
+        const hit = stockLegs.filter(function (l) { return l.date === asOf; })[0];
+        if (hit) hit.pct = tp;
+        else stockLegs.push({ date: asOf, pct: tp });
+        stockLegs.sort(function (a, b) { return a.date < b.date ? -1 : (a.date > b.date ? 1 : 0); });
+      }
+    }
+    const idxInfo = pickBaseIndexForCode(code);
+    const iLegs = (idxInfo && idxMap && typeof idxMap.get === 'function')
+      ? (idxMap.get(idxInfo.code) || [])
+      : [];
+    const fact = computeDeviation({
+      code: code,
+      name: name,                                  // ★ 只用来判 ST（深市三日阈值 ±12%）
+      stockLegs: stockLegs,
+      indexLegs: iLegs,
+      asOf: asOf,
+      basis: x.basis || 'close',
+      // ★ [DEV-AUC-WIN 2026-11-24] 竞价口径：指数缺今天那根腿 ⇒ 补 pct=0，否则今日竞价涨幅被窗口丢掉
+      indexTodayFlat: x.indexTodayFlat === true,
+      // ★ [ABN-TRIGGER 2026-11-15] 只有面板明确要「第几次触发」才逐票复算历史；
+      //   买点行徽标那条路径不传 ⇒ 一次都不多算（§11 零行为变化 / 零额外耗时）。
+      withTrigger: x.withTrigger === true,
+      triggerLookback: x.triggerLookback
+    });
+    if (fact.ok) ready++;
+    out.set(name, fact);
+  });
+
+  return { map: out, ready: ready, total: names.length };
+}
+
+
+// ────── ../src/logic/auction/deviation-rule-facts.js ──────
+// deviation-rule-facts.js — 「官方偏离值」做成【选股规则输入】的唯一适配层（Logic 层纯函数）
+//
+// ══════════════════════════════════════════════════════════════════════════════════════
+// ★★ [DEV-RULE 2026-11-25 用户口径，逐字] ★★
+//   ① 「官方偏离值那里，设置的有标签逼近交易所偏离红线的股票……有这个标签的，当天买点侧
+//      如果出现这只股票，是不能买的（可以显示灰块），如果是卖点侧，要当天出掉（要有提示说明）」
+//   ② 「不含「偏离放大（留意）」，因为这个不是很严重」
+//   ③ 「新增标签"异动卖"」
+//   ④ 「之前我自定义的 100% 涨幅那个就触发监管异动，那个有些不准……确实是需要改下统一口径
+//      是官方偏离值那里产生异动监管，而不是自定义的。也是按照原来的规则要记录首次异动、
+//      异动次日等规则不变，只是口径要改变」
+//
+// ── 本模块的职责边界（§3 / §4 / §21）──────────────────────────────────────────────────
+//   · 只做「事实 → 规则可用信号」的翻译：档位、触发源、文案。⛔ 不取数、⛔ 不落库、⛔ 不发请求；
+//   · ⛔ 不判「要不要空仓 / 要不要买」：那是第三十四条（abnormal-10d.js）与第三十六条
+//     （tvrb-plan.js）的事，本模块只交出「这只票在什么档位」这一个事实；
+//   · ⛔ 不另起一把尺子算偏离值：档位一律来自 `abnormal-deviation.js#computeDeviation`（§6）。
+//
+// ── 档位口径（与面板逐字一致，⛔ 不许在这里改数字）──────────────────────────────────────
+//   红线（交易所「严重异常波动」）：10日偏离 ≥ +100% / 30日 ≥ +200%；负向 ≤ −50% / ≤ −70%
+//   near  = 红线 × 0.9（`DEV_NEAR_RATIO`）：10日 ≥ +90% / 30日 ≥ +180%；负向 ≤ −45% / ≤ −63%
+//   watch = 红线 × 0.7（`DEV_WATCH_RATIO`）：**用户明确不算**（「这个不是很严重」）
+//   ⇒ 规则只认 `near` 与 `severe`；`watch` 一律返回 ''（= 不参与任何买卖规则）。
+// ══════════════════════════════════════════════════════════════════════════════════════
+/** 规则用档位（三态，`''` = 不进规则） */
+const DEV_RULE_NONE = '';
+const DEV_RULE_NEAR = 'near';
+const DEV_RULE_SEVERE = 'severe';
+
+/** 官方「严重异常波动」10 日红线（+100%）。阈值唯一来源 = abnormal-deviation#DEV_THRESHOLDS，⛔ 不另写数字 */
+const DEV_OFFICIAL_RED_LINE_10D = DEV_THRESHOLDS.main.dev10;
+/** 官方 30 日红线（+200%） */
+const DEV_OFFICIAL_RED_LINE_30D = DEV_THRESHOLDS.main.dev30;
+/** 预警带系数（0.9）—— 转出给规则层写文案用，⛔ 别在别处再写一个 0.9 */
+export { DEV_NEAR_RATIO };
+
+/** 买点侧「逼近红线不买」标签（唯一来源，⛔ 各通道不许自己写字面量） */
+const DEV_NEAR_RULE_TAG = '逼近红线不买';
+/** 卖点侧「异动卖」标签（唯一来源） */
+const DEVIATION_SELL_TAG = '异动卖';
+/**
+ * 卖点「异动卖」的胶囊色调（视图只读字符串，§21）。
+ * ⚠️ 单独一枚而不是复用 `ABNORMAL_NO_BUY_TONE`：买点侧那枚是「深墨无描边」（= 今天不开新仓），
+ *   卖点这枚是「深墨 + 琥珀描边」（= 手里这只今天必须走），语义不同、位置也不同，
+ *   ⛔ 别合并。用深墨而不用红色系：本看板「涨红跌绿」，红色系 = 今天要买，会把人读反。
+ */
+const DEVIATION_SELL_TONE = 'dev-sell';
+/** 规则编号（买点 三十六 / 卖点 三十六·b，文案里统一写「第36条」） */
+const DEV_RULE_NO = '36';
+
+/**
+ * 【纯函数】一条偏离值事实 → 规则档位。
+ *
+ * ⚠️ 三态刻意收成字符串而不是布尔（与 `resolveAbnormalFact` 的 kind 同一范式）：
+ *   买点侧只关心「能不能买」，卖点侧要写「逼近」还是「已达」，文案必须分得开。
+ *
+ * §10：`ok=false`（腿没到位 / 判不出）⇒ `''`（⛔ 绝不返回 near/severe，
+ *   也绝不返回「安全」这种正结论 —— 调用方只看 '' 时应当**不施加任何限制**，
+ *   但必须在说明区如实写「判不出」，见 `deviationRuleGapText`）。
+ *
+ * @param {object|null} fact `computeDeviation` 的返回
+ * @returns {''|'near'|'severe'}
+ */
+function deviationRuleStage(fact) {
+  const f = fact || null;
+  if (!f || f.ok !== true) return DEV_RULE_NONE;
+  if (f.stage === DEV_STAGE_SEVERE) return DEV_RULE_SEVERE;
+  if (f.stage === DEV_STAGE_NEAR) return DEV_RULE_NEAR;
+  return DEV_RULE_NONE;                       // ok / watch / unknown ⇒ 不进规则
+}
+
+/** 【纯函数】这只票是否进规则（near 或 severe） */
+function isDeviationRuleHit(fact) {
+  return deviationRuleStage(fact) !== DEV_RULE_NONE;
+}
+
+/** 【纯函数】是否越了官方红线（只有它才构成「监管异动」） */
+function isDeviationOverRedLine(fact) {
+  return deviationRuleStage(fact) === DEV_RULE_SEVERE;
+}
+
+/**
+ * 【纯函数】从一批事实里挑「越线最严重」的那一只 —— 第三十四条 / 三十四·b 的【触发源】。
+ *
+ * 口径（⛔ 别改成「十日涨幅最高」）：
+ *   · 候选 = 传进来的那一批（总龙一 + 前五 + 入选票 + 卖点候选），⛔ 不扫全市场
+ *     （偏离值要逐日腿，全市场 5000 只不可行；规则本来就只关心「会被选中的票」+「龙头」）；
+ *   · 排序键 = `max(|dev10| / 100, |dev30| / 200)` 降序 —— 两个窗口按各自红线归一，才可比；
+ *   · 只收 `severe`；没有 ⇒ null（§10 判不出 ≠ 没异动，调用方要自己交代）；
+ *   · `opts.isEligible(name, fact)` 可再收窄（第三十四条只认主板），缺省全放行。
+ *
+ * @param {Map<string,object>|Array<object>} facts 票名 → fact（或 fact 数组，元素需带 name）
+ * @param {{isEligible?:function(string,object):boolean}} [opts]
+ * @returns {{name:string, fact:object, score:number}|null}
+ */
+function pickSevereDeviation(facts, opts) {
+  const o = opts || {};
+  const eligible = (typeof o.isEligible === 'function') ? o.isEligible : function () { return true; };
+  const list = [];
+  if (facts instanceof Map) {
+    facts.forEach(function (f, name) { list.push({ name: String(name || ''), fact: f }); });
+  } else if (Array.isArray(facts)) {
+    facts.forEach(function (f) {
+      if (f && f.name) list.push({ name: String(f.name), fact: f });
+    });
+  }
+  let best = null;
+  list.forEach(function (x) {
+    if (!x.name || !x.fact) return;
+    if (deviationRuleStage(x.fact) !== DEV_RULE_SEVERE) return;
+    if (!eligible(x.name, x.fact)) return;
+    const d10 = _absNum(x.fact.dev10);
+    const d30 = _absNum(x.fact.dev30);
+    const score = Math.max(
+      d10 === null ? 0 : d10 / 100,
+      d30 === null ? 0 : d30 / 200
+    );
+    if (!best || score > best.score) best = { name: x.name, fact: x.fact, score: score };
+  });
+  return best;
+}
+
+function _absNum(v) {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(String(v).replace(/[%,+\s]/g, ''));
+  if (!isFinite(n)) return null;
+  return Math.abs(n);
+}
+
+/** 【纯函数】档位 → 人话（买点行 / 卖点行说明的第一句） */
+function deviationStageText(fact) {
+  const st = deviationRuleStage(fact);
+  if (st === DEV_RULE_SEVERE) return '已达交易所严重异常波动标准';
+  if (st === DEV_RULE_NEAR) return '逼近交易所偏离红线';
+  return '';
+}
+
+/**
+ * 【纯函数】买点行说明（第三十六条）——「为什么不能买 + 离红线多远 + 口径」。
+ *
+ * 用户口径：「你要有说明文字提醒」⇒ 这行必须能独立看懂，不能只留一个标签。
+ *
+ * @param {object} fact
+ * @param {{basis?:''|'auction'|'close', asOf?:string}} [opts]
+ * @returns {string}
+ */
+function deviationRuleBuyNote(fact, opts) {
+  const o = opts || {};
+  const st = deviationRuleStage(fact);
+  if (!st) return '';
+  const head = st === DEV_RULE_SEVERE
+    ? '已达交易所「严重异常波动」标准（越线）'
+    : '逼近交易所偏离红线（红线的 ' + Math.round(DEV_NEAR_RATIO * 100) + '%）';
+  const nums = [];
+  if (_hasNum(fact.dev10)) nums.push('10日偏离 ' + _signed(fact.dev10) + '%（红线 +100% / −50%）');
+  if (_hasNum(fact.dev30)) nums.push('30日偏离 ' + _signed(fact.dev30) + '%（红线 +200% / −70%）');
+  const basis = o.basis === 'auction'
+    ? '口径：9:25 竞价（盘中判「开盘前会不会触发」）'
+    : (o.basis === 'close' ? '口径：收盘' : '');
+  const recap = '偏离值 = 个股累计涨幅 − 对应指数累计涨幅（复利区间差），只算 10 日 / 30 日两个窗口';
+  return '【第' + DEV_RULE_NO + '条 · ' + DEV_NEAR_RULE_TAG + '】' + head +
+    (nums.length ? '：' + nums.join('、') : '') + '。' +
+    (basis ? basis + '；' : '') + recap + '。出现这个标签 ⇒ 今天这只票不给买点（题材块里其它票照常）。';
+}
+
+/**
+ * 【纯函数】卖点行说明（第三十六条·b）——「为什么当天必须出掉」。
+ *
+ * @param {object} fact
+ * @param {{basis?:''|'auction'|'close', prevActionText?:string}} [opts]
+ *        `prevActionText` = 原本的卖点动作（竞价卖 / 尾盘卖 / 持有…），写进说明便于对照
+ * @returns {string}
+ */
+function deviationSellNote(fact, opts) {
+  const o = opts || {};
+  const st = deviationRuleStage(fact);
+  if (!st) return '';
+  const head = st === DEV_RULE_SEVERE
+    ? '已达交易所「严重异常波动」标准'
+    : '逼近交易所偏离红线';
+  const nums = [];
+  if (_hasNum(fact.dev10)) nums.push('10日偏离 ' + _signed(fact.dev10) + '%');
+  if (_hasNum(fact.dev30)) nums.push('30日偏离 ' + _signed(fact.dev30) + '%');
+  const basis = o.basis === 'auction' ? '（9:25 竞价口径）' : (o.basis === 'close' ? '（收盘口径）' : '');
+  const prev = String(o.prevActionText || '').trim();
+  return '【第' + DEV_RULE_NO + '条 · ' + DEVIATION_SELL_TAG + '】' + head +
+    (nums.length ? '：' + nums.join('、') : '') + basis +
+    ' ⇒ 今天【当天出掉】，不留到明天（异动票次日大概率继续被监管 / 情绪反噬）。' +
+    (prev ? '（原卖点动作：' + prev + '）' : '');
+}
+
+/**
+ * 【纯函数】§10 缺口说明：这一屏有多少只票的偏离值「判不出」。
+ * 用户口径是「有这个标签就不能买」—— 那「算不出来」必须说出来，⛔ 不能静默当成安全。
+ */
+function deviationRuleGapText(facts) {
+  if (!(facts instanceof Map) || facts.size === 0) return '';
+  let bad = 0;
+  facts.forEach(function (f) { if (!f || f.ok !== true) bad++; });
+  if (bad === 0) return '';
+  return '⚠️ 偏离值有 ' + bad + '/' + facts.size + ' 只算不出（逐日腿或指数腿缺）⇒ 这 ' + bad +
+    ' 只【没有施加】逼近红线限制，不是「已确认安全」。';
+}
+
+function _hasNum(v) {
+  return v !== null && v !== undefined && v !== '' && isFinite(Number(String(v).replace(/[%,+\s]/g, '')));
+}
+function _signed(v) {
+  const n = Number(String(v).replace(/[%,+\s]/g, ''));
+  return (n >= 0 ? '+' : '') + n.toFixed(2);
+}
+
+
 // ────── ../src/logic/topicvolratio/tvrb-constants.js ──────
 // tvrb-constants.js — 「题材量比」看板的【全部常量与文案】（纯数据，零逻辑，§15）
 //
@@ -8650,7 +10737,8 @@ function pickRange10Backup(pool, opts) {
 //   · 阈值用常量，⛔ 不在函数里写死 4 / 8 / 2；
 //   · 文案里的数字用常量拼接（buildTvrbRulesLines 依赖这条）；
 //   · TONE 一律引用已有的（EBB_NO_BUY_TONE 等），⛔ 别为每枚标签新造颜色。
-
+// ★ [DEV-RULE 2026-11-25] 第三十六条「逼近红线不买」标签的唯一来源（§6 不另写字面量）。
+//   ⚠️ 只 import 一个常量，且 deviation-rule-facts 不反向依赖本文件 ⇒ 无循环。
 /**
  * ★ [EBB-20D 2026-10-22 用户口径] 「退潮事件计数」的窗口 = 近【20 个交易日】。
  *
@@ -8955,6 +11043,20 @@ const WEAK_HUDDLE_TITLE =
   '且正好属于那个退潮题材 ⇒ 行情差时资金会抱团最强的市场龙头，它可以作为当天买入的票。' +
   '⚠️ 它同时仍在下面的灰化块里出现一次（那块照旧灰化、不恢复）—— 题材结论与股票结论是两件事。';
 
+/**
+ * ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 用户口径，逐字] ★★
+ *   「现在是抱团规则也是一样当天竞价跌停，抱团就不成立了。这是个硬性标准。
+ *     8月21一鸣食品，9/16 国芳、11/2 新华都是竞价跌停，30条就不成立」
+ *   「30条只加上当天竞价跌停的情况，变灰色……说明抱团不成立，不及预期，确实不能买了」
+ *
+ * ⇒ 抱团票自己 9:25 竞价跌停（判据 = `limit-up.js#getAuctionLimitState`，与「涨跌停」看板同一实现）
+ *   ⇒ 这一只今天【不买】：行灰化 + 这枚标签 + 不计入「选出 N 只」。⛔ 不删除（用户「变灰色」）、
+ *   ⛔ 不替补（空仓）。第三十五条不适用（用户「35条不用改」）。
+ */
+const WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG = '抱团不成立 · 竞价跌停';
+/** 配色档：与【逼近红线不买 / 异动不买】同一档深墨（`ABNORMAL_NO_BUY_TONE` 也是它；灰化行下唯一可读档，⛔ 不新造 CSS） */
+const WEAK_HUDDLE_LIMITDOWN_NO_BUY_TONE = EBB_NO_BUY_TONE;
+
 // ══【第三十五条 · 30日涨幅抱团（补涨让路版）】══════════════════════════════════════════
 // 用户口径（2026-11-18，逐字）：
 //   「现在新增了30日涨幅，需要在约束下，需要再新添新规……如果有同题材的股票在30日涨幅中排前三，
@@ -8989,6 +11091,38 @@ const TOP30_HUDDLE_TITLE =
   '有票与本灰色题材块同大类 ⇒ 说明这个题材的龙还强势、没死透，行情差时会继续抱团最强的那个，' +
   '**还没轮到补涨** ⇒ 选这只最强的抱团，第三十条/第三十一条/第三十二条今天一条都不用。'
   + '⚠️ 它同时仍在下面的灰化块里出现一次（那块照旧灰化、不恢复）—— 题材结论与股票结论是两件事。';
+
+// ══【第三十七条 · 新龙续命】══════════════════════════════════════════════════════════════
+// 用户口径（2026-11-28，逐条确认）：
+//   「1.范围对的空仓提醒日 2.标签是新龙续命 3.同日多票，原版可以分开，票重复不要紧，
+//     这样就能相互印证，更加说明这只票的可靠性。简洁版可以合并成一只，并同时打上标签。
+//     注意说明文字也一起写上。4.你说的优先级基本对的。」
+//
+// 一句话：**空仓日里，昨天买点侧真的买了、今天仍是所在题材龙一的票 ⇒ 续命买入**。
+//   · 只认【第十九条空仓提醒】命中的日子（cashAlert.show）；
+//   · 昨日「真的买了」= `collectBuyNames` 可买口径（灰行不算，⛔ 不算「选了但没买」的灰票）；
+//   · 今日「仍是龙一」= 买点侧 9:26 竞价口径龙位 rank === 1（与选股同一把尺子，§6）。
+// ⛔ 不加「20 日内从未进前五」这个附加条件（9/18 澳弘电子反例：进了前五后续也可以很强）。
+// ⚠️ 优先级：三十四（全场空仓）> 三十六（逼近红线）> 二十六（题材次日禁入）> 本条 > 十九（空仓提醒）。
+//   ⇒ 高优先级命中时本条整块让路；本条命中时才轮到「空仓提醒」被续命票顶掉。
+const NEW_DRAGON_LIFE_RULE_NO = '三十七';
+/** 动作标签（买点行上唯一那枚「买」字辈） */
+const NEW_DRAGON_LIFE_TAG = '新龙续命';
+/** 独立买点块的合成题材头（渲染在灰化容器之外的那一段的标题） */
+const NEW_DRAGON_LIFE_BLOCK_TOPIC = '新龙续命 · 买点';
+/**
+ * 配色档：独立一档【靛蓝 newlife】。
+ * ⚠️ 原来先复用第三十条的紫罗兰 weakhuddle，但那条也是「空仓日逆势还能买」，
+ *   两条同色后屏幕上分不清是谁出的票 ⇒ 按本看板既有规矩（每条规则一色）单独给一档。
+ *   紫罗兰 = 第三十条弱势切抱团；青绿 = 第三十五条；橙 = 第三十一条；靛蓝 = 本条。
+ */
+const NEW_DRAGON_LIFE_TONE = 'newlife';
+/** 悬停说明（文案唯一出处；组件只渲染 Logic 给的值，§21） */
+const NEW_DRAGON_LIFE_TITLE =
+  '第三十七条【新龙续命】：今天命中「建议空仓」提醒（第一题材平均竞价量比 < 25、整段灰化），' +
+  '但这一只是你【昨天买点侧已经买过】的票，今天它【仍然是所在题材的龙一】⇒ 说明它没有跟着退潮，' +
+  '反而是新龙头还在续命，所以今天不空仓、继续持有（不是今天新开仓）。' +
+  '⚠️ 它同时仍会在下面的灰化块里出现一次（那块照旧灰化、不恢复）—— 题材结论与股票结论是两件事。';
 
 /**
  * ══ 【补涨题材 · 买点】标签组（第三十一条 · 2026-10-27 用户口径）══════════════════════════
@@ -9120,6 +11254,22 @@ const SECOND_TOPIC_VOLWEAK_NO_BUY_TAG = '题材量比不达标 · 不开新仓';
 const SECOND_TOPIC_VOLWEAK_NO_BUY_TONE = EBB_NO_BUY_TONE;
 
 /**
+ * ══ 【第四·d · 大题材第二只十日涨幅卡】的覆盖式标签 ══
+ *    ★★ [RULE-4D 2026-11-29 用户口径]
+ *
+ * 用户原话：「大题材的第 2 只票……再收紧下规则，龙二如果没有进 10 日涨幅前 10 就灰掉，
+ *   也就是不能买」「判不出，算灰的，但要有提醒」「不延顺，只留龙一」。
+ * ⇒ 数量 > 8 只（取 2 只）的题材：第二只票必须进【10 日涨幅·主板前十（9:26 竞价口径，含第 10）】；
+ *   没进 / 名次判不出 ⇒ 只灰这一行、今天不买、⛔ 不延顺（本题材实际只买第一只）。
+ *
+ * ⛔ 不复用【第二只未进…】以外的任何一枚「不买」标签：成因不同（这条只针对第二只票），
+ *   用户恰恰靠成因核对判定（与 SECOND_TOPIC_VOLWEAK 同一理由）。
+ */
+const BIG_SECOND_R10_NO_BUY_TAG = '第二只未进十日榜 · 不买';
+/** 配色档：与其它「不开新仓 / 不买」标签同一档（灰化后只看明度，⛔ 不新造颜色） */
+const BIG_SECOND_R10_NO_BUY_TONE = EBB_NO_BUY_TONE;
+
+/**
  * ══ 【总龙首次分歧 · 买点】标签组（第十九轮补丁⑧ · 2026-10-20 用户口径）══════════════════
  *
  * 用户原话：「市场总龙一，第一次出现分歧的时候，是买点。像新华传媒10月19日出现分歧，一般开盘
@@ -9209,6 +11359,45 @@ const SWITCH_RULE_NO = '二十八';
 const NEW_DRAGON_TAG = '新龙买';
 /** 配色档：复用【退潮替补买】的琥珀金（本看板「今天真要买的例外」同一套语义色，⛔ 不新造一档） */
 const NEW_DRAGON_TONE = EBB_SECOND_BUY_TONE;
+
+/**
+ * ★★ [NEXT-DAY-BUY 2026-11-27 用户口径 · 规则手册八修] 第二十八条的动作标签改成【次日买】。
+ *
+ * 用户原话（逐字）：
+ *   「还有第二十八条选票是对的，但是买点不对，应该是在次日买。也就是说你在买点侧那里打上标签
+ *     次日买，股票名称打上删除符。这样我就知道是明天买。」
+ *
+ * ⇒ **选票结论一个字节都不改**（谁被选中、选几只，全照原规则算），只改【买点时间】：
+ *    · 今天：标签 = 【次日买】、股票名打删除符、⛔ 不进 `buyNames`（今天不买）；
+ *    · 明天：由 `nextday-buy.js#buildNextDayCarryBlock` 以【新龙买】的身份承接进来。
+ *
+ * 🔴 为什么【不许】把这枚标签加进 `NO_BUY_ACTION_TAGS`：
+ *    那张表是「今天不给买点」的判据（退潮不买 / 异动不买…），命中就剔出 `buyNames` 且不计入
+ *    「选股 N 只」。而本条是「今天不下单、明天买」，**选股结论仍然成立** ⇒ 一加进去，
+ *    顶部会变成「选股 0 只」，用户会以为今天没选出票（那正是他要纠正的那个误读）。
+ *    ⇒ 它靠 `p.buyNextDay` 这一个独立旗子区分「明天买」与「今天买」，⛔ 不复用禁买标签。
+ */
+const NEXT_DAY_BUY_TAG = '次日买';
+/** 配色档：与新龙同一档（同一条规则，只是延迟一天执行） */
+const NEXT_DAY_BUY_TONE = NEW_DRAGON_TONE;
+
+/**
+ * ★★ [NEXT-DAY-BUY-2 2026-11-27 用户口径 · 规则手册九修] 次日承接块的标签 = 【继承买】。
+ *
+ * 用户原话（逐字）：
+ *   「11月20日，华东重机如果是继承11月19日的，题材量比买点侧那里应该再打上标签【继承买】，
+ *     不然我不知道是不是继承的票，还是其它规则选出的票，买点侧文字也要说明下。……
+ *     因为有些规则它次日刚好也选了这只票。不区分的话，不知道来源。」
+ *
+ * 🔴 为什么不能继续沿用【新龙买】：
+ *    同一天里，同一只票**可能既被今天的某条规则选中、又是昨天切换日选出的新龙**。
+ *    两行都写【新龙买】 ⇒ 用户分不清「哪一行是今天现选的、哪一行是昨天选出今天才买的」。
+ *    ⇒ 承接块统一打【继承买】（来源 = 上一交易日的第二十八条），今天现选的那些照旧各自标签。
+ *    ⚠️ 标签不同但**都算今天真要买**（进 `buyNames` + 计入「选股 N 只」），别拿这一枚标签当禁买用。
+ */
+const NEXT_DAY_CARRY_TAG = '继承买';
+/** 配色档：与新龙同一档（同一条规则的第二段生命周期：昨天选、今天买） */
+const NEXT_DAY_CARRY_TONE = NEW_DRAGON_TONE;
 /** 候选榜只数（用户口径：「如果前五找不到，你就找前八的，不用前五的，改用排名前八的」） */
 const NEW_DRAGON_TOP_N = 8;
 /**
@@ -9293,9 +11482,18 @@ const RANGE10_BACKUP_TAG = '十日涨幅候补买';
 const RANGE10_BACKUP_LABEL = '第十日周期候补 · 买点（第' + RANGE10_BACKUP_RULE_NO + '条）';
 
 /**
- * ══【第三十四条 · 监管异动 · 十日涨幅硬上限】══════════════════════════════════════════
+ * ══【第三十四条 · 监管异动】══════════════════════════════════════════════════════════
  *
- * 用户口径（2026-11-13 原话，逐字）：
+ * ★ 判定口径（2026-11-25 起，现行）：交易所「严重异常波动」——
+ *   10 日【收盘价格涨跌幅偏离值】累计 ≥ +100% / 30 日 ≥ +200%（负向 ≤ −50% / ≤ −70%）。
+ *   数字唯一来源 `auction/abnormal-deviation.js#DEV_THRESHOLDS`；
+ *   规则层判据 `auction/deviation-rule-facts.js#isDeviationOverRedLine`。
+ *   ⚠️ 位移：换成官方口径后 11-11（东方海洋 +100.01%）才是异动日，11-12 的 +99.14% 只是逼近。
+ *
+ * ★ 判定对象（2026-11-25 收窄）：只有【市龙一】（30 日涨幅第 1 名·主板）越线才构成监管异动；
+ *   其它票越线属于【个股异动】，只走第三十六条（灰那一只，不空仓）。
+ *
+ * 用户口径来源（2026-11-13 原话，逐字）：
  *   「昨天11月12日，题材量比选股那里忽略了一个重要判断依据那就是，监管异动，所有大a主板
  *     10日涨幅不能超过100%，东方海洋，昨天竞价口径就超过100%了，属于严重异动了，这个异动很要紧，
  *     几乎所有的规则都适合，一旦总龙一股票异动，所在题材的股票次日都会崩盘，甚至带动情绪崩盘，
@@ -9304,66 +11502,246 @@ const RANGE10_BACKUP_LABEL = '第十日周期候补 · 买点（第' + RANGE10_B
  *     题材量比那里，有文字提醒说明醒目些，十日达到100%异动，提示空仓，选出的票整块变灰色
  *     （不用去掉），还有总龙一异动次日，一般大盘环境都不太好，也要空仓，不再选票，这个异动很严重，
  *     会带崩情绪，市场几乎所有的票都不好，所以异动次日（像今天），要提示空仓，不在买进任何股票。」
+ *   ⚠️ 其中【「十日涨幅不能超过 95%」这一句已作废】（2026-11-25 换官方偏离值口径）；
+ *      其余三句（异动 ⇒ 空仓且票不去掉、异动次日 ⇒ 也空仓不选票）**至今有效**。
  *
  * ── ★★ [FULL-MARKET 2026-11-13 用户当场纠正 · 最高口径] 只有一条触发线 ──────────────
  *   用户原话（逐字）：「是整个题材的，你没听懂吗？也就是全场整片灰，整个市场也是灰色，
  *     没有票可以买，我都说了总龙一影响范围很大的。这个波及到所有的票。」
- *   ⇒ **十日涨幅（竞价口径）> 97% 就是【全场级监管异动】**：
+ *   ⇒ **越过官方红线就是【全场级监管异动】**：
  *       · 后果一律 = 整个市场整片灰 + 大字【空仓】+ 一张票都不买；
- *       · 触发源可以是总龙一 / 昨日总龙一 / 任何一只会被选中的票，
- *         但【后果波及所有票】——⛔ 不是「跳过那只、顺延下一只」，⛔ 不是「只该题材不买」；
- *       · 之前把 97~100 做成「票级顺延」是**理解错误**，已被用户当场否掉。
- *   ⇒ 实现：`isOverRange10Cap`（near || abnormal）是【唯一全场禁买判据】；
- *      near 与 abnormal 只是【文案程度分级】，**后果完全相同**。
- *      ⚠️ 100%（TVRB_RANGE10_ABNORMAL）只表示「交易所严重异常波动、程度更重」，
- *          ⛔ 不再作为「要不要全场空仓」的分界线。
- *   ★ [CAP-97 2026-11-13 晚间用户修订] 自定义上限 95 → **97**：11-11 东方海洋真实竞价口径
- *     `95.711445%` 必须落在【正常】区间（用户「11月11日这样能正常运行」）。
- *     用户原话（逐字）：「不是这样的，超过95%该题材或者股票就比较危险，你把它调到97%吧，
- *     这样就比较合理些，11月11日这样能正常运行，超过97%该题材或者股票就不能选，监管异动了」。
- *     ⛔ 上面 609~617 行的 11-13 早间原话「不能超过95%」保留作历史，【以本修订为准】。
+ *       · 【后果波及所有票】——⛔ 不是「跳过那只、顺延下一只」，⛔ 不是「只该题材不买」。
+ *   ⇒ 实现：`deviation-rule-facts.js#isDeviationOverRedLine` 是【唯一全场禁买判据】；
+ *      `near`（红线 ×0.9）**不空仓**，它走第三十六条只禁这一只 —— 结构上把两者分开，
+ *      就是为了不再出现「两把尺子混成一个布尔」。
  *
  * ── 三种触发形态（kind，见 logic/topicvolratio/abnormal-10d.js）──────────────────────
- *   三者判据统一 > 97%，后果【完全相同】(全场空仓)：
- *   'nextDay'   总龙一 / 全市场最高票【昨日】> 97% ⇒ 今天是【异动次日】⇒ 空仓，
+ *   ★★ [DEV-RULE 2026-11-25 口径统一] 判据统一 = 【越官方严重异常波动红线】
+ *      （10日偏离 ≥ +100% / 30日 ≥ +200%；负向 ≤ −50% / −70%）。
+ *      后果仍然【完全相同】(全场空仓)：
+ *   'nextDay'   市龙一【昨日】越线 ⇒ 今天是【异动次日】⇒ 空仓，
  *               并清掉所有「今天还能买」的特殊通道（退潮替补 / 新龙 / 十日候补 /
  *               弱势抱团 / 补涨题材）—— 用户「不再选票」「不再买进任何股票」。
- *   'leaderNow' 总龙一 / 全市场最高票【今日】（9:26 竞价口径）> 97% ⇒ 当日异动 ⇒ 同样空仓。
- *   'stock'     某只【会被选中的票】> 97% ⇒ 空仓（整片灰、票保留）。
+ *   'leaderNow' 市龙一【今日】（9:25 竞价口径）越线 ⇒ 当日异动 ⇒ 同样空仓。
  *   ⚠️ 票【照常列出】（用户「不用去掉」），但不给买点、不计入「选出 N 只」。
  *
  * ── 实测（这条口径的来历，真实落地数据）────────────────────────────────────────────────
- *   东方海洋 十日涨幅（竞价口径）：11-11 = **95.711445%**（97 线以下 ⇒ 正常运行）、
- *   11-12 = **100.78%**（异动成立）、11-13 = 73.14%；
+ *   东方海洋：旧口径十日涨幅（竞价）11-11 = 95.711445%（旧 97 线以下 ⇒ 当时判「正常」）、
+ *   11-12 = 100.78%（旧口径的异动日）、11-13 = 73.14%。
+ *   ★ 换成官方偏离值后【位移】了：11-11 的 10日偏离 = **+100.01% ⇒ 异动日**；
+ *     11-12 的 10日偏离 = **+99.14% ⇒ 只是逼近红线**（差 0.86 点）。
  *   它在 11-12 是 20日涨幅第 1 名（收盘 146.92%），11-13 仍是第 1 名（竞价 135.61%）。
- *   ⇒ 若只看【今日】数值，11-13 这条规则根本不会触发（73.14% ＜ 97%）——
- *     所以【必须】同时看【昨日】那份（组合式注入的 prevRange10），这正是用户说的「异动次日」。
+ *   ⇒ 若只看【今日】数值，11-13 这条规则根本不会触发（73.14% 早已回落）——
+ *     所以【必须】同时看【昨日】那份（收盘口径），这正是用户说的「异动次日」。
  *
  * ⚠️ 为什么本条第优先级最高（排在退潮 / 总龙分歧 / 空仓提醒之前）：
  *   用户「几乎所有的规则都适合」「会带崩情绪，市场几乎所有的票都不好」——
  *   退潮是【单个题材】的预期差，异动是【全市场】的风险，两者同一天成立时以后者为准。
  */
 const ABNORMAL_RULE_NO = '三十四';
-/** 自定义禁选上限（%）：十日涨幅（竞价口径）**超过它** ⇒ 判【全场级监管异动】
- *  = 整个市场整片灰 + 空仓 + 一张票都不买。
- *  ★ [CAP-97 2026-11-13 晚间] 用户把 95 上调到 97（让 11-11 的 95.711445% 正常运行）。
- *  ★★ [FULL-MARKET] ⛔ 这不是「票级禁选线」：越过它一声令下全场不买，
- *     ⛔ 不许跳过该票顺延下一只；100% 只表示程度更重，⛔ 不是是否空仓的分界。
- *  ⛔ 全项目只此一处定义，文案一律动态拼本常量，不许再写死 95 / 97。 */
-const TVRB_RANGE10_CAP = 97;
-/** 交易所「严重异常波动」红线（%）：★ [FULL-MARKET] 只用于文案【程度分级】，
- *  ⛔ 不再作为「要不要全场空仓」的分界线（> 97 就已经全场空仓）。 */
-const TVRB_RANGE10_ABNORMAL = 100;
+
+/**
+ * ★★ [LEADER-NEAR-TOPIC 2026-11-29 用户口径，逐字] ★★
+ *   「8月17日，哈药股份作为30日涨幅竞价口径，市龙一，当天逼近红线不买，这个会影响到同题材的
+ *     百花医药也不能买」「10日窗口和30日窗口看哪个先逼近了，就可以判断连带关系」
+ *   「同题材判定：任一题材有交集就算」「被禁的票……变灰色 + 标签」「不替补」「只约束30日涨幅市龙一」
+ *
+ * ⇒ 第三十八条：市龙一（30日涨幅第1·主板）**当天**9:25 竞价口径的官方偏离已逼近红线（10日或30日
+ *   任一先到）⇒ 它所属**任一题材**有交集的其它买点票：灰化 + 【同题材不买 · 龙一逼近红线】、
+ *   从 buyNames 剔除、⛔ 不替补。触发对象只有市龙一（⛔ 不是 20 日总龙一）。
+ */
+const LEADER_NEAR_TOPIC_RULE_NO = 38;
+const LEADER_NEAR_TOPIC_NO_BUY_TAG = '同题材不买 · 龙一逼近红线';
+/** 深墨灰化档（与逼近红线不买 / 异动不买同一档，⛔ 不新造 CSS） */
+const LEADER_NEAR_TOPIC_TONE = EBB_NO_BUY_TONE;
+
+/**
+ * ★★ [R29-TOPIC-GATE 2026-11-29 用户口径，逐字] ★★
+ *   「9月21日，29条候补选出了和顺石油，它所在题材3只，平均竞价量比11.6，都不符合」
+ *   「阈值就是按照常规的阈值啊，只数小于4，平均竞价量比小于25」「必须是两个都不达标，29条要灰化不选」
+ *   「不知道达不达标，灰化处理就行」「剔除后……要写进说明」
+ *
+ * ⇒ 第二十九条（十日涨幅候补）追加闸门：候选票所在题材【只数 < 4 **且** 平均竞价量比 < 25】
+ *   ⇒ 这一只【灰化不选】（标签如下），照常出块让人看见原因、⛔ 不替补、⛔ 不顺延。
+ *   §10 特例（用户明确要求）：只数 / 量比【判不出】⇒ 同样灰化（不知道达不达标就不买）。
+ *   只数 ≥4 或 量比 ≥25 任一达标 ⇒ 照常选（不是「两个都达标」，是「两个都不达标才剔」）。
+ */
+const R29_TOPIC_GATE_MIN_COUNT = 4;      // 常规阈值：题材只数 ≥4
+const R29_TOPIC_GATE_NO_BUY_TAG = '29条不选 · 题材只数·量比不达标';
+/** 深墨灰化档（与其它不买标签同一档，⛔ 不新造 CSS） */
+const R29_TOPIC_GATE_TONE = EBB_NO_BUY_TONE;
+
+/**
+ * ★★ [ROUNDABOUT 2026-11-29 用户口径，逐字] ★★
+ *   「只是主板的，非主板的不适合这条规则」
+ *   「前面两天有没有连续两天竞价口径逼近红线的，当天又高开的……当天的竞价口径偏离值是脱离红线的」
+ *   「竞价大于0%就行」「（要求跌停）这个不用要求」
+ *   「你就单独开一条规则给这类特殊情况，那个UI设计就像其它规则一样，要说明的」
+ *   「灰化范围现在阶段是题材块，其它不是」
+ *
+ * ⇒ 第三十九条【绕异动成功（假死回生）】：只主板；前两个交易日在【同一个窗口】（10日 或 30日）
+ *   连续两天 near（`dev ∈ [0.9×thr, thr)`）；当天该窗口脱离（`dev < 0.9×thr`）且 9:25 竞价涨幅 > 0
+ *   ⇒ 这只票当天是【唯一可买】，常规题材块里其它票全部灰化（只灰题材块，其它通道不动）。
+ *   命中股不在任何题材块里 ⇒ 另开独立买点块（灰化容器之外）。
+ *   ⛔ 与第三十四条：全场空仓时让位（空仓更严）。
+ */
+const ROUNDABOUT_RULE_NO = 39;
+/** 命中股的动作标签（买点档，⛔ 不进 `NO_BUY_ACTION_TAGS`） */
+const ROUNDABOUT_BUY_TAG = '绕异动成功';
+/** 买点配色档：复用【新龙续命】那一档（⛔ 不新造 CSS） */
+const ROUNDABOUT_BUY_TONE = NEW_DRAGON_LIFE_TONE;
+/** 独立买点块的标题（渲染在灰化容器之外） */
+const ROUNDABOUT_BLOCK_TOPIC = '绕异动成功 · 买点';
+/** 常规题材块里被本条灰化的行标签（不买档，必须并入 `NO_BUY_ACTION_TAGS`） */
+const ROUNDABOUT_GRAY_TAG = '绕异动 · 其它不买';
+/** 深墨灰化档（与其它不买标签同一档，⛔ 不新造 CSS） */
+const ROUNDABOUT_GRAY_TONE = EBB_NO_BUY_TONE;
+
+/**
+ * ★★ [NEW-CYCLE 2026-12-02 用户口径，逐字] ★★
+ *   「判断它是不是首次股票数量过百……前两天股票数量少于80，然后当天数量过百。
+ *     相当于是首次过百。就像11月30日那次，前面两天数量都少于80只，单天数量超过100」
+ *   「按照题材数量选票，先选出数量最多的题材，再从这这个题材中选2只股票」
+ *   「从上面这个题材中选出二板或者三板的非一字涨停的票各一只……10日涨幅较高的（竞价口径）」
+ *   「抱团瓦解……之前那些抱团规则在这个节点上会失效的」
+ *   「除了续命，其它全部灰化，因为续命实际上不是买点」
+ *
+ * ⇒ 第四十条【首日破百 · 新周期】：
+ *   · 触发（2026-12-07 用户放宽）：前一交易日 < 100、当天 > 100（严格）⇒ 首次破百；
+ *     不再要求前两日 < 80（06-22 / 06-29 这类「前一日 90 多、今天破百」也算首日）。
+ *   · 选题材：核心大类里【竞价一字最多】的题材（只主板、9:25 竞价一字；并列取数量最多；总成员 < 4 作废）。
+ *   · 选票：同第42/43条 —— 20日竞价口径总龙 + 同题材连板最高（含竞价一字，挂「等下杀买」）；可只买 1 只。
+ *   其它全部让路/灰化，唯一保留第三十七条【新龙续命】；卖点侧不变。
+ *
+ * ⚠️ 阈值必须是严格比较（用户口径「少于 100」「超过 100」）：
+ *   正好 100 都【不算】触发。
+ */
+const NEW_CYCLE_RULE_NO = 40;
+/** 触发阈值：前一交易日必须 < 100；当天必须 > 100（严格） */
+const NEW_CYCLE_PREV_BELOW = 100;
+const NEW_CYCLE_TODAY_MIN = 100;
+/** 命中股的动作标签（买点档，⛔ 不进 `NO_BUY_ACTION_TAGS`） */
+const NEW_CYCLE_BUY_TAG = '首日破百 · 新周期买';
+/** 买点配色档：复用【新龙续命】那一档（⛔ 不新造 CSS） */
+const NEW_CYCLE_BUY_TONE = NEW_DRAGON_LIFE_TONE;
+/** 独立买点块的标题（渲染在灰化容器之外） */
+const NEW_CYCLE_BLOCK_TOPIC = '首日破百 · 新周期（第四十条）';
+/** 其它买点行被本条灰化时的标签（不买档，必须并入 `NO_BUY_ACTION_TAGS`） */
+const NEW_CYCLE_GRAY_TAG = '首日破百 · 其它不买';
+/** 深墨灰化档（与其它不买标签同一档，⛔ 不新造 CSS） */
+const NEW_CYCLE_GRAY_TONE = EBB_NO_BUY_TONE;
+
+/**
+ * ★★ [FAKE-BREACH 2026-12-07 用户口径，逐字] ★★
+ *   「需要在限制下，如果破百日，最多一字数量是1的，那个规则是失效的，也就是40条加这个限制，
+ *     一字数量大于等于2可以。不然破百日也是空仓日，因为太弱了，很容易吃面，大亏。
+ *     这个叫伪破百日。伪破百日空仓，次日也空仓，因为很危险。之后按照旧规则。重新来重新洗牌。」
+ *   「是的同一个尺子啊。」（一字口径 = 第40条选票用的竞价一字，⛔ 不是收盘一字）
+ *   「伪破百当天……一只不留，完全空仓」「次日（D+1）也空仓」「D+2 起彻底回到旧规则」
+ *
+ * ⇒ 第四十条的【伪破百日】限制（不是新规则、是第40条的判定条件，编号仍写 40）：
+ *   · 判据：破百日当天，【一字最多的题材】的竞价一字数 < 2 ⇒ 伪破百；
+ *   · 一字口径：与老实盘破百那天选题材用的同一把尺子（题材 toggle 统计条 `yiziCount`，
+ *     数该题材全部正式成员，含创业板 / 北交所）—— 「不变啊」；
+ *   · 动作：当天【完全空仓】、一只观察行都不留（顶部标语写清原因 + 列出题材与一字数）；
+ *     次日（第41条）同样空仓；D+2 起回到旧规则（第42/43条新周期窗口⛔不启动），
+ *     直到下一次真破百（一字 ≥ 2）才重新开周期。
+ * ⚠️ 判不出（一字统计缺失）⇒ ⛔ 不得当伪破百（§10 判不出 ≠ 空仓），照常走第40条。
+ */
+const FAKE_BREACH_MIN_YIZI = 2;
+/** 伪破百日顶部标语的大字标题（买点侧整段灰化的驱动仍是 cashAlert.show） */
+const FAKE_BREACH_CASH_HEADLINE = '伪破百日 · 一字不足 2 只 ⇒ 空仓，不进票';
+/** 伪破百次日（第41条不启动）的顶部标语 */
+const AFTER_FAKE_BREACH_CASH_HEADLINE = '伪破百次日 · 空仓';
+/** 伪破日被灰化行的标签（不买档，必须并入 `NO_BUY_ACTION_TAGS`） */
+const FAKE_BREACH_GRAY_TAG = '伪破百 · 空仓不买';
+/** 深墨灰化档（与其它不买标签同一档，⛔ 不新造 CSS） */
+const FAKE_BREACH_GRAY_TONE = EBB_NO_BUY_TONE;
+
+/**
+ * 第四十一条【首日破百次日 · 持有/买入昨日龙】（2026-12-07 用户口径修订）
+ *
+ * 用户原话：「首破百次日，昨天买入的龙，次日继续持有。或者买入。添加UI在买点侧，打上标签或者说明，
+ *   原来的规则是41条空仓，现在改下，首破百次日应该持有昨天的买入的股票。因为次日全市场几乎大跌，
+ *   能扛跌的只有昨日买入的龙了。」
+ *
+ * 判据（纯事实，⛔ 不看任何股票）：
+ *   · 前一交易日 T-1 = 首日破百：prev2(T-2) < 100、prev(T-1) > 100（与第40条同一口径）；
+ *   · 今天 T 就是「破百的次日」。
+ * 动作（2026-12-07 起）：
+ *   · 不再全场空仓；只保留【昨日买点侧买过的龙】——买过的继续持有，昨天没买的今天可买入；
+ *   · 其它买点通道（异动 / 空仓日 / 抱团 / 候补 / 新龙 / 补涨 / 承接 / 续命等）一律让路 / 灰化；
+ *   · 买点侧独立块 + 标签，卖点侧同一批票同步标【持有】并写同一原因。
+ * 旧口径（2026-12-03，已退役）：全场空仓、所有买点灰化、buyNames 清空。
+ * 关系：覆盖（只保留昨日龙）；与第四十条互斥（40 = 破百当天，41 = 次日）。
+ */
+const AFTER_FIRST100_RULE_NO = 41;
+/** 命中股的动作标签（买点档，⛔ 不进 `NO_BUY_ACTION_TAGS`） */
+const AFTER_FIRST100_HOLD_TAG = '首日破百次日 · 持有昨日龙';
+/** 买点配色档：复用【新周期买】那一档（⛔ 不新造 CSS） */
+const AFTER_FIRST100_HOLD_TONE = NEW_CYCLE_BUY_TONE;
+/** 独立买点块的标题（渲染在灰化容器之外） */
+const AFTER_FIRST100_HOLD_BLOCK_TOPIC = '首日破百次日 · 持有/买入昨日龙（第四十一条）';
+/** 旧口径：全场空仓时，题材块里每一行被灰化的标签（仍用于「昨日买点名单读不到/昨天没买」的兜底） */
+// ★ [RULE41-GRAY-WORD 2026-12-07 用户报障「灰色块的标签写着首日破百次日·空仓不买，看着像旧规则」]
+//   41 条已经不是「全场空仓」了：正常情况是「持有昨日龙 + 其它买点让路」。
+//   ⇒ 灰化标签改成「让路不买」，只有真的没有昨日龙（读不到 / 昨天没买）时才在顶部标语里说「空仓」。
+const AFTER_FIRST100_GRAY_TAG = '首日破百次日 · 让路不买';
+/** 深墨灰化档（与其它不买标签同一档，⛔ 不新造 CSS） */
+const AFTER_FIRST100_GRAY_TONE = EBB_NO_BUY_TONE;
+
+/**
+ * 第四十二条【首日破百 D+2 · 新周期延续】& 第四十三条【延续至数量 <80 后恢复旧规则】（2026-12-03 用户口径）
+ *
+ * 用户原话：「首日破百次的次日（D+2），如12月2日，题材选股票数量最多的，从20日涨幅竞价口径中选题材总龙
+ *   也就是排名最靠前的那只 + 同题材连板票最高的那只，一共两只，如果题材总龙也是连板最高的票，
+ *   那么就选这只就可以了。之后的规则就是按照这个方法选股，直到早盘竞价看板股票数量小于80后，
+ *   恢复原来的规则选股（这个也可以作为一个新规）。」
+ *
+ * 窗口：D（第40条）→ D+1（第41条空仓）→ D+2（第42条）→ D+3…（第43条）→ 某天数量 < 80 恢复旧规则。
+ * 关系：40 / 41 / 42 / 43 互斥（同一天只会处于一个阶段）；42/43 覆盖其它所有买点（保留第37条续命，与40一致）。
+ */
+const NEW_CYCLE_CONTINUE_RULE_NO = 42;
+const NEW_CYCLE_WINDOW_RULE_NO = 43;
+/** 新周期延续选中的票（总龙 / 连板最高） */
+const NEW_CYCLE_CONTINUE_BUY_TAG = '新周期延续 · 买';
+const NEW_CYCLE_CONTINUE_BUY_TONE = NEW_DRAGON_LIFE_TONE;
+/** 命中日其它旧买点被灰化的标签（不买档，必须并入 `NO_BUY_ACTION_TAGS`） */
+const NEW_CYCLE_CONTINUE_GRAY_TAG = '新周期延续 · 其它不买';
+const NEW_CYCLE_CONTINUE_GRAY_TONE = EBB_NO_BUY_TONE;
+/** 恢复旧规则的阈值：早盘竞价看板数量 < 80 */
+const NEW_CYCLE_WINDOW_END_BELOW = 80;
+// ⛔ [2026-11-26 用户口径：旧自定义阈值彻底退役]
+//   原先这里的 `TVRB_RANGE10_CAP`（95 → 97）与 `TVRB_RANGE10_ABNORMAL`（100 分级）
+//   两个常量【已删除】—— 它们只被文案引用、早已不是判据，但在用户可见的说明里反复出现
+//   「自定义上限 97%」，让人误以为还在用旧口径。
+//   现役判据唯一来源：`auction/abnormal-deviation.js#DEV_THRESHOLDS`
+//     （10日收盘偏离 ≥ +100% / 30日 ≥ +200%；负向 ≤ −50% / ≤ −70%），
+//   规则层走 `auction/deviation-rule-facts.js#isDeviationOverRedLine`。
+//   ⛔ 不得再引入任何「自定义涨幅上限」常量或分支；⛔ 不许复活 95 / 97 这两个数字。
 /** 异动 / 超限票的动作标签（⛔ 不复用【退潮不买】/【分歧日不买】：成因不同，文案必须能区分） */
 const ABNORMAL_NO_BUY_TAG = '异动不买';
 /** 配色档：与【退潮不买 / 分歧日不买 / 总龙分歧不买 / 龙一跌停不买】**同一档**（深墨亮字，
  *  灰化容器下唯一还读得出来的档）。⛔ 不为它新造颜色 —— 整段都挂着 grayscale。 */
 const ABNORMAL_NO_BUY_TONE = EBB_NO_BUY_TONE;
-/** 触发形态：总龙一【昨日】十日涨幅 > TVRB_RANGE10_CAP ⇒ 异动次日（全场空仓） */
+/** 触发形态：市龙一【昨日】越【官方严重异常波动】红线 ⇒ 异动次日（全场空仓）
+ *  ★ [DEV-RULE 2026-11-25] 判据 = 官方严重异常波动（10日偏离 ≥ +100% / 30日 ≥ +200%），
+ *  ⛔ 不再是「十日涨幅 > 97%」。
+ *  ★★ [MARKET-DRAGON-ONLY 2026-11-25] 判定对象**只有市龙一**（30 日涨幅第 1 名·主板），
+ *  ⛔ 不是二十日总龙一、⛔ 不是偏离值最高的票。 */
 const ABNORMAL_KIND_NEXT_DAY = 'nextDay';
-/** 触发形态：总龙一【今日】十日涨幅 > TVRB_RANGE10_CAP ⇒ 当日异动（全场空仓） */
+/** 触发形态：市龙一【今日】越官方红线 ⇒ 当日异动（全场空仓）。同上，判定对象只有市龙一。 */
 const ABNORMAL_KIND_LEADER_NOW = 'leaderNow';
-/** 触发形态：某只入选票十日涨幅 > TVRB_RANGE10_CAP（全场空仓） */
+/**
+ * ★★ [MARKET-DRAGON-ONLY 2026-11-25] `ABNORMAL_KIND_STOCK = 'stock'`【已废除（repealed），值保留】。
+ *
+ *   它代表形态 ③「某只会被选中的票越线 ⇒ 也全场空仓」。用户当场纠正：
+ *   「不是每只股票一异动，都要提示这个的，因为很多股票都不是市龙一。这个你没理解，
+ *     他们只是属于个股异动，和题材无关。」
+ *   ⇒ 该形态**已从 `resolveAbnormalFact` 里彻底删除**，个股越线只走第三十六条（灰那一只、不空仓）。
+ *   ⚠️ 常量本身留着只为「历史快照 / 老存档里可能有这个字符串」不报错；
+ *     ⛔ 现役代码不许再产生或判断这个值 —— 一旦出现，就说明有人把错口径接回来了。
+ */
 const ABNORMAL_KIND_STOCK = 'stock';
 
 /**
@@ -9416,6 +11794,19 @@ const ABNORMAL_TOPIC_BAN_DAY_OFFSET = 2;
 const ABNORMAL_TOPIC_BAN_TAG = '异动同题材不买';
 /** 配色档：与【退潮不买 / 异动不买】同一档（深墨亮字，灰化容器下唯一还读得出来的档） */
 const ABNORMAL_TOPIC_BAN_TONE = EBB_NO_BUY_TONE;
+/**
+ * ★★ [EBB-TOPIC-MEMBER 2026-11-27] 第二十条粒度细化：退潮题材的【票级】灰化标签。
+ * 用户原话（11-27 更正）：「大消费是符合的，只是日出东方这只股票不符合而已，可以选出日出东方，
+ *   但是必须要灰色块，并打上区别标签题材退潮不选，并在下面写明原因（这类规律的股票，不指定这只），
+ *   北纬科技还是照原来规则选入的……你只是多了一个判断条件，就是看大消费选出的那只票是不是在
+ *   退潮题材中（就是我说的那个题材窜），如果在退潮题材中，就灰色，如果不在就是常规的就可以了。」
+ * ⇒ 常规选股的【题材数量 / 档位 / 顺延 / 选出哪只票】一个字都不改；只在选完之后补一刀：
+ *   命中的块灰化 + 该行换本标签 + 行内写明原因。
+ * ⛔ 不复用【退潮不买】：那是首次退潮日「整段灰化 + 全都不买」，后果不同。
+ */
+const EBB_TOPIC_BAN_TAG = '题材退潮不选';
+/** 配色档：与【退潮不买 / 异动同题材不买】同一档（同类「不给买点」必须长得一样） */
+const EBB_TOPIC_BAN_TONE = EBB_NO_BUY_TONE;
 /** 未触发时的稳定返回值（同一引用 ⇒ 不白白触发下游重算 / 重渲染，§19） */
 const TVRB_ABNORMAL_TOPIC_BAN_NONE = Object.freeze({
   active: false,
@@ -9438,12 +11829,23 @@ const TVRB_ABNORMAL_NONE = Object.freeze({
   ruleNo: ABNORMAL_RULE_NO,
   leaderName: '',
   leaderTopic: '',
-  leaderPctPrev: null,
-  leaderPctPrevText: '—',
-  leaderPctToday: null,
-  leaderPctTodayText: '—',
+  // ★★ [DEV-RULE 2026-11-25] 口径换成「官方偏离值」后，这两个字段的含义是
+  //   **10日偏离 / 30日偏离**（不是十日涨幅）。旧名 leaderPctPrev/leaderPctToday 已废除 ——
+  //   留着旧名会让下一个人以为还是涨幅，正是口径串用的温床。
+  leaderDevPrev: null,
+  leaderDevPrev30: null,
+  leaderDevPrevText: '—',
+  leaderDevPrev30Text: '—',
+  leaderDevPrevLevel: 'unknown',
+  leaderDevToday: null,
+  leaderDevToday30: null,
+  leaderDevTodayText: '—',
+  leaderDevToday30Text: '—',
+  leaderDevTodayLevel: 'unknown',
   names: Object.freeze([]),
-  nearNames: Object.freeze([]),
+  // ★ [MARKET-DRAGON-ONLY 2026-11-25] `nearNames` 随「入选票异动」形态一起删除：
+  //   near 从来不是第三十四条的事（它归第三十六条逐只灰），当年把它的名单塞进这里，
+  //   正是「一批票一起判」那套错口径的残留。⛔ 别再往这里加第二份名字清单。
   unknownLeader: false,
   headline: '',
   detail: ''
@@ -9476,51 +11878,32 @@ const NO_BUY_ACTION_TAGS = [
     SECOND_TOPIC_VOLWEAK_NO_BUY_TAG,       // 题材量比不达标 · 不开新仓
     DIVERGE_NO_BUY_TAG,                    // 总龙分歧不买
     ABNORMAL_NO_BUY_TAG,                   // 异动不买
-    ABNORMAL_TOPIC_BAN_TAG                 // 异动同题材不买
+    ABNORMAL_TOPIC_BAN_TAG,                // 异动同题材不买
+    // ★ [EBB-TOPIC-MEMBER 2026-11-27] 第二十六条粒度细化：退潮题材的票级排除（收口兜底通道用）
+    EBB_TOPIC_BAN_TAG,                     // 退潮题材不买
+    // ★ [DEV-RULE 2026-11-25 用户口径] 第三十六条：官方偏离值【逼近红线】⇒ 这只票不给买点。
+    //   「有这个标签的，当天买点侧如果出现这只股票，是不能买的（可以显示灰块）」
+    DEV_NEAR_RULE_TAG,                     // 逼近红线不买
+    // ★ [RULE-4D 2026-11-29 用户口径] 第四·d：大题材第二只未进十日涨幅主板前十 ⇒ 不买
+    BIG_SECOND_R10_NO_BUY_TAG,
+    // ★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 用户口径] 第三十条：抱团票自己当天 9:25 竞价跌停
+    //   ⇒ 抱团不成立、不及预期 ⇒ 这一只不买（只灰这一行，不空仓、不替补）
+    WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG,
+    // ★ [LEADER-NEAR-TOPIC 2026-11-29 用户口径] 第三十七条：市龙一当天逼近红线 ⇒ 同题材不买
+    LEADER_NEAR_TOPIC_NO_BUY_TAG,
+    // ★ [R29-TOPIC-GATE 2026-11-29 用户口径] 第二十九条：题材只数<4 且 均量比<25（含判不出）⇒ 灰化不选
+    R29_TOPIC_GATE_NO_BUY_TAG,
+    // ★ [ROUNDABOUT 2026-11-29 用户口径] 第三十九条：当天有【绕异动成功】的票 ⇒ 常规题材块其它票不买
+    ROUNDABOUT_GRAY_TAG,
+    // ★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条：首次破百 ⇒ 只买 2 只，其它全部不买
+    NEW_CYCLE_GRAY_TAG,
+    // ★ [AFTER-FIRST100 2026-12-03 用户口径] 第四十一条：首日破百次日 ⇒ 全场空仓，其它全部不买
+    AFTER_FIRST100_GRAY_TAG,
+    // ★ [NEW-CYCLE-CONTINUE 2026-12-03 用户口径] 第四十二/四十三条：新周期延续 ⇒ 只买总龙/连板最高
+    NEW_CYCLE_CONTINUE_GRAY_TAG,
+    // ★ [FAKE-BREACH 2026-12-07 用户口径] 第40条的【伪破百日】：破百日一字不足 2 只 ⇒ 完全空仓
+    FAKE_BREACH_GRAY_TAG
 ];
-
-
-// ────── ../src/logic/util/num-text.js ──────
-// num-text.js — 数据库「文本型数字」的统一解析（§6 单一实现）
-//
-// 【为什么需要它 · 2026-11-13 线上实证】
-//   `market_metrics.auc_pct_chg` / `change_pct` 存的是**带百分号的字符串**：
-//     '+2.30%' / '-0.84%' / '+10.02%'
-//   而 `Number('+2.30%') === NaN`。原来各处直接 `Number(v)` 后再 `isFinite` 判否 ⇒ 静默变 null。
-//   后果（第二十五条）：
-//     D1「竞价低开（aucPct < 0）」和 D2「高开低走收绿（aucPct > 0 且 closePct < 0）」
-//     两类判据**永远不会触发**，只剩 D3「占比塌陷」在工作 —— 而且**完全不报错**。
-//   实测现场：`point=divergedays` 写入 tvrb_leader_diverge 的 11-13 那行，
-//     逐日留痕 20 天的 `aucPct` 全是 null（同期库里 `auc_pct_chg` 明明有 '+2.30%'），
-//     于是「11-04 高开 +4.68% 却收 −4.09%」这种最典型的 D2 分歧被判成了「不是分歧」。
-//
-// ⚠️ 单测为什么没抓到：夹具里全是数字（`R('2026-11-04', 4.68, -4.09, 14.93, false)`），
-//    而真实数据是字符串。⇒ 凡「来自 DB 文本列」的数值，夹具必须用**真实形态**，
-//    本文件配套的 num-text.test.js 与 leader-diverge.test.js 的 [NUM-TEXT] 用例就是补这一课。
-//
-// 规则（宁缺勿错，§10）：
-//   · null / undefined ⇒ null（缺数据不是 0）
-//   · 数字 ⇒ 原样（非有限数 ⇒ null）
-//   · 字符串 ⇒ 去掉 `%`、千分位 `,`/`，`、全/半角空白、全/半角 `+` 后再 parse
-//   · 解析不出来（'-'、'—'、'N/A'、''）⇒ null
-//   · ⛔ 绝不返回 0 冒充「没有」
-
-/**
- * @param {*} v 原始值（DB 里的 text / numeric / null）
- * @returns {number|null} 有限数；否则 null
- */
-function numOfText(v) {
-  if (v === null || v === undefined) return null;
-  if (typeof v === 'number') return isFinite(v) ? v : null;
-  const s = String(v)
-    .replace(/[%％]/g, '')
-    .replace(/[,，]/g, '')
-    .replace(/[\s\u3000]/g, '')
-    .replace(/^[+＋]/, '');
-  if (s === '') return null;
-  const n = Number(s);
-  return isFinite(n) ? n : null;
-}
 
 
 // ────── ../src/logic/decision/auction-share.js ──────
@@ -9582,7 +11965,6 @@ function numOfText(v) {
 //   ⛔ 公式 / 门槛 / 展示精度仍然只有这一份实现；`auction-share-read.js` 只负责取数。
 
 // [NUM-TEXT 2026-11-13] DB 文本型数字（'+2.30%' / '1,234'）的解析只认这一份实现（§6）
-
 /** 龙头（今日龙一 / 昨日龙头）标准占比（%）—— 用户口径「前排龙一龙二标准的占比是 4%」
  *  ⚠️ [DRAGON-TIER 2026-10-06] 适用对象已收窄为【只认龙一】，⛔ 龙二不再享用它。 */
 const AUCTION_SHARE_FRONT_STD = 4;
@@ -9772,11 +12154,8 @@ function _roundShare(raw) {
 //     但**不阻断**已有退潮链路（调用方只在 `kind` 明确时改文案，⛔ 不拿未知去推翻结论）
 //   · ⛔ 本文件不读 state / 不发请求 / 不拼展示文案（§4 / §21：只给事实与短 reason）
 // ══════════════════════════════════════════════════════════════════════════════════════
-
 // §6 单一数据源：占比门槛 / 占比公式只认 auction-share 那一份实现（⛔ 不在这里另写一个 3.5 或 v/y*100）
-
 // §6 单一数据源：DB 文本型数字（'+2.30%'）的解析只认 num-text 那一份实现
-
 /** 分歧形态编码（留痕用，UI 不必读） */
 const DIVERGE_SHAPE_LOW_OPEN = 'low-open';      // D1 竞价低开
 const DIVERGE_SHAPE_OPEN_HIGH_CLOSE_RED = 'open-high-close-red'; // D2 高开低走收绿
@@ -10110,13 +12489,6 @@ function runLeaderDiverge(days) {
 //   §32：窗口级批量读（`date=in.(...)`），每个表 1~6 页；⛔ 不按日循环打 80 个请求。
 //   §6：反解 / 榜单 / 判定全部复用前端同一份纯函数实现（见 import）。
 // ============================================================================
-
-
-
-
-
-
-
 /** 一次最多补几个展示日（手动回补用；默认 1 = 只算今天） */
 const LD_MAX_WRITE_DAYS = 20;
 
@@ -10817,12 +13189,6 @@ function resolveBiddingRowTargets(existingRows, values, opts) {
 //   ⛔ 读取失败 ≠ 0：任何一路快照拿不到就不给该行赋值，绝不写 0 家 / +0.00%。
 //   ⛔ 失败不连坐：本模块任何异常都只记日志、返回 ok:false，不影响 runClose 主流程。
 //   ⛔ 0 猫抓额度：全部走同花顺快照，与竞价量比（只认猫抓）无关。
-
-
-
-
-
-
 const SB_TIMEOUT_MS = 12000;
 const PROXY_TIMEOUT_MS = 9000;
 const BCW_LADDER_ROW = '最近多板%';
@@ -11107,13 +13473,8 @@ async function runBiddingCloseWrite(env, opts) {
 //        整行剔除，既不当值写出去，也不参与「下一交易日」推演。
 //        ⇒ 盘中只可能写「今天」那一行（值来自昨天，已收盘，安全）；
 //           收盘后才会写「明天」那一行（值来自今天，已收盘）。
-
-
-
-
 // ★ [JIWANG-MON-2026-11-23] 走统一客户端：主 key 额度用尽自动退小号 + 瞬态失败同 key 重试。
 //   ⛔ 原来自己拼 POST 只读一把 key，主账号一用尽就整轮放弃（缺陷一见文件头）。
-
 const NUMCAT_EMOINDIC_URL = 'https://numcat.net/api/reference-proxy/market/emoindic-daily';
 const NUMCAT_APINAME = 'emoindic_daily';
 const JW_RECENT_DAYS = 10;
@@ -11392,8 +13753,6 @@ async function runJiwangCloseWrite(env, opts) {
 //
 //   §10：失败【不阻断】本轮（这只是把派生表提前，正确性不依赖它）——
 //   但必须如实打进 `bidding_fetch_log.detail.logs`，⛔ 不许静默吞掉。
-
-
 const RPC_TIMEOUT_MS = 8000;
 
 /**
@@ -11482,47 +13841,29 @@ async function runPresenceRecompute(env, opts) {
 //   一起带进 bundle，_bundle.mjs 又对解析不到的路径静默跳过 ⇒ 粘贴版一直是对的；
 //   ② 但 wrangler 从源码打包是严格解析模块图的，直接报
 //   `Could not resolve "../../_shared-source/date-utils.js"`（2026-11-05 首次尝试 wrangler 部署时踩到）。
-
-
-
 // [EXTRAS-PATCH 2026-09-11] 竞价四要素补漏（可手动 /fetch?point=extras；16:00 close 也会自动跑）
-
 // [RANGE-HEAL 2026-11-04] 区间涨幅云端自愈：9:25 那次猫抓 daily 失败时，
 //   9:27 那一趟把 stock_range_pct 补回来 —— 用户关电脑/用手机也能出票（根因见文件头）。
-
 // [LADDER-FALLBACK 2026-11-06] 只补「最近多板 883410 正式名单」，不碰行情/猫抓/区间涨幅。
-
 // [LADDER26 2026-11-06] 北京 09:26 云端二次确认：真实名单 + 新进票猫抓竞价量比（1 次额度上限）。
 // [AUC-RATIO-0927 2026-11-12] 同时把「补竞价量比」那一步暴露出来，供 9:27 兜底复用（同一份实现，§6）。
-
 // [R20-CLOUD 2026-11-06] 同一趟 9:26 顺带把 20 日涨幅用逐日腿补缺（0 上游、0 额度）。
-
 // ★★ [R30-CLOUD 2026-11-20] Actions 的 30 日涨幅 cron 实测漂移/丢趟 ⇒ 当天名单那一块
 //   必须由本 Worker 在可靠时点补齐（9:26 填空 / 16:03 覆盖），否则「今天新冒出来的票」全空。
-
 // ★★ [R30-METRICS-HEAL 2026-11-23] 补位票「历史日整行都不存在」的云端补建（point=r30backfill）
-
 // [DAILY-LEGS-CLOUD 2026-11-06] 逐日腿云端补齐，彻底替代本机 08:00 定时任务。
-
 // ★★ [ABN-DEV 2026-11-14 用户口径] 官方「对应指数」逐日涨幅腿（market_metrics, scope='index'）
 //   —— 前端「交易所偏离值」的唯一云端来源（关电脑也要能算）。
-
 // ★★ [LD-CLOUD 2026-11-13 用户口径] 第二十五条「总龙首次/二次分歧」云端预计算：
 //   「都是在云端运行，关电脑也能用，不要电脑本地的」⇒ 判定全部在 Worker 里算完落 tvrb_leader_diverge，
 //   前端只读一行（src/data/leader-diverge-days.js）。9:27（intraday）+ 16:00（close）各跑一次。
-
 // [BIDDING-CLOSE-CLOUD 2026-11-07] 竞价变化看板「收盘」列纯云端幂等落库：
 //   以前只能靠浏览器自动填表 + 人工点保存，漏点一天 ⇒ 次日「昨多板K线」断链。
-
 // [JIWANG-SHOUGU-CLOUD 2026-11-08] 「昨收盘结果(跌:涨)」纯云端落库 + 10 日窗口历史回补。
 //   原来只靠另一个账号/查不到的 worker-b 在 16:00 写下一交易日，且日志带不存在的 worker 列被吞，
 //   11-05 16:00 那轮没跑 ⇒ jiwang_data 缺 11-06 整行 ⇒ 昨日跌涨/昨收盘结果/昨日情绪一起空。
-
-
 // [RUNLOG 2026-09-30] 把每轮的完整日志（含 ⏱ 埋点）落库到 bidding_fetch_log，
 //   否则 CF Worker 的埋点只进 Cloudflare Dashboard，事后无法复盘「9:26 为什么没数据」。
-
-
 function jsonResponse(obj, status) {
   return new Response(JSON.stringify(obj, null, 2), {
     status: status || 200,
@@ -11662,10 +14003,29 @@ async function persistRunResult(env, point, result) {
       ladderRecheckAuc: r.auc || null,
       // [R20-CLOUD 2026-11-06] 同一趟 9:26 的 20 日涨幅云端补缺结果
       range20Written: r.range20Written === undefined ? null : r.range20Written,
+      // ★★ [R30-OBS 2026-11-30 用户报障「30 日涨幅那一列全空」]
+      //   30 日涨幅当天名单补位（`runRange30Fill`，9:26 / 16:03）的结果**从来没进过运行日志** ——
+      //   result.range30Written 有值，但本 detail 白名单里没有它 ⇒ 查 bidding_fetch_log 只能看到
+      //   `r30=—`，分不清「那趟没补」和「补了 0 只」。11-30 排查就是这样被迫一路翻代码。
+      //   ⛔ 以后新增任何 run* 补写任务，都要在这里同时登记 written / skipped（§10 可见性）。
+      range30Written: r.range30Written === undefined ? null : r.range30Written,
+      range30Skipped: r.range30Skipped === undefined ? null : r.range30Skipped,
+      range30: r.range30 || null,
       // [DAILY-LEGS-CLOUD 2026-11-06] 逐日腿云端补齐（替代本机 08:00 任务）
       dailyLegsWritten: r.dailyLegsWritten === undefined ? null : r.dailyLegsWritten,
       todayDataMissing: !!r.todayDataMissing,
       todayMetricsWritten: r.todayMetricsWritten === undefined ? null : r.todayMetricsWritten,
+      // ★★ [COVERAGE 2026-11-28] 9:25 那一趟「今天关键列覆盖率」的结构化留痕。
+      //   验收：todayRatioFilled=0 且 todayRatioTotal>0 ⇒ 当天竞价量比整列为空
+      //   （题材量比选股侧必然报错，2026-11-27 事故就是这一行数据整列缺失）。
+      //   ⛔ 别看 ok / completenessSummary 的 ✅ 就以为没问题 —— 它们是布尔与文案，
+      //     这几个数才是「上游到底给了几列」的事实。
+      todayRatioFilled: r.todayRatioFilled === undefined ? null : r.todayRatioFilled,
+      todayRatioTotal: r.todayRatioTotal === undefined ? null : r.todayRatioTotal,
+      todayUmVolFilled: r.todayUmVolFilled === undefined ? null : r.todayUmVolFilled,
+      todayOpenBidFilled: r.todayOpenBidFilled === undefined ? null : r.todayOpenBidFilled,
+      numcatDatesReturned: r.numcatDatesReturned === undefined ? null : r.numcatDatesReturned,
+      numcatExpectedDates: r.numcatExpectedDates === undefined ? null : r.numcatExpectedDates,
       metricsWritten: r.metricsWritten === undefined ? null : r.metricsWritten,
       rangeWritten: r.rangeWritten === undefined ? null : r.rangeWritten,
       // [CLOUD-0927-HEAL 2026-11-11] 9:27 自愈的结构化验收字段（⛔ 别用 ok 判断补写是否发生）
@@ -12104,6 +14464,46 @@ async function dispatch(point, env, logs, opts) {
       ldLogs.push(msg);
       console.error('[auto-fetch] ' + msg);
     }
+    // ★★ [R30-0927-BACKUP 2026-11-30 用户报障「30 日涨幅那一列全空」]
+    //
+    //   🔴 事故链（真实日志，不是推测）：
+    //     · 30 日涨幅当天名单补位原本**只**挂在 09:26 `ladder26` 与 16:03 `closepost` 两趟上；
+    //     · 11-30 那天 `bidding_fetch_log` 里**连 ladder26 那一行都没有**（11-26/11-27 都有）
+    //       ⇒ 09:26 那趟没跑成 ⇒ 当天名单一只都没补；
+    //     · 主源 GitHub Actions `range30-cloud.yml`（近 40 日宽池）同一天**一趟都没跑**
+    //       （cron 配 09:28/16:45/18:30，实测漂移到凌晨甚至整趟丢）；
+    //     · 前端兜底腾讯日线**双 host 全返回 HTTP 501 WAF 挑战页** ⇒ 浏览器也现算不出来。
+    //     ⇒ 三层同时失守 ⇒ `stock_range30_pct(2026-11-30)` **0 行** ⇒ 用户看到的是一整列空白。
+    //
+    //   ⇒ 9:27 是开盘前最后一个云端时点，必须在这里也能兜一次（与上面 20 日涨幅同一个道理）。
+    //   ⚠️ 成本控制：正常日 09:26 已补好，这里只花 **1 次查询** 确认「当天已有行」就返回，
+    //      ⛔ 不做第二遍全量补（那会白烧 10+ 次同花顺配额）；
+    //      只有当天一行都没有（= 09:26 真的丢了）才走完整补数，且仍然**只填空不覆盖**。
+    //   ⚠️ 与 09:26 完全幂等：同一 (date,stock,leg) 算出同一个值，重复写没有副作用（§32）。
+    let r30_27 = { ok: false, written: 0, skipped: '未执行', logs: ['[r30-0927] 未执行'] };
+    try {
+      const exist = await readRange30StocksForDate(env, date || beijingToday());
+      if (exist.size > 0) {
+        r30_27 = {
+          ok: true, written: 0,
+          skipped: '当天已有 ' + exist.size + ' 行 ⇒ 不重复补（省同花顺配额）',
+          logs: ['[r30-0927] ✅ 当天 stock_range30_pct 已有 ' + exist.size + ' 行 ⇒ 0 请求']
+        };
+      } else {
+        r30_27 = await runRange30Fill(env, {
+          date: date, logs: [], endAtDate: false, overwrite: false
+        });
+        r30_27.logs = ['[r30-0927] ⚠️ 当天一行 30 日涨幅都没有（09:26 那趟丢了）⇒ 9:27 兜底补数']
+          .concat(r30_27.logs || []);
+      }
+      console.log('[auto-fetch] [R30-0927-BACKUP] 30 日涨幅兜底: ok=' + r30_27.ok +
+        ' written=' + r30_27.written + ' skipped=' + (r30_27.skipped || '') +
+        ' 日志=' + JSON.stringify(r30_27.logs || []));
+    } catch (e) {
+      const msg = '[R30-0927-BACKUP] ❌ 30 日涨幅兜底异常（不影响本轮其它补写）: ' + ((e && e.message) || e);
+      r30_27 = { ok: false, written: 0, skipped: '', logs: [msg] };
+      console.error('[auto-fetch] ' + msg);
+    }
     const result = {
       ok: snap.ok || range.ok || r20.ok,
       today: snap.today || (date || ''),
@@ -12120,6 +14520,13 @@ async function dispatch(point, env, logs, opts) {
       range20Targets: r20.targets === undefined ? null : r20.targets,
       range20Covered: r20.covered === undefined ? null : r20.covered,
       range20Skipped: r20.skipped || '',
+      // ★★ [R30-0927-BACKUP 2026-11-30] 9:27 的 30 日涨幅兜底留痕。
+      //   验收口径：range30Written>0 = 这一趟真的把「09:26 丢掉的那天」补回来了；
+      //   0 且 range30.skip 含「当天已有 N 行」= 正常日，09:26 已补好（幂等跳过）。
+      //   ⛔ 别只看 ok：ok=false 时看 range30.logs 是「同花顺批量失败」还是「交易日序列不足」。
+      range30: r30_27,
+      range30Written: r30_27.written === undefined ? null : r30_27.written,
+      range30Skipped: r30_27.skipped || '',
       // ★★ [AUC-RATIO-0927 2026-11-12] 9:27 竞价量比兜底的结构化验收字段。
       //   验收口径：aucRatioWritten>0 表示这一趟真的补回了量比；
       //   aucRatioHeal.skipped 含「0 次猫抓请求」表示 9:25/9:26 已补齐（正常日）。
@@ -12168,21 +14575,10 @@ async function dispatch(point, env, logs, opts) {
     const logs26 = [];
     const _t26 = Date.now();   // ★ [LADDER26-TIMING] 见 bjClockNow 的说明
     const d26 = (opts && opts.date) || beijingToday();
-    // [CLOUD-0927-HEAL 2026-11-11] 修两处历史缺陷：
-    //   ① 原来传 `{ date }`，而 runLadderRecheck 读的是 `o.today` ⇒ 手动 /fetch?point=ladder26&date=
-    //      的日期覆盖一直被无视（静默按「今天」跑）。
-    //   ② 原来从不传 `prevRows` ⇒ 9:25 整轮挂 + 883410 仍不可用时，前一日正式成员兜底永远写不出。
-    //      这里用 0 上游请求的库内查询补上；读失败只记日志，不阻断本轮。
-    let prevRows = [];
-    try {
-      const prev = await readPreviousAuctionWatchlist(env, d26);
-      prevRows = prev.rows;
-      logs26.push('[ladder26] 前一日兜底名单来源 ' + (prev.date || '无') + '：' + prevRows.length + ' 行');
-    } catch (e) {
-      logs26.push('[ladder26] ⚠️ 读取前一日兜底名单失败（不阻断本轮，深度降级将无兜底）: ' +
-        ((e && e.message) || String(e)));
-    }
-    const r26 = await runLadderRecheck(env, { today: d26, prevRows: prevRows, logs: logs26 });
+    // [NO-FALLBACK 2026-12-07 用户口径] 9:26 也不再读/写「前一日兜底名单」：
+    //   883410 仍不可用 ⇒ 一行都不写，保持当天名单为空（第一页源条数显示 `--`）。
+    //   修的是 `{ date }` → `{ today }`：手动 /fetch?point=ladder26&date= 的日期覆盖以前被无视。
+    const r26 = await runLadderRecheck(env, { today: d26, logs: logs26 });
     // [DAILY-LEGS-CLOUD] 先补【今天之前】漏掉的逐日腿，再算 20 日涨幅：
     //   顺序不能反 —— 昨天那根腿缺了，下面的快路径会用更早的 19 根凑数，窗口整体错位一天。
     let legs26 = { ok: false, written: 0, logs: ['[daily-legs] 未执行'] };
@@ -12356,8 +14752,7 @@ async function dispatch(point, env, logs, opts) {
     const logs = [];
     const heal = await healLadderWatchlist(env, {
       today: (opts && opts.date) || '',
-      logs: logs,
-      allowFallback: false
+      logs: logs
     });
     const result = {
       ok: heal.ok,

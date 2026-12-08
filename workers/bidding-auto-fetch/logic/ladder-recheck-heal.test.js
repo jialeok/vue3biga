@@ -24,6 +24,13 @@ const state = vi.hoisted(() => ({
 vi.mock('../data/supabase-write.js', () => ({
   readAuctionWatchlistForDate: vi.fn(async () => state.watchlist.slice()),
   readMarketMetricsSnapshotFieldsForDate: vi.fn(async () => state.metrics.slice()),
+  // ★ [RANGE-BONUS-CANDIDATES 2026-12-08] 9:26 新增的「20/30 日补位票」候选源。
+  //   默认返回空 ⇒ 老用例行为不变；需要补位票的用例在用例内 mockResolvedValueOnce 覆盖。
+  readPreviousAuctionWatchlist: vi.fn(async () => ({ date: '', rows: [] })),
+  readRange20TopForDate: vi.fn(async () => []),
+  readRange30TopForDate: vi.fn(async () => []),
+  readStockCodeMapByNames: vi.fn(async () => ({})),
+  readCodesFromMetricsByNames: vi.fn(async () => ({})),
   upsertAuctionWatchlist: vi.fn(async () => {}),
   upsertMarketMetrics: vi.fn(async (_env, rows) => { state.upserts.push(rows); }),
   deleteLadderFallbackRows: vi.fn(async () => 0),
@@ -147,6 +154,53 @@ describe('[RANGE20-RATIO-HEAL] 9:26 skipped 路径也必须补竞价量比', () 
     expect(row0.auc_vol_ratio).toBe('2.00');
     // 日志必须如实（⛔ 不许再出现「量比齐全」的假话）
     expect(logs.join('\n')).not.toContain('量比齐全');
+  });
+
+  // ★★ [RANGE-BONUS-CANDIDATES 2026-12-08] 12-08 事故原型（端到端锁）：
+  //   9:25 daily_auc 两次超时 ⇒ 当日 metrics 0 行；20/30 日补位票既不在 883410、也不在
+  //   watchlist、更没有 metrics 行 ⇒ 旧候选集完全看不见它们（12-08 实测只补了 52 只，
+  //   北特科技/华懋科技/华正新材/汉鑫科技/神州数码/金沃股份/飞亚达 7 只量比全天为空）。
+  it('★★ 12-08 原型：9:25 全丢时 20/30 日补位票必须进同一次猫抓候选', async () => {
+    const sw = await import('../data/supabase-write.js');
+    state.metrics = [];
+    sw.readPreviousAuctionWatchlist.mockResolvedValueOnce({ date: '2026-11-07', rows: [] });
+    sw.readRange20TopForDate.mockResolvedValueOnce([
+      { name: '北特科技', pct: 30, days: 20, leg: 'close' },
+      { name: '飞亚达', pct: 22, days: 20, leg: 'close' },
+    ]);
+    sw.readRange30TopForDate.mockResolvedValueOnce([
+      { name: '神州数码', pct: 40, days: 30, leg: 'close' },
+      { name: '查不到代码的票', pct: 12, days: 30, leg: 'close' },
+    ]);
+    sw.readStockCodeMapByNames.mockResolvedValueOnce({
+      北特科技: '603009', 飞亚达: '000026', 神州数码: '000034'
+    });
+    state.numcatPayload = numcatOf(
+      state.watchlist.map(w => ({ code: w.code, ratio: '2.00', vol: 15000, pct: '+1.00' }))
+        .concat([
+          { code: '603009', ratio: '3.53' },
+          { code: '000026', ratio: '4.62' },
+          { code: '000034', ratio: '10.97' },
+        ])
+    );
+    const logs = [];
+    const out = await runLadderRecheck({}, { today: TODAY, logs });
+
+    // ★ 补位票不是「额外一次请求」：仍然只 1 次 daily_auc（额度按请求次数算）
+    expect(state.numcatCalls).toHaveLength(1);
+    const syms = state.numcatCalls[0].split(',');
+    expect(syms).toContain('603009');
+    expect(syms).toContain('000026');
+    expect(syms).toContain('000034');
+    expect(syms).toHaveLength(33);                 // 30 名册 + 3 只带 code 的补位票
+    expect(out.auc.written).toBe(33);
+    const rows = state.upserts[0];
+    const bt = rows.find(r => r.stock === '北特科技');
+    expect(bt.auc_vol_ratio).toBe('3.53');         // 补位票整行写入（量比有了）
+    expect(bt.source).toBe('worker');
+    // §10：查不到 code 的票绝不进候选、也不写残行
+    expect(rows.find(r => r.stock === '查不到代码的票')).toBeUndefined();
+    expect(logs.join('\n')).toContain('只查不到 code 已跳过');
   });
 
   it('当日 market_metrics 读取失败 ⇒ 停止补抓，⛔ 不把读失败当空表（§10）', async () => {

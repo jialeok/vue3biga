@@ -97,6 +97,20 @@ export function isTransientError(e) {
 }
 
 /**
+ * ★★ [TIMEOUT-NORETRY 2026-12-08 用户报障「7 只股票没有竞价量比」] 超时类错误判定。
+ *
+ * 为什么超时要和「网络抖动」分开处理：超时是**已经等满 12s** 的失败，再重试 8s
+ * 会把 9:25 的 P0 预算（09:25:45 硬截止）整段吃满 —— 2026-12-08 实测就是
+ * `12s + 8s = 20s`，两次都超时、两次都扣额度、`market_metrics` 一行没写。
+ * 网络抖动（fetch failed / DNS）通常在几十毫秒内失败，重试几乎不花时间，仍然值得救一次。
+ */
+export function isTimeoutError(e) {
+  if (!e) return false;
+  if (e.name === 'TimeoutError' || e.name === 'AbortError') return true;
+  return /timeout|timed out|aborted/i.test(String(e.message || ''));
+}
+
+/**
  * 按候选链请求上游：额度类错误自动换下一把 key。
  * @param {object} env worker env（NUMCAT_API_KEY / NUMCAT_API_KEY_YIZI）
  * @param {object} opt { apiname, url, fields, params, logs }
@@ -154,6 +168,15 @@ async function requestWithRetry(o, k, logs) {
     return await postOnce(o.url, k.key, o.apiname, o.fields, o.params);
   } catch (e1) {
     if (!isTransientError(e1)) throw e1;
+    // ★★ [TIMEOUT-NORETRY 2026-12-08] 预算优先：已吃满超时的，不再重试。
+    //   9:25 那次 `daily_auc` 只有 23s 预算（09:25:45 硬截止），12s 超时 + 8s 重试 = 20s
+    //   ⇒ 结果必然是「两次都超时、0 数据、白烧 2 次额度」（12-08 实测）。
+    //   失败交给 9:26 ladder26 / 9:27 snapshot 兜底（候选集已含补位票，见 ladder-recheck.js）。
+    if (o && o.noRetryAfterTimeout === true && isTimeoutError(e1)) {
+      logs.push('⏱ numcat ' + o.apiname + ' 首次超时（' + e1.message + '）⇒ 不再重试：' +
+        '已吃满超时长度，再试会顶穿 9:25 硬截止且白扣额度；交给 9:26/9:27 云端兜底');
+      throw e1;
+    }
     logs.push('↻ numcat ' + o.apiname + ' 首次失败（' + e1.message + '）⇒ 同 key 立刻重试一次（瞬态错误，不是额度问题）');
     try {
       const data = await postOnce(o.url, k.key, o.apiname, o.fields, o.params, NUMCAT_RETRY_TIMEOUT_MS);
@@ -166,15 +189,22 @@ async function requestWithRetry(o, k, logs) {
   }
 }
 
-/** 竞价数据（含当天）：竞价量 auc_vol / 竞价涨幅 auc_pct_chg / 反推昨成交量用的 auc_to_pre_vol_pct */
-export async function numcatDailyAuc(env, symbols, startDateYMD, endDateYMD, logs) {
+/**
+ * 竞价数据（含当天）：竞价量 auc_vol / 竞价涨幅 auc_pct_chg / 反推昨成交量用的 auc_to_pre_vol_pct
+ *
+ * ★ [TIMEOUT-NORETRY 2026-12-08] opts.noRetryAfterTimeout=true ⇒ 首次超时后【不再重试】。
+ *   只给 9:25 P0 这一条路径用（预算 23s，12+8=20s 重试必然吃掉全部预算且 0 数据）；
+ *   9:26/9:27 的兜底调用不传该开关，保持「瞬态重试一次」的老行为。
+ */
+export async function numcatDailyAuc(env, symbols, startDateYMD, endDateYMD, logs, opts) {
   // 【FIX 2026-08-03】改用显式 startdate/enddate（YYYYMMDD），不再用 recentdays
   const res = await postNumcat(env, {
     apiname: 'daily_auc',
     url: CONFIG.NUMCAT_DAILY_AUC_URL,
     fields: 'symbol,name,tradedate,auc_vol,auc_pct_chg,auc_to_pre_vol_pct,um_vol,open_bid_pct,auc_vol_ratio,auc_turnover',
     params: { symbols: symbols, startdate: startDateYMD, enddate: endDateYMD },
-    logs: logs
+    logs: logs,
+    noRetryAfterTimeout: !!(opts && opts.noRetryAfterTimeout === true)
   });
   return res.data;
 }

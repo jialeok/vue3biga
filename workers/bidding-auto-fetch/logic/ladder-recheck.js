@@ -50,6 +50,11 @@ import { numcatDailyAuc } from '../data/numcat-api.js';
 import {
   readAuctionWatchlistForDate,
   readMarketMetricsSnapshotFieldsForDate,
+  readPreviousAuctionWatchlist,
+  readRange20TopForDate,
+  readRange30TopForDate,
+  readStockCodeMapByNames,
+  readCodesFromMetricsByNames,
   upsertAuctionWatchlist,
   upsertMarketMetrics,
   deleteLadderFallbackRows,
@@ -59,7 +64,9 @@ import {
   isMorningWindow,
   buildLadderWatchlistRows,
 } from './ladder-heal.js';
-import { parseNumcatToMetrics } from './morning-workflow.js';
+// ★★ [RANGE-BONUS-CANDIDATES 2026-12-08] 补位票的取数只数复用 9:25 的同一份常量（§6）：
+//   9:25 并进抓取名单的是「前一交易日完整榜前 25 / 前 50」，9:26 兜底必须用同一把尺子。
+import { parseNumcatToMetrics, RANGE20_FETCH_TOP_N, RANGE30_FETCH_TOP_N } from './morning-workflow.js';
 
 /** 今日正式成员里「真实 883410 名单」的条数（⛔ 兜底名单不算达标） */
 export function countRealLadderRows(todayRows) {
@@ -241,6 +248,92 @@ export function buildAucMetricsWriteRows(parsedToday, today, nowIso, targets) {
 }
 
 /**
+ * ★★★ [RANGE-BONUS-CANDIDATES 2026-12-08 用户报障「7 只股票没有竞价量比」] 补位票候选。
+ *
+ * 🔴 事故原型（2026-12-08，逐环取证）：
+ *   ① 9:25 `daily_auc` 连续两次超时（12s + 8s）⇒ 当日 `market_metrics` **0 行**；
+ *   ② 9:26 补抓的候选集 = 「883410 名单 + auction_watchlist + 当日已有 metrics 行」，
+ *      而 **20/30 日补位票按设计不写 watchlist**（见 morning-workflow#mergeRankedStocksIntoConstituents）
+ *      且当时没有 metrics 行 ⇒ 整批不可见 ⇒ 只补了 883410 的 52 只；
+ *   ③ 9:27 snapshot 候选集同形 ⇒ 0 次请求；
+ *   ④ 09:28 浏览器 `ths-patch` 用同花顺给这 7 只建行（竞价量/昨量/涨幅），
+ *      而红线「同花顺永不许补竞价量比」⇒ 7 只竞价量比全天为空（16:00 收盘也不补量比）。
+ *   实测名单：北特科技 603009 / 华懋科技 603306 / 华正新材 603186 / 汉鑫科技 920092 /
+ *            神州数码 000034 / 金沃股份 300984 / 飞亚达 000026（12-07 它们都有量比，说明是「本该有」）。
+ *
+ * 为什么读【前一交易日】的榜：9:26 时今天的榜还没算出来（当天榜要收盘后才完整，r20-prefill 也晚于本函数），
+ *   这与 9:25 并名单的口径**完全一致**（同一份榜、同一个 N，见 morning-workflow 的两个常量）。
+ *
+ * 成本：**0 猫抓额度**（候选并进同一次 daily_auc 请求，额度按请求次数算、不按股票数算），
+ *   只多 3~4 次 Supabase REST 读（前一交易日 1 次 + 两张榜各 1 次 + 按名补 code 1~2 次）。
+ * §10：读榜/补 code 失败一律降级为「不加候选」并留痕，⛔ 不许把「读失败」伪装成「没有补位票」。
+ *
+ * @returns {Promise<Array<{name:string, code:string}>>} 只返回带 6 位 code 的票（⛔ 不猜代码）
+ */
+async function readRangeBonusCandidates(env, today, logs) {
+  const out = [];
+  let prevDate = '';
+  try {
+    const prev = await readPreviousAuctionWatchlist(env, today);
+    prevDate = (prev && prev.date) ? String(prev.date).slice(0, 10) : '';
+  } catch (e) {
+    logs.push('[ladder26] ⚠️ 读取前一交易日失败（本次不加 20/30 日补位票候选）: ' + ((e && e.message) || e));
+    return out;
+  }
+  if (!prevDate) {
+    logs.push('[ladder26] ⚠️ 库里找不到前一交易日名单 ⇒ 本次不加 20/30 日补位票候选');
+    return out;
+  }
+  const names = [];
+  const collect = function (rows) {
+    (rows || []).forEach(function (r) {
+      const n = r && r.name ? String(r.name).trim() : '';
+      if (n) names.push(n);
+    });
+  };
+  // 两张榜互不依赖 ⇒ 并行读；任一张失败只少那一张的候选（不连坐）
+  const [r20, r30] = await Promise.all([
+    readRange20TopForDate(env, prevDate, RANGE20_FETCH_TOP_N).then(
+      function (v) { return { ok: true, v: v }; },
+      function (e) { return { ok: false, e: e }; }),
+    readRange30TopForDate(env, prevDate, RANGE30_FETCH_TOP_N).then(
+      function (v) { return { ok: true, v: v }; },
+      function (e) { return { ok: false, e: e }; }),
+  ]);
+  if (!r20.ok) logs.push('[ladder26] ⚠️ 读取 ' + prevDate + ' 20 日涨幅榜失败（非致命）: ' + ((r20.e && r20.e.message) || r20.e));
+  if (!r30.ok) logs.push('[ladder26] ⚠️ 读取 ' + prevDate + ' 30 日涨幅榜失败（非致命）: ' + ((r30.e && r30.e.message) || r30.e));
+  collect(r20.ok ? r20.v : []);
+  collect(r30.ok ? r30.v : []);
+  const uniq = Array.from(new Set(names));
+  if (uniq.length === 0) return out;
+  // 两张榜都没有 code 列 ⇒ 走 9:25 同一条两段补码链（stockcodemap → market_metrics 历史行）
+  let codeMap = {};
+  try {
+    codeMap = (await readStockCodeMapByNames(env, uniq)) || {};
+  } catch (e) {
+    codeMap = {};
+  }
+  const missed = uniq.filter(function (n) { return !/^\d{6}$/.test(String(codeMap[n] || '').trim()); });
+  if (missed.length > 0) {
+    try {
+      const more = (await readCodesFromMetricsByNames(env, missed)) || {};
+      Object.keys(more).forEach(function (n) { if (!codeMap[n]) codeMap[n] = more[n]; });
+    } catch (e) {
+      // 兜底层失败只降级，不影响其余候选
+    }
+  }
+  const noCode = [];
+  uniq.forEach(function (n) {
+    const c = String(codeMap[n] || '').trim();
+    if (/^\d{6}$/.test(c)) out.push({ name: n, code: c });
+    else noCode.push(n);
+  });
+  logs.push('[ladder26] 20/30 日补位票候选（基于 ' + prevDate + ' 完整榜）: ' + out.length + ' 只带 code' +
+    (noCode.length > 0 ? '，' + noCode.length + ' 只查不到 code 已跳过（' + noCode.join('、') + '）' : ''));
+  return out;
+}
+
+/**
  * 用猫抓 daily_auc 补「真实名单里的新票 / 缺量比的票」。
  * ⛔ 整个函数最多 1 次 numcat 请求；额度用尽直接优雅退出，不重试（§32）。
  *
@@ -275,7 +368,13 @@ export async function fillAucFromNumcat(env, today, ladder, logs) {
   }
   // ★ [RANGE20-RATIO-HEAL 2026-11-11] 打开「当日已有行但缺量比」的补抓（含 20 日补位票）。
   //   仍严格只在有缺口时才发 1 次请求；9:25 全抓全时 0 请求、0 猫抓额度（§32）。
-  const targets = pickNumcatTargets(ladder, metricsRows, { includeAllRows: true, extraCandidates: extraCandidates });
+  // ★★ [RANGE-BONUS-CANDIDATES 2026-12-08] 再把「20/30 日补位票」本身并进候选：
+  //   它们**连 metrics 行都没有**时（9:25 整轮失败），上面三条候选源全都看不见它们
+  //   ⇒ 9:26/9:27 0 请求 ⇒ 只能等浏览器同花顺补行（量比按红线永远补不了）。
+  //   候选多几张票 = 同一次请求，0 额外额度。
+  const bonusCandidates = await readRangeBonusCandidates(env, today, logs);
+  const allExtraCandidates = extraCandidates.concat(bonusCandidates);
+  const targets = pickNumcatTargets(ladder, metricsRows, { includeAllRows: true, extraCandidates: allExtraCandidates });
   out.symbols = targets.symbols.length;
   if (targets.symbols.length === 0) {
     // ★ [WL-CANDIDATES 2026-11-19] 日志必须如实区分「真齐全」与「根本没候选」——

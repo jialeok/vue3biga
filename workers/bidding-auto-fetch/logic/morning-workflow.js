@@ -251,7 +251,10 @@ async function checkTradingDay(env, today, cache, logs) {
  *    今天才涨进前 N 的票，今天 9:25 不可能预知，明天 9:25 才落在「昨日完整榜」里被抓到。
  *    11-05 回放里 28 只缺量比中有 10 只属于这种「今日新进榜」，任何「截至昨收」的排名都算不出来。
  */
-const RANGE20_FETCH_TOP_N = 25;
+// ★★ [RANGE-BONUS-CANDIDATES 2026-12-08] 这两个常量必须 export：9:26 `ladder-recheck.js`
+//   要用【同一份榜、同一个 N】把补位票补进猫抓候选（§6 一处定义，两处消费）。
+//   ⛔ 别在 ladder-recheck 里另写 25/50 —— 两处数字一旦漂移，就会出现「9:25 抓了、9:26 补不到」。
+export const RANGE20_FETCH_TOP_N = 25;
 
 /**
  * ★★ [R30-FETCH 2026-11-23 用户报障] 30 日涨幅榜并进 9:25 抓取名单的取数只数 ——
@@ -271,7 +274,7 @@ const RANGE20_FETCH_TOP_N = 25;
  *   （`numcatDailyAuc(env, symbols, ...)`，见该函数 `symbols = constituents.map(c => c.code).join(',')`），
  *   猫抓额度按【请求次数】算、不按 symbols 个数算 ⇒ 名单多 25 个 code 不多烧一次额度。
  */
-const RANGE30_FETCH_TOP_N = 50;
+export const RANGE30_FETCH_TOP_N = 50;
 
 // 2. 获取最近多板成分股 + 写入 auction_watchlist
 // [LATENCY 2026-09-11] 原来这一步是 9 次串行网络调用（≈11.6s），现改为 3 组并行（≈3s）：
@@ -758,7 +761,9 @@ async function fetchNumcatWithRetry(env, constituents, today, cache, logs) {
   let numcatData;
   try {
     // [KEY-FALLBACK 2026-09-28] 主账号额度用尽会自动退回小号（见 data/numcat-api.js 文件头）
-    numcatData = await numcatDailyAuc(env, symbols, startYMD, endYMD, logs);
+    // ★ [TIMEOUT-NORETRY 2026-12-08] P0 路径禁止「超时后再重试」：12s + 8s = 20s 正好吃满
+    //   23s 预算，12-08 实测两次都超时、0 数据、白烧 2 次额度。失败交给 9:26/9:27 兜底。
+    numcatData = await numcatDailyAuc(env, symbols, startYMD, endYMD, logs, { noRetryAfterTimeout: true });
   } catch (e) {
     logs.push('numcat 调用失败: ' + e.message);
     return { error: 'numcat 调用失败: ' + e.message };
@@ -816,7 +821,7 @@ async function fetchNumcatWithRetry(env, constituents, today, cache, logs) {
           '次...（P0 剩余 ' + Math.round(leftMs / 1000) + 's）');
         await new Promise(r => setTimeout(r, waitMs));
         try {
-          const retryData = await numcatDailyAuc(env, symbols, startYMD, endYMD, logs);
+          const retryData = await numcatDailyAuc(env, symbols, startYMD, endYMD, logs, { noRetryAfterTimeout: true });
           // [NARROW-RETRY 2026-11-28] 列级并集合并，⛔ 绝不整体替换：
           //   11-27 09:29 那份「只有当天一行 + 缺三列」的残响应就是这么把当天量比抹成整列空白的。
           const merged = mergeNumcatData({ fields: fields, items: items }, retryData);

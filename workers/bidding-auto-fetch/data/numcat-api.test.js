@@ -161,6 +161,43 @@ describe('postNumcat 候选链', () => {
     expect(calls.length).toBe(2);
   });
 
+  // ★★ [TIMEOUT-NORETRY 2026-12-08] 9:25 P0 路径：超时后【不再重试】（只打 1 次上游 = 只扣 1 次额度）。
+  //   12-08 实测：12s 超时 + 8s 重试 = 20s，正好吃满 23s P0 预算，两次都超时、0 数据、白烧 2 次额度。
+  it('④d noRetryAfterTimeout：首次超时 ⇒ 只打 1 次、不再重试（保住 9:25 预算与额度）', async () => {
+    const calls = [];
+    globalThis.fetch = vi.fn(() => {
+      calls.push(1);
+      const e = new Error('The operation was aborted due to timeout');
+      e.name = 'TimeoutError';
+      return Promise.reject(e);
+    });
+    const logs = [];
+    let err = null;
+    try {
+      await numcatDailyAuc(ENV, '000001,600000', '20260922', '20260928', logs, { noRetryAfterTimeout: true });
+    } catch (e) { err = e; }
+    expect(err).toBeTruthy();
+    expect(calls.length).toBe(1);                          // ★ 不再重试
+    expect(logs.join('|')).toContain('不再重试');
+  });
+
+  // 反向锁：不开这个开关时（9:26/9:27 兜底路径）保持老行为 —— 超时仍会重试一次。
+  it('④e 不传 noRetryAfterTimeout ⇒ 超时仍重试一次（9:26/9:27 兜底路径行为不变）', async () => {
+    const calls = [];
+    globalThis.fetch = vi.fn(() => {
+      calls.push(1);
+      const e = new Error('The operation was aborted due to timeout');
+      e.name = 'TimeoutError';
+      return Promise.reject(e);
+    });
+    let err = null;
+    try {
+      await numcatDailyAuc(ENV, '000001', '20260922', '20260928', []);
+    } catch (e) { err = e; }
+    expect(err).toBeTruthy();
+    expect(calls.length).toBe(2);
+  });
+
   // [NUMCAT-RETRY 2026-11-04] 4xx 是客户端错误，重试不会变 ⇒ ⛔ 不许重试（§32 不做无意义请求）
   it('④c HTTP 400 等客户端错误 ⇒ 不重试（只打 1 次）', async () => {
     const calls = [];
