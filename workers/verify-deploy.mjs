@@ -154,7 +154,15 @@ const REQUIRED = [
   //   ⚠️ 'mergeNumcatData' 是函数名（跨作用域被调用，压缩不删）；'todayRatioFilled' 是
   //      写进 bidding_fetch_log.detail 的字段名（不被 mangle）。⛔ 别换成注释里的标记。
   'mergeNumcatData',
-  'todayRatioFilled'
+  'todayRatioFilled',
+  // [BONUS-CANDIDATES / TIMEOUT-NORETRY 2026-12-08] 12-08 事故（9:25 daily_auc 两次超时 ⇒ 当日
+  //   market_metrics 0 行；9:26/9:27 候选集看不见 20/30 日补位票 ⇒ 北特科技等 7 只量比全天空白）
+  //   的两个修复必须能在【线上脚本】里被证明。⛔ 只断字符串字面量：函数名/导出常量在打包压缩后
+  //   可能被改名甚至内联，注释更是会被 esbuild 整段删掉 —— 只有日志字面量是硬证据。
+  //   缺前两条 ⇒ 补位票没进 9:26 候选（12-08 原样复发）；缺第三条 ⇒ 9:25 又回去「超时再烧 8s 重试」。
+  '[ladder26] 20/30 日补位票候选（基于 ',
+  '只查不到 code 已跳过',
+  '⇒ 不再重试：'
 ];
 
 async function cf(url, accept) {
