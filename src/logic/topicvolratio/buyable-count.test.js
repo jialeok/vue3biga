@@ -42,6 +42,8 @@ import {
   NEW_CYCLE_CONTINUE_GRAY_TAG,
   // ★ [FAKE-BREACH 2026-12-07 用户口径] 第40条【伪破百日】⇒ 完全空仓，所有行不买
   FAKE_BREACH_GRAY_TAG,
+  // ★ [PREV-LIMITDOWN 2026-12-08 用户口径] 第四十四条：前两日跌停 + 今天竞价 ≤ −8% ⇒ 不买
+  PREV_LIMITDOWN_LOW_OPEN_NO_BUY_TAG,
   TOP30_HUDDLE_TAG,
   CATCH_UP_TAG,
   WEAK_HUDDLE_TAG,
@@ -57,7 +59,7 @@ function read(rel) {
 }
 
 describe('[BUYABLE-COUNT] 「不买」标签总表', () => {
-  it('十八枚已知「不买 / 不开新仓」标签全部登记', () => {
+  it('十九枚已知「不买 / 不开新仓」标签全部登记', () => {
     expect(NO_BUY_ACTION_TAGS).toEqual([
       EBB_NO_BUY_TAG,
       CASH_NO_BUY_TAG,
@@ -86,7 +88,9 @@ describe('[BUYABLE-COUNT] 「不买」标签总表', () => {
       // ★★ [NEW-CYCLE-CONTINUE 2026-12-03 用户口径] 第四十二/四十三条：新周期延续 ⇒ 其它行不买
       NEW_CYCLE_CONTINUE_GRAY_TAG,
       // ★★ [FAKE-BREACH 2026-12-07 用户口径] 第40条【伪破百日】：破百当天一字不足 2 只 ⇒ 完全空仓
-      FAKE_BREACH_GRAY_TAG
+      FAKE_BREACH_GRAY_TAG,
+      // ★★ [PREV-LIMITDOWN 2026-12-08 用户口径] 第四十四条：前两日收盘跌停过 + 今天竞价 ≤ −8% ⇒ 不买
+      PREV_LIMITDOWN_LOW_OPEN_NO_BUY_TAG
     ]);
     expect(new Set(NO_BUY_ACTION_TAGS).size).toBe(NO_BUY_ACTION_TAGS.length);   // 不许重复
   });

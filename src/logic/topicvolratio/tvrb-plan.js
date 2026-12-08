@@ -14,7 +14,18 @@ import { detectEbbDay, secondEbbTopicOfPrevDay, buildEbbDayRecord } from './tvrb
 import { _applyPrevEbbSecondNoBuy, _applyLeaderLimitDownNoBuy, _applySecondTopicVolWeakNoBuy, _applyBigSecondR10NoBuy, _applyBigSecondR10SellNote, _applyEbbSellRules, _buildEbbPicksBlock, _applyEbbBuyRules, _applyCashAlertBuyRules, _applyDivergeNoBuyRules, _applyAbnormalNoBuyRules, _buildDivergeBuyBlock, _buildDivergeCashAlert, _buildWeakHuddleBlock, _buildLeaderLimitDownHuddleBlock, _buildCatchUpBlock, _buildTop30HuddleBlock, resolveTvrbTier, avgVolRatioOf, formatAvgVolRatio, buildCashAlert, _dragonCandidates, _buildBlock, _buildNewDragonBlock, _withAuctionLegPct, _buildRange10BackupBlock, _applyAbnormalTopicBan, _applyEbbTopicBan, _applyLeaderNearTopicBan, _applyRoundaboutSuccess,
   // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条【首日破百 · 新周期】（最高优先级收口）
   // ★★ [AFTER-FIRST100 2026-12-03 新增 · 2026-12-07 重修] 第四十一条【首日破百次日 · 持有/买入昨日龙】
-  _applyNewCycleFirst100, _applyAfterFirst100Cash, _applyNewCycleContinue } from './tvrb-blocks.js';
+  _applyNewCycleFirst100, _applyAfterFirst100Cash, _applyNewCycleContinue,
+  // ★★ [PREV-LIMITDOWN 2026-12-08 用户口径] 第四十四条：前两日收盘跌停过 + 今天竞价 ≤ −8% ⇒ 这一行不买
+  _applyPrevLimitDownLowOpenNoBuy } from './tvrb-blocks.js';
+// ★★ [PREV-LIMITDOWN 2026-12-08 用户口径 · 铁律 4] 第四十四条的卖点侧说明（与买点侧同源同措辞）
+import { prevLimitDownLowOpenSellNote } from './prev-limitdown-low-open.js';
+// ★★ [PREV-LIMITDOWN 2026-12-08 用户口径] 第四十四条的事实取数：D-1 / D-2 收盘涨幅 + 今日竞价涨幅。
+//   · `getPreviousTradingDay` = 交易日链唯一实现（跳过周末 / 节假日），用 D-1 反推 D-2；
+//   · `getStockHistoryValue` = 逐日行内存缓存（首屏整段拉入）⇒ 同步、0 请求、0 抓取额度；
+//   · `getStockCode` = 股票名 → 6 位代码（跌停幅度判定必需）。
+import { getPreviousTradingDay } from '../date/trading-day-helpers.js';
+import { getStockHistoryValue } from '../../data/watchlist-helpers.js';
+import { getStockCode } from '../../data/stock-code-map.js';
 // ★★ [NEXT-DAY-BUY 2026-11-27 用户口径 · 规则手册八修] 第二十八条「次日买」与「次日承接块」
 //    独立成一个模块（⛔ 不并进 tvrb-blocks 的当天买通道）：本文件的职责只是**接线**。
 import { markNextDayBuy, finalizeNextDayBuy } from './nextday-buy.js';
@@ -2812,6 +2823,42 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
   //     剔出 buyNames 要赶在卖点判「今天又进买点 ⇒ 持有」之前（与 [ABN-TB] / [DEV-RULE] 同一不变式）。
   _applyLeaderNearTopicBan(out, o.stockTopicsOf);
 
+  // ★★ [PREV-LIMITDOWN 2026-12-08 用户口径] 第四十四条：前两个交易日（D-1 / D-2）里【收盘跌停过】、
+  //   今天 9:25 竞价又 ≤ −8.00% ⇒ 这一行今天【不买】（灰化 + 标签 + 说明，⛔ 不删票、⛔ 不替补、⛔ 不顺延）。
+  //
+  //   用户原话：「「竞价就接近跌停」是最稳定的排除信号……所以新增下规则 D 日竞价 ≤ -8%，要灰化，
+  //     相当于再加一层防护规则」「注意这个新规是基于……前面两天有跌停情况，不是每种情况都适合，
+  //     不要一棒子都打死。」「其它规则不变。」
+  //
+  //   ⚠️ 必须排在【卖点段之前】：剔出 buyNames 要赶在卖点判「今天又进买点 ⇒ 持有」之前
+  //      （与 [ABN-TB] / [DEV-RULE] / [EBB-D1] 同一条不变式）。
+  //   ⚠️ 排在三十四 / 三十六 / 三十八【之后】：那几条已经给出更具体的「不买」原因的行，
+  //      本函数按 `_isBuyablePick` 跳过、⛔ 不覆盖（更严 / 更具体的结论优先）。
+  //   ⚠️ 排在四十 / 四十一 / 四十二 / 四十三【之前】：新周期那几条是覆盖级，命中后会把这里灰掉的行
+  //      统一改成它们自己的标签（更高优先级），本条的说明不会残留成矛盾文案。
+  //   §10：交易日链（D-2）算不出 / 逐日涨幅读不到 ⇒ 判不出，本条不施加限制并如实写进 notes。
+  const _pldPrevDate = String(o.prevDate || '').trim();
+  const _pldPrev2Date = (function () {
+    if (!_pldPrevDate) return '';
+    try { return String(getPreviousTradingDay(_pldPrevDate) || ''); } catch (e) { return ''; }
+  })();
+  const _pldDate = String(o.date || '').trim();
+  const _pldRes = _applyPrevLimitDownLowOpenNoBuy(out, {
+    prevDate: _pldPrevDate,
+    prev2Date: _pldPrev2Date,
+    codeOf: function (n) {
+      try { return getStockCode(n) || ''; } catch (e) { return ''; }
+    },
+    closePctOf: function (d, n) {
+      try { return getStockHistoryValue(d, n, 'changePct'); } catch (e) { return null; }
+    },
+    // 行上没有 `aucPct` 的通道（抱团 / 候补等由池子行拼出来的）用同一份逐日行补 —— §6 一份数据。
+    auctionPctOf: function (n) {
+      if (!_pldDate) return null;
+      try { return getStockHistoryValue(_pldDate, n, 'aucPctChg'); } catch (e) { return null; }
+    }
+  });
+
   // ★★ [ROUNDABOUT 2026-11-29 用户口径] 第三十九条【绕异动成功（假死回生）】：
   //   前两个交易日（同一窗口）连续两天逼近红线、当天脱离且 9:25 竞价高开 ⇒ 命中股是今天【唯一可买】。
   //   · 只覆盖 `out.blocks`（常规题材块）：其它票灰化 + 标签【绕异动 · 其它不买】、剔出 buyNames；
@@ -3055,6 +3102,23 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
     //   被灰掉的第二只票若昨天已买（在卖点候选里），买点侧说「今天不买」，卖点侧就【不能还标【持有】】——
     //   它已被剔出 buyNames（见上方剔除段），这里只补一句「为什么不是持有」，⛔ 不改分组 / 不删行。
     _applyBigSecondR10SellNote(out);
+
+    // ★★ [PREV-LIMITDOWN 2026-12-08 用户口径 · 铁律 4] 第四十四条卖点侧说明同步：
+    //   买点侧说「今天不买」，卖点侧就【不能还标【持有】】—— 它已在上方从 buyNames 剔除，
+    //   这里只补一句原因（⛔ 不改分组 / ⛔ 不删行 / ⛔ 不覆盖既有卖出动作）。
+    //   ⚠️ 必须排在第四十一条（持有昨日龙）之前：那一条是覆盖级，命中时以它为准。
+    if (_pldRes && _pldRes.facts && _pldRes.facts.size > 0) {
+      (out.sell || []).forEach(function (g) {
+        (g && Array.isArray(g.items) ? g.items : []).forEach(function (it) {
+          if (!it || !it.name) return;
+          const _rec = _pldRes.facts.get(String(it.name).trim());
+          if (!_rec) return;
+          const _oldNote = String(it.actionNote || '').trim();
+          it.actionNote = prevLimitDownLowOpenSellNote(_rec.judged) + (_oldNote ? ' ' + _oldNote : '');
+          it.prevLimitDownLowOpen = true;
+        });
+      });
+    }
 
     // ★★ [AFTER-FIRST100-HOLD 2026-12-07 用户口径 · 铁律 4] 第四十一条卖点侧同步：
     //   卖点侧原来会按「竞价卖 / 先卖后买 / 跟龙 / 退潮」处理昨天买的票；今天口径改成

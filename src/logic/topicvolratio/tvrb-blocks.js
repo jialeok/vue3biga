@@ -23,7 +23,13 @@ NEW_CYCLE_CONTINUE_BUY_TONE, NEW_CYCLE_CONTINUE_GRAY_TAG, NEW_CYCLE_CONTINUE_GRA
 NEW_CYCLE_WINDOW_END_BELOW,
 // ★★ [FAKE-BREACH 2026-12-07 用户口径] 第40条的【伪破百日】限制（一字 < 2 ⇒ 当天 + 次日空仓、D+2 回旧规则）
 FAKE_BREACH_MIN_YIZI, FAKE_BREACH_CASH_HEADLINE, AFTER_FAKE_BREACH_CASH_HEADLINE,
-FAKE_BREACH_GRAY_TAG, FAKE_BREACH_GRAY_TONE } from './tvrb-constants.js';
+FAKE_BREACH_GRAY_TAG, FAKE_BREACH_GRAY_TONE,
+// ★ [PREV-LIMITDOWN 2026-12-08 用户口径] 第四十四条「前两日跌停 + 今天竞价 ≤ −8%」的不买标签
+PREV_LIMITDOWN_LOW_OPEN_NO_BUY_TAG, PREV_LIMITDOWN_LOW_OPEN_TONE } from './tvrb-constants.js';
+// ★★ [PREV-LIMITDOWN 2026-12-08 用户口径] 第四十四条的唯一判定 + 说明文案（纯函数，§6 一份实现）
+import { judgePrevLimitDownLowOpen, prevLimitDownLowOpenNote,
+  PREV_LIMITDOWN_LOW_OPEN_RULE_NO, PREV_LIMITDOWN_LOW_OPEN_MAX_TEXT,
+  PREV_LD_STATUS_PREV_UNKNOWN, PREV_LD_STATUS_AUC_UNKNOWN } from './prev-limitdown-low-open.js';
 // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条【首日破百 · 新周期】的唯一判定实现（纯函数）
 // ★★ [AFTER-FIRST100 2026-12-03 新增 · 2026-12-07 重修] 第四十一条【首日破百次日 · 持有/买入昨日龙】的判定（同一份文件）
 import { judgeNewCycleTrigger, judgeAfterFirst100 } from './new-cycle-first100.js';
@@ -869,6 +875,127 @@ export function _applyLeaderNearTopicBan(out, topicsOf) {
       '）⇒ 同题材【' + segs.join('、') + '】有 ' + res.count + ' 只票今天【不买】：' +
       res.names.join('、') + '。它们只灰化显示、⛔ 不替补（用户口径：不替换成别的票）。' +
       '其它题材照常。');
+  }
+  return res;
+}
+
+/**
+ * ★★ [PREV-LIMITDOWN 2026-12-08 用户口径，逐字] 第四十四条 ★★
+ *   「「竞价就接近跌停」是最稳定的排除信号……所以新增下规则 D 日竞价 ≤ -8%，要灰化，
+ *     相当于再加一层防护规则」「注意这个新规是基于……前面两天有跌停情况，不是每种情况都适合，
+ *     不要一棒子都打死。」「其它规则不变。」
+ *
+ * 触发（两个同时成立）：
+ *   ① 该票在 D-1 **或** D-2（前两个交易日，任一）【收盘跌停】（判据 = `limit-up.js#getCloseLimitState`）；
+ *   ② 今天 9:25 竞价涨幅 **≤ −8.00%**（阈值本体在 `prev-limitdown-low-open.js`）。
+ *
+ * 动作（⛔ 只灰不删、⛔ 不替补、⛔ 不顺延；只动买点侧，⛔ 不碰客观数据）：
+ *   · 命中行 ⇒ 标签【`PREV_LIMITDOWN_LOW_OPEN_NO_BUY_TAG`】+ `noBuyRowGray` + 清仓位/持有；
+ *   · 剔出 `buyNames`（否则卖点侧会把它标成【持有】，与「今天不买」正面矛盾）；
+ *   · 已经是「不买」的行不重复改写（保留更具体的原因，与第三十六条 / 第三十八条同一范式）；
+ *   · 块内全命中 ⇒ 顺带灰化整块。
+ *
+ * ⚠️ 顺序：必须排在第三十四条（全场空仓）/ 第三十六·三十八条之后、卖点段之前。
+ * ⚠️ 卖点侧：本函数只交旗子 + 记录事实；卖点侧那句「所以不按持有处理」由 plan 层补（铁律 4）。
+ * §10：前两天的收盘涨幅 / 今天的竞价涨幅读不到 ⇒ **判不出 ⇒ 不施加限制**，
+ *   但把「判不出」写进 notes（⛔ 不许静默当成「已确认安全」）。
+ *
+ * @param {object} out buildTopicVolRatioPlan 正在组装的计划（原地改）
+ * @param {{prevDate?:string, prev2Date?:string,
+ *          codeOf?:(name:string)=>string,
+ *          closePctOf?:(date:string,name:string)=>number|null,
+ *          auctionPctOf?:(name:string)=>number|null}} [opts]
+ *        `closePctOf` = 某日收盘涨幅取值器（同步、内存、0 请求）；缺省 ⇒ 本条不执行（零行为）。
+ * @returns {{count:number, names:string[], unknown:string[], facts:Map<string,object>}}
+ */
+export function _applyPrevLimitDownLowOpenNoBuy(out, opts) {
+  const res = { count: 0, names: [], unknown: [], facts: new Map() };
+  if (!out) return res;
+  const o = opts || {};
+  const prevDate = String(o.prevDate || '').trim();
+  const prev2Date = String(o.prev2Date || '').trim();
+  const closePctOf = (typeof o.closePctOf === 'function') ? o.closePctOf : null;
+  const auctionPctOf = (typeof o.auctionPctOf === 'function') ? o.auctionPctOf : null;
+  // §10：交易日链 / 收盘腿取值器缺一 ⇒ 本条判不出 ⇒ 零行为（⛔ 不猜）
+  if (!prevDate || !closePctOf) return res;
+
+  const _pctOf = function (d, n) {
+    if (!d) return null;
+    try {
+      const v = closePctOf(d, n);
+      return (v === null || v === undefined || v === '') ? null : v;
+    } catch (e) { return null; }
+  };
+
+  const seenRows = new Set();
+  const unknownRows = new Set();
+  const factsFor = function (p, nm) {
+    let auc = (p.aucPct === null || p.aucPct === undefined) ? null : p.aucPct;
+    if (auc === null && auctionPctOf) {
+      try { auc = auctionPctOf(nm); } catch (e) { auc = null; }
+    }
+    let code = String(p.code || '').trim();
+    if (!code && typeof o.codeOf === 'function') {
+      try { code = String(o.codeOf(nm) || '').trim(); } catch (e) { code = ''; }
+    }
+    return {
+      name: nm,
+      code: code,
+      aucPct: auc,
+      d1Date: prevDate, d1Pct: _pctOf(prevDate, nm),
+      d2Date: prev2Date, d2Pct: _pctOf(prev2Date, nm)
+    };
+  };
+
+  eachBuyBlock(out, function (b) {
+    if (!b || typeof b !== 'object') return;
+    const picks = Array.isArray(b.picks) ? b.picks : [];
+    let hit = 0;
+    picks.forEach(function (p) {
+      if (!p || !p.name) return;
+      if (seenRows.has(p)) return;
+      seenRows.add(p);
+      const nm = String(p.name).trim();
+      if (!_isBuyablePick(p)) return;          // 已经是「不买」的行：保留更具体的原因，不重复改写
+      const facts = factsFor(p, nm);
+      const judged = judgePrevLimitDownLowOpen(facts);
+      if (judged.status === PREV_LD_STATUS_PREV_UNKNOWN) { unknownRows.add(nm); return; }
+      if (judged.status === PREV_LD_STATUS_AUC_UNKNOWN) { unknownRows.add(nm); return; }
+      if (!judged.hit) return;
+      hit++;
+      p.position = '';
+      p.holdTag = '';
+      p.buyActionTag = PREV_LIMITDOWN_LOW_OPEN_NO_BUY_TAG;
+      p.buyActionTone = PREV_LIMITDOWN_LOW_OPEN_TONE;
+      p.noBuyRowGray = true;
+      p.prevLimitDownLowOpen = true;
+      p.actionNote = prevLimitDownLowOpenNote(facts, judged);
+      res.names.push(nm);
+      res.facts.set(nm, { facts: facts, judged: judged });
+      if (out.buyNames && typeof out.buyNames.delete === 'function') out.buyNames.delete(nm);
+    });
+    if (hit > 0 && hit === picks.length) {
+      b.prevLimitDownLowOpenGray = true;
+      if (!Array.isArray(b.notes)) b.notes = [];
+      b.notes.push('⚠️ 本题材的票前两个交易日里收盘跌停过、今天竞价又 ≤ ' +
+        PREV_LIMITDOWN_LOW_OPEN_MAX_TEXT + ' ⇒ 今天【一律不买】（只灰化显示，其它题材不受影响）。');
+    }
+    res.count += hit;
+  });
+
+  res.unknown = Array.from(unknownRows);
+  if (res.count > 0 && Array.isArray(out.notes)) {
+    out.notes.push('⚠️【第' + PREV_LIMITDOWN_LOW_OPEN_RULE_NO + '条 · ' + PREV_LIMITDOWN_LOW_OPEN_NO_BUY_TAG +
+      '】' + res.count + ' 只票在 D-1/D-2（' + prevDate + (prev2Date ? ' / ' + prev2Date : '') +
+      '）收盘跌停过，今天 9:25 竞价又 ≤ ' + PREV_LIMITDOWN_LOW_OPEN_MAX_TEXT +
+      ' ⇒ 今天【不买】：' + res.names.join('、') + '。' +
+      '（只灰化这几行、⛔ 不替补、⛔ 不顺延；其它票照常。）');
+  }
+  if (res.unknown.length > 0 && Array.isArray(out.notes)) {
+    out.notes.push('⚠️【第' + PREV_LIMITDOWN_LOW_OPEN_RULE_NO + '条 · ' + PREV_LIMITDOWN_LOW_OPEN_NO_BUY_TAG +
+      '】有 ' + res.unknown.length + ' 只票的【前两日收盘涨幅 / 今天竞价涨幅】读不到，' +
+      '本条对它们【判不出 ⇒ 没有施加限制】（§10：判不出 ≠ 已确认安全）：' +
+      res.unknown.join('、') + '。');
   }
   return res;
 }
