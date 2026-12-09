@@ -24,9 +24,14 @@ import { SELL_OUT_TAG, HOLD_TAG } from '../decision/decision-rules.js';
 import { PRESENCE_TOP_N } from '../auction/presence-label.js';
 // ★ [AUCTION-YIZI-UNIFY 2026-11-16] 一字标签的唯一来源（§6：手册⛔ 不再自己写标签字面量）
 import { AUCTION_YIZI_WAIT_TAG } from './auction-yizi-tag.js';
-// ★★ [PREV-LIMITDOWN 2026-12-08 用户口径] 第四十四条：编号 / 标签 / 阈值一律读常量（⛔ 不写死 -8）
-import { PREV_LIMITDOWN_LOW_OPEN_RULE_NO, PREV_LIMITDOWN_LOW_OPEN_NO_BUY_TAG,
+// ★★ [PREV-LIMITDOWN 2026-12-08 用户口径] 第四十四条：编号 / 阈值读判定模块，**标签读 `tvrb-constants`**
+//   🔴 [RULES-LINES-IMPORT 2026-12-09 用户验收报障] 上一版把 `PREV_LIMITDOWN_LOW_OPEN_NO_BUY_TAG`
+//   也从 `prev-limitdown-low-open.js` import，而标签常量其实在 `tvrb-constants.js`
+//   ⇒ `vite build` 报「is not exported」⇒ **线上 bundle 一直没能更新**（第 44 / 45 条都没上屏）。
+//   ⇒ 口径：判定 + 阈值 → 判定模块；**标签 / 配色档 → `tvrb-constants.js`**（⛔ 两处都放）。
+import { PREV_LIMITDOWN_LOW_OPEN_RULE_NO,
   PREV_LIMITDOWN_LOW_OPEN_MAX_TEXT } from './prev-limitdown-low-open.js';
+import { PREV_LIMITDOWN_LOW_OPEN_NO_BUY_TAG } from './tvrb-constants.js';
 // ★★ [PREV-REVERSAL 2026-12-09 用户口径] 第四十五条：编号 / 标签 / 阈值一律读常量（⛔ 不写死 -5）
 import { PREV_REVERSAL_RULE_NO,
   PREV_REVERSAL_OPEN_MAX_TEXT } from './prev-reversal-no-limit.js';

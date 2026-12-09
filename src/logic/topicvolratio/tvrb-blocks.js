@@ -1020,13 +1020,16 @@ export function _applyPrevLimitDownLowOpenNoBuy(out, opts) {
  * 动作（⛔ 只灰不删、⛔ 不替补、⛔ 不顺延；⛔ 不碰客观数据）：
  *   · 命中行 ⇒ 标签【`PREV_REVERSAL_NO_BUY_TAG`】+ `noBuyRowGray` + 清仓位/持有；
  *   · 剔出 `buyNames`；卖点侧的【走弱卖】由 plan 层写（铁律 4）。
- *   · 已经是「不买」的行不重复改写。
+ *   · ★★ [PREV-REVERSAL-STACK 2026-12-09 用户口径] 已经被别的规则灰化的行【不再跳过】：
+ *     照常判定，命中就并列追加一枚本规则标签（`extraActionTags`）+ 前置本条说明，
+ *     ⛔ 不覆盖原标签 / 原说明 ⇒ 用户能同时看到「哪几条规则同时生效」。
+ *   · 幂等：`p.prevReversalNoLimit === true` 的行不再叠第二次（显示层叠加 + 规则层收口各跑一遍）。
  *
  * ⚠️ 顺序：紧跟第四十四条之后 ⇒ 两条同时成立时保留第四十四条（今天竞价 ≤ −8% 更具体）。
  * §10：三天里读不到 ⇒ 判不出 ⇒ 不施加限制，但把「判不出」写进 notes。
  */
 export function _applyPrevReversalNoBuy(out, opts) {
-  const res = { count: 0, names: [], unknown: [], facts: new Map() };
+  const res = { count: 0, names: [], stacked: [], unknown: [], facts: new Map() };
   if (!out) return res;
   const o = opts || {};
   const dayList = [String(o.prevDate || '').trim(), String(o.prev2Date || '').trim(), String(o.prev3Date || '').trim()];
@@ -1077,23 +1080,49 @@ export function _applyPrevReversalNoBuy(out, opts) {
       if (seenRows.has(p)) return;
       seenRows.add(p);
       const nm = String(p.name).trim();
-      if (!_isBuyablePick(p)) return;          // 已经是「不买」的行：保留更具体的原因，不重复改写
+      // 幂等：同一条规则对同一行只叠一次（显示层叠加与规则层收口会各跑一遍，⛔ 不许出现两枚同名标签）
+      if (p.prevReversalNoLimit === true) return;
+      // ★★ [PREV-REVERSAL-STACK 2026-12-09 用户口径，逐字] ★★
+      //   「8月21日一鸣食品买点侧也没有说明，还是之前那个竞价一字跌停起作用灰化，
+      //     应该还要加上这个新规则灰化标签并添加上说明，**这个可以叠加的不冲突**。
+      //     这样我才知道是那条规则同时生效。」
+      //   🔴 旧实现这里是一句 `if (!_isBuyablePick(p)) return;` ⇒ 已经被别的规则灰化的行
+      //     （8-21 一鸣食品就是被第三十二条【抱团不成立 · 竞价跌停】灰掉的）**被判据直接跳过**
+      //     ⇒ 本条明明成立，屏幕上却既没有标签也没有说明，用户只能看到旧规则那一条。
+      //   ✅ 现在：仍然照常判定；命中就【并列追加】本规则标签（`extraActionTags`）
+      //     + 把本规则说明【前置】，⛔ 不覆盖原标签 / 原说明 ⇒ 两枚标签同时在屏。
+      const alreadyNoBuy = !_isBuyablePick(p);
       const facts = factsFor(p, nm);
       const judged = judgePrevReversalNoLimit(facts);
       if (judged.status === PREV_REV_STATUS_PREV_UNKNOWN) { unknownRows.add(nm); return; }
       if (judged.status === PREV_REV_STATUS_REV_UNKNOWN) { unknownRows.add(nm); return; }
       if (!judged.hit) return;
-      hit++;
+      const note = prevReversalNoLimitNote(facts, judged);
+      p.prevReversalNoLimit = true;
+      res.facts.set(nm, { facts: facts, judged: judged });
+      if (out.buyNames && typeof out.buyNames.delete === 'function') out.buyNames.delete(nm);
+      if (alreadyNoBuy) {
+        const prevTag = String(p.buyActionTag || '').trim();
+        const prevNote = String(p.actionNote || '').trim();
+        const extra = Array.isArray(p.extraActionTags) ? p.extraActionTags.slice() : [];
+        extra.push({ tag: PREV_REVERSAL_NO_BUY_TAG, tone: PREV_REVERSAL_NO_BUY_TONE });
+        p.extraActionTags = extra;
+        p.actionNote = note +
+          (prevTag ? '⚠️ 这一行【同时】被另一条规则判为不买（标签【' + prevTag + '】）——两条规则各自成立、互相印证，' +
+            '⛔ 不是同一条规则的重复；那条标签与说明原样保留。' : '') +
+          (prevNote ? '｜原说明：' + prevNote : '');
+        res.stacked.push(nm);
+        hit++;
+        return;
+      }
       p.position = '';
       p.holdTag = '';
       p.buyActionTag = PREV_REVERSAL_NO_BUY_TAG;
       p.buyActionTone = PREV_REVERSAL_NO_BUY_TONE;
       p.noBuyRowGray = true;
-      p.prevReversalNoLimit = true;
-      p.actionNote = prevReversalNoLimitNote(facts, judged);
+      p.actionNote = note;
       res.names.push(nm);
-      res.facts.set(nm, { facts: facts, judged: judged });
-      if (out.buyNames && typeof out.buyNames.delete === 'function') out.buyNames.delete(nm);
+      hit++;
     });
     if (hit > 0 && hit === picks.length) {
       b.prevReversalNoLimitGray = true;
@@ -1109,7 +1138,12 @@ export function _applyPrevReversalNoBuy(out, opts) {
     out.notes.push('⚠️【第' + PREV_REVERSAL_RULE_NO + '条 · ' + PREV_REVERSAL_NO_BUY_TAG + '】' +
       res.count + ' 只票前两个交易日收盘跌停过、且 ' + dayList.filter(Boolean).join(' / ') +
       ' 里出现过「竞价 < ' + PREV_REVERSAL_OPEN_MAX_TEXT + ' 一路拉回收红、但没封涨停」的大反包 ⇒ ' +
-      '抢购高潮（出货）后走弱，今天【不买】：' + res.names.join('、') + '。' +
+      '抢购高潮（出货）后走弱，今天【不买】：' + (res.names.length ? res.names.join('、') : '（无新增灰化行）') + '。' +
+      (res.stacked.length
+        ? '其中 ' + res.stacked.length + ' 只本来就已被别的规则判为不买（' + res.stacked.join('、') +
+          '）⇒ 本条按【叠加】处理：并列多一枚【' + PREV_REVERSAL_NO_BUY_TAG + '】标签 + 前置本条说明，' +
+          '⛔ 不覆盖原标签，两条规则同时生效、互相印证。'
+        : '') +
       '（只灰化这几行、⛔ 不替补、⛔ 不顺延；其它票照常。）');
   }
   if (res.unknown.length > 0 && Array.isArray(out.notes)) {

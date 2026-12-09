@@ -181,6 +181,9 @@ import {
 import { readRange20Rows, pickUsableRows } from '../data/stock-range20-cache.js';
 // 名册兜底取代码（云表行里没有 code，K 线请求必须有 6 位代码）——与采集层同一个入口（§6）
 import { getStockCode } from '../data/stock-code-map.js';
+// ★ [PREV-REVERSAL-OVERLAY 2026-12-09] 第四十五条显示层叠加的逐日取值器 ——
+//   与 `tvrb-plan.js` 调用规则层时用的是**同一个** `getStockHistoryValue`（§6 一把尺子）。
+import { getStockHistoryValue } from '../data/watchlist-helpers.js';
 import { beijingTodayStr, beijingNowHHMM } from '../logic/auction/auction-pull-window.js';
 // ★ [DIVERGE 2026-10-20 用户口径] 市场总龙一【首次分歧】判定：
 //   buildLeaderDivergence = 纯函数判定（首板 / 首次分歧 / 分歧转一致，§15 唯一实现）；
@@ -288,6 +291,12 @@ import { collectNextDayBuy, buildNextDayCarryBlock } from '../logic/topicvolrati
 // ★★ [ABNORMAL-ALL 2026-11-13 用户口径] 监管异动是【显示层总约束】：历史日读定稿存档（v4）
 //   时第三十四条规则层结果会被整个丢弃 ⇒ 上屏前统一叠加一次「空仓 + 全灰 + 不买」（⛔ 不改写存档）。
 import { applyAbnormalOverlay, isAbnormalAllGray, buildAbnormalFactFromMaps } from '../logic/topicvolratio/abnormal-overlay.js';
+// ★★ [PREV-REVERSAL-OVERLAY 2026-12-09 用户验收报障] 第四十五条（抢购高潮 · 反包未封板不买）的【显示层叠加】：
+//   用户原话「金牛化工3月19日还是正常显示啊……也没有灰化」「每次你们改完……还是显示原来的样子，
+//   也没确保新规则是否正常生效」。真库取证：那一天存档是 `rules_sig=v79`（本条上线前定的稿），
+//   按「定稿不重算」的红线直接读存档 ⇒ 规则层再正确也上不了屏。
+//   ⇒ 与第三十四条同一手法：上屏前按当日真实逐日数据再叠一遍（⛔ 不改存档、⛔ 不重选股）。
+import { applyPrevReversalOverlay } from '../logic/topicvolratio/prev-reversal-overlay.js';
 // ★★ [ABN-DEV 2026-11-14 用户口径] 交易所官方「收盘价格涨跌幅偏离值」（10 日 +100% / 30 日 +200%）：
 //   用户原话「现在我自己计算的 20 日涨幅 100% 股票成异动不是很准确，它要计算和大盘指数的偏值」
 //   「这些在买点侧，也说明下，很重要，特别是竞价时，或者收盘后」。
@@ -3412,7 +3421,35 @@ export function useTopicVolRatioBoard() {
     //   用三份【云端竞价口径 Map】兜底判一次（同一批纯函数，§6 一把尺子）。
     //   ⛔ 三份都读不到 ⇒ 不叠加（§10 绝不拿「没算出来」当「没有异动」）。
     //   ⛔ 叠加函数不改写存档、不删票、幂等（实时路径已收口时会原样返回）。
-    return applyAbnormalOverlay(base, _abnormalFactForDisplay(d));
+    const _abnPlan = applyAbnormalOverlay(base, _abnormalFactForDisplay(d));
+    // ★★ [PREV-REVERSAL-OVERLAY 2026-12-09 用户验收报障，逐字]
+    //   「金牛化工3月19日还是正常显示啊，显示35条抱团规则，也没有灰化」
+    //   「每次你们改完……还是显示原来的样子，也没确保新规则是否正常生效……要确保一切正常才能交付任务」
+    //   🔴 根因：03-19 那天存档是 `rules_sig=v79`（第 44/45 条上线前定的稿），
+    //     `_displayPlanBase` 直接返回那一份 ⇒ 规则层算得再对，屏幕上也是旧结论。
+    //   ✅ 第四十五条与第三十四条同一处置：上屏前用【当日真实逐日数据】再叠一遍
+    //     （同一个 `_applyPrevReversalNoBuy`，§6 一把尺子；⛔ 不改写存档、⛔ 不重选股、⛔ 不删票）。
+    //   ⚠️ 幂等：实时那一份规则层已经叠过（行上有 `prevReversalNoLimit`）⇒ 这里零命中、原样返回。
+    //   ⚠️ 顺序：本条只动买点行，叠在第三十四条（全场空仓、覆盖面最大）【之后】不会削弱它：
+    //     全场空仓那一份的每一行都带「异动不买」且 `noBuyRowGray`，本条只会决定要不要再并列一枚标签；
+    //     而 `applyPrevReversalOverlay` 见 `abnormal.show` 就直接原样返回 ⇒ 实际不会叠。
+    const _pd = d ? (getPreviousTradingDay(d) || '') : '';
+    const _pd2 = _pd ? (getPreviousTradingDay(_pd) || '') : '';
+    const _pd3 = _pd2 ? (getPreviousTradingDay(_pd2) || '') : '';
+    return applyPrevReversalOverlay(_abnPlan, {
+      prevDate: _pd,
+      prev2Date: _pd2,
+      prev3Date: _pd3,
+      codeOf: function (n) {
+        try { return getStockCode(n) || ''; } catch (e) { return ''; }
+      },
+      closePctOf: function (dd, n) {
+        try { return getStockHistoryValue(dd, n, 'changePct'); } catch (e) { return null; }
+      },
+      auctionPctOf: function (dd, n) {
+        try { return dd ? getStockHistoryValue(dd, n, 'aucPctChg') : null; } catch (e) { return null; }
+      }
+    });
   });
 
   // ════════════════════════════════════════════════════════════════════════════════════════

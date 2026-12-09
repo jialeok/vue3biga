@@ -21,9 +21,13 @@ import { _applyPrevEbbSecondNoBuy, _applyLeaderLimitDownNoBuy, _applySecondTopic
   _applyPrevReversalNoBuy } from './tvrb-blocks.js';
 // ★★ [PREV-LIMITDOWN 2026-12-08 用户口径 · 铁律 4] 第四十四条的卖点侧说明（与买点侧同源同措辞）
 import { prevLimitDownLowOpenSellNote } from './prev-limitdown-low-open.js';
-// ★★ [PREV-REVERSAL 2026-12-09 用户口径 · 铁律 4] 第四十五条：判定 + 买/卖两侧说明 + 卖点侧标签（同源）
-import { judgePrevReversalNoLimit, prevReversalSellNote,
-  PREV_REVERSAL_SELL_TAG } from './prev-reversal-no-limit.js';
+// ★★ [PREV-REVERSAL 2026-12-09 用户口径 · 铁律 4] 第四十五条：判定 + 买卖两侧说明。
+// 🔴 [PREV-REVERSAL-BUILD 2026-12-09 用户验收报障] 上一版这里把 `PREV_REVERSAL_SELL_TAG`
+//   也从这个模块 import ⇒ **它根本没在这个模块里导出**（标签常量在 `tvrb-constants.js`）
+//   ⇒ `vite build` 直接失败 ⇒ 线上 bundle 根本没更新（03-19 存档仍是 rules_sig=v79 就是铁证）。
+//   ✅ 标签常量一律从 `tvrb-constants.js` 取（与 `_applyPrevReversalNoBuy` 用的是同一枚）。
+import { judgePrevReversalNoLimit, prevReversalSellNote } from './prev-reversal-no-limit.js';
+import { PREV_REVERSAL_SELL_TAG } from './tvrb-constants.js';
 // ★★ [PREV-LIMITDOWN 2026-12-08 用户口径] 第四十四条的事实取数：D-1 / D-2 收盘涨幅 + 今日竞价涨幅。
 //   · `getPreviousTradingDay` = 交易日链唯一实现（跳过周末 / 节假日），用 D-1 反推 D-2；
 //   · `getStockHistoryValue` = 逐日行内存缓存（首屏整段拉入）⇒ 同步、0 请求、0 抓取额度；
