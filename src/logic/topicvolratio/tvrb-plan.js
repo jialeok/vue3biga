@@ -16,9 +16,14 @@ import { _applyPrevEbbSecondNoBuy, _applyLeaderLimitDownNoBuy, _applySecondTopic
   // ★★ [AFTER-FIRST100 2026-12-03 新增 · 2026-12-07 重修] 第四十一条【首日破百次日 · 持有/买入昨日龙】
   _applyNewCycleFirst100, _applyAfterFirst100Cash, _applyNewCycleContinue,
   // ★★ [PREV-LIMITDOWN 2026-12-08 用户口径] 第四十四条：前两日收盘跌停过 + 今天竞价 ≤ −8% ⇒ 这一行不买
-  _applyPrevLimitDownLowOpenNoBuy } from './tvrb-blocks.js';
+  _applyPrevLimitDownLowOpenNoBuy,
+  // ★★ [PREV-REVERSAL 2026-12-09 用户口径] 第四十五条：前两日跌停 + 水下反包却没封板 ⇒ 抢购高潮、这一行不买
+  _applyPrevReversalNoBuy } from './tvrb-blocks.js';
 // ★★ [PREV-LIMITDOWN 2026-12-08 用户口径 · 铁律 4] 第四十四条的卖点侧说明（与买点侧同源同措辞）
 import { prevLimitDownLowOpenSellNote } from './prev-limitdown-low-open.js';
+// ★★ [PREV-REVERSAL 2026-12-09 用户口径 · 铁律 4] 第四十五条：判定 + 买/卖两侧说明 + 卖点侧标签（同源）
+import { judgePrevReversalNoLimit, prevReversalSellNote,
+  PREV_REVERSAL_SELL_TAG } from './prev-reversal-no-limit.js';
 // ★★ [PREV-LIMITDOWN 2026-12-08 用户口径] 第四十四条的事实取数：D-1 / D-2 收盘涨幅 + 今日竞价涨幅。
 //   · `getPreviousTradingDay` = 交易日链唯一实现（跳过周末 / 节假日），用 D-1 反推 D-2；
 //   · `getStockHistoryValue` = 逐日行内存缓存（首屏整段拉入）⇒ 同步、0 请求、0 抓取额度；
@@ -2859,6 +2864,36 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
     }
   });
 
+  // ★★ [PREV-REVERSAL 2026-12-09 用户口径] 第四十五条：前两个交易日（D-1 / D-2）里【收盘跌停过】，
+  //   且在 D-1 / D-2 / D-3 里出现过「竞价 < −5% 一路拉回、收红，但【没封住涨停】」的大反包
+  //   ⇒ 抢购高潮（出货）后走弱 ⇒ 这一行今天【不买】。
+  //
+  //   用户原话：「一般大反包后+出现跌停，就是走弱迹象，这叫抢购高潮了。抢购高潮后，应该空仓的。」
+  //     「京能电力和艾艾精工反包能涨停，金牛化工和一鸣食品反包却不能涨停……就看它反包是否涨停。」
+  //     「卖点侧也要作用下，这样并写上理由打上标签」。
+  //
+  //   ⚠️ 紧跟第四十四条之后：两条同时成立时保留第四十四条（今天竞价 ≤ −8% 更具体，先到先得）。
+  //   ⚠️ 必须排在【卖点段之前】：剔出 buyNames 要赶在卖点判「今天又进买点 ⇒ 持有」之前。
+  //   §10：三天里读不到 ⇒ 判不出，不施加限制并写进 notes。
+  const _prvPrev3Date = (function () {
+    if (!_pldPrev2Date) return '';
+    try { return String(getPreviousTradingDay(_pldPrev2Date) || ''); } catch (e) { return ''; }
+  })();
+  _applyPrevReversalNoBuy(out, {
+    prevDate: _pldPrevDate,
+    prev2Date: _pldPrev2Date,
+    prev3Date: _prvPrev3Date,
+    codeOf: function (n) {
+      try { return getStockCode(n) || ''; } catch (e) { return ''; }
+    },
+    closePctOf: function (d, n) {
+      try { return getStockHistoryValue(d, n, 'changePct'); } catch (e) { return null; }
+    },
+    auctionPctOf: function (d, n) {
+      try { return d ? getStockHistoryValue(d, n, 'aucPctChg') : null; } catch (e) { return null; }
+    }
+  });
+
   // ★★ [ROUNDABOUT 2026-11-29 用户口径] 第三十九条【绕异动成功（假死回生）】：
   //   前两个交易日（同一窗口）连续两天逼近红线、当天脱离且 9:25 竞价高开 ⇒ 命中股是今天【唯一可买】。
   //   · 只覆盖 `out.blocks`（常规题材块）：其它票灰化 + 标签【绕异动 · 其它不买】、剔出 buyNames；
@@ -3119,6 +3154,52 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
         });
       });
     }
+
+    // ★★ [PREV-REVERSAL 2026-12-09 用户口径 · 铁律 4] 第四十五条卖点侧【走弱卖】：
+    //   用户原话「卖点侧也要作用下，这样并写上理由打上标签」。
+    //   ⇒ 卖点侧不能只补一句说明：买点侧说「抢购高潮、今天不买」，卖点侧就必须给【卖出】动作。
+    //   ⚠️ 判据与买点侧同一份（judgePrevReversalNoLimit），⛔ 不另写一套；
+    //      卖点行的票【今天不一定在买点侧】（昨天买、今天没进）⇒ 这里逐只重新取同一份事实判一次。
+    //   ⚠️ 排在后面第四十一条（持有昨日龙）之前：那条是覆盖级，命中时以它为准。
+    (function () {
+      const _revDays = [_pldPrevDate, _pldPrev2Date, _prvPrev3Date];
+      const _numOf = function (v) {
+        if (v === null || v === undefined || v === '') return null;
+        const n = Number(String(v).replace('%', '').replace(/\+/g, '').trim());
+        return isFinite(n) ? n : null;
+      };
+      if (!_revDays[0]) return;
+      (out.sell || []).forEach(function (g) {
+        (g && Array.isArray(g.items) ? g.items : []).forEach(function (it) {
+          if (!it || !it.name) return;
+          const nm = String(it.name).trim();
+          let code = String(it.code || '').trim();
+          if (!code) { try { code = String(getStockCode(nm) || '').trim(); } catch (e) { code = ''; } }
+          const facts = {
+            name: nm,
+            code: code,
+            d1Date: _pldPrevDate,
+            d1Pct: (function () { try { return getStockHistoryValue(_pldPrevDate, nm, 'changePct'); } catch (e) { return null; } })(),
+            d2Date: _pldPrev2Date,
+            d2Pct: (function () { try { return _pldPrev2Date ? getStockHistoryValue(_pldPrev2Date, nm, 'changePct') : null; } catch (e) { return null; } })(),
+            revs: _revDays.map(function (d) {
+              let a = null, c = null;
+              try { a = d ? getStockHistoryValue(d, nm, 'aucPctChg') : null; } catch (e) { a = null; }
+              try { c = d ? getStockHistoryValue(d, nm, 'changePct') : null; } catch (e) { c = null; }
+              return { date: d, aucPct: _numOf(a), closePct: _numOf(c) };
+            })
+          };
+          const judged = judgePrevReversalNoLimit(facts);
+          if (!judged.hit) return;
+          const _oldNote = String(it.actionNote || '').trim();
+          it.sellActionTag = PREV_REVERSAL_SELL_TAG;
+          it.sellActionTone = 'sell';
+          it.holdTag = '';
+          it.actionNote = prevReversalSellNote(judged) + (_oldNote ? ' ' + _oldNote : '');
+          it.prevReversalNoLimit = true;
+        });
+      });
+    })();
 
     // ★★ [AFTER-FIRST100-HOLD 2026-12-07 用户口径 · 铁律 4] 第四十一条卖点侧同步：
     //   卖点侧原来会按「竞价卖 / 先卖后买 / 跟龙 / 退潮」处理昨天买的票；今天口径改成

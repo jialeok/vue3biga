@@ -395,7 +395,8 @@ describe('tvrb · [RULES-BUMP-ALL] 规则升级后历史日也重算', () => {
     // ★★ [AFTER-FIRST100-HOLD 2026-12-07] 第41条由空仓改为持有昨日龙 ⇒ 74 → 75
     // ★★ [SNAPSHOT-RETRY 2026-12-07] 41 条读昨日存档失败退避重试（8-12 恢复持有）⇒ 75 → 76
     // ★★ [PREV-LIMITDOWN 2026-12-08] 新增第四十四条（前两日跌停 + 今天竞价 ≤ −8% ⇒ 不买）⇒ 79 → 80
-    expect(TVRB_RULES_VERSION).toBe(80);
+// ★★ [PREV-REVERSAL 2026-12-09] 新增第四十五条（前两日跌停 + 水下反包却没封板 ⇒ 抢购高潮、不买 / 走弱卖）⇒ 80 → 81
+    expect(TVRB_RULES_VERSION).toBe(81);
   });
 
   // ★★ [ABN-MAINBOARD-GUARD 2026-11-14] 第三十四条「全场十日涨幅最高票」只认主板。
@@ -560,7 +561,8 @@ describe('tvrb · [RULES-BUMP-ALL] 规则升级后历史日也重算', () => {
     // ★★ [SNAPSHOT-RETRY 2026-12-07 用户报障「8-12 说昨日名单读不到」] 41 条读前一交易日存档
     //    失败时退避重试（8-12 从空仓变回持有 8-11 的哈药股份/百花医药）⇒ 75 → 76
     // ★★ [PREV-LIMITDOWN 2026-12-08] 新增第四十四条（前两日跌停 + 今天竞价 ≤ −8% ⇒ 不买）⇒ 79 → 80
-    expect(TVRB_RULES_VERSION).toBe(80);
+// ★★ [PREV-REVERSAL 2026-12-09] 新增第四十五条（前两日跌停 + 水下反包却没封板 ⇒ 抢购高潮、不买 / 走弱卖）⇒ 80 → 81
+    expect(TVRB_RULES_VERSION).toBe(81);
     expect(_swCacheNo(readFileSync('public/sw.js', 'utf8'))).toBeGreaterThanOrEqual(67);
   });
 

@@ -1141,6 +1141,21 @@ export const PREV_LIMITDOWN_LOW_OPEN_NO_BUY_TAG = '前两日跌停 · 竞价再�
 export const PREV_LIMITDOWN_LOW_OPEN_TONE = EBB_NO_BUY_TONE;
 
 // ══════════════════════════════════════════════════════════════════════════════════════
+// ★★ [PREV-REVERSAL 2026-12-09 用户口径] 第四十五条【前两日跌停 + 水下反包却没封板 ⇒ 抢购高潮】
+//
+// 用户口径（逐字）：「一般大反包后+出现跌停，就是走弱迹象，这叫抢购高潮了。抢购高潮后，应该空仓的。」
+//   「京能电力和艾艾精工反包能涨停，金牛化工和一鸣食品反包却不能涨停……不用振幅来约束，
+//    就看它反包是否涨停。」「卖点侧也要作用下，这样并写上理由打上标签」。
+// ⇒ 买点侧：灰化【不买】；卖点侧：【走弱卖】。两侧说明同源（铁律 4）。
+// ⚠️ 阈值 / 判定本体在 `prev-reversal-no-limit.js`（§6 一份实现，⛔ 不在这里写第二遍）。
+/** 买点侧命中行的动作标签（「不买」档：必须并入 `NO_BUY_ACTION_TAGS`，否则计数会虚高） */
+export const PREV_REVERSAL_NO_BUY_TAG = '抢购高潮 · 反包未封板不买';
+/** 买点侧配色档：与【退潮不买 / 异动不买 / 逼近红线不买】同一档 */
+export const PREV_REVERSAL_NO_BUY_TONE = EBB_NO_BUY_TONE;
+/** 卖点侧命中行的动作标签（铁律 4：买点侧不买 ⇒ 卖点侧必须给「走」的动作，⛔ 不能还标持有） */
+export const PREV_REVERSAL_SELL_TAG = '抢购高潮 · 走弱卖';
+
+// ══════════════════════════════════════════════════════════════════════════════════════
 // ★★ [BUYABLE-COUNT 2026-11-19 用户口径] 「今天不能下单」的行尾标签总表（§6 唯一清单）
 //
 // 用户原话：「可以改下计数那里」。
@@ -1194,5 +1209,7 @@ export const NO_BUY_ACTION_TAGS = [
     // ★ [FAKE-BREACH 2026-12-07 用户口径] 第40条的【伪破百日】：破百日一字不足 2 只 ⇒ 完全空仓
     FAKE_BREACH_GRAY_TAG,
     // ★ [PREV-LIMITDOWN 2026-12-08 用户口径] 第四十四条：前两日收盘跌停过 + 今天竞价 ≤ −8% ⇒ 不买
-    PREV_LIMITDOWN_LOW_OPEN_NO_BUY_TAG
+    PREV_LIMITDOWN_LOW_OPEN_NO_BUY_TAG,
+    // ★ [PREV-REVERSAL 2026-12-09 用户口径] 第四十五条：前两日收盘跌停过 + 水下反包却没封板 ⇒ 抢购高潮、不买
+    PREV_REVERSAL_NO_BUY_TAG
 ];

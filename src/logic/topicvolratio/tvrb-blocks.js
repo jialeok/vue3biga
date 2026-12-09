@@ -25,11 +25,17 @@ NEW_CYCLE_WINDOW_END_BELOW,
 FAKE_BREACH_MIN_YIZI, FAKE_BREACH_CASH_HEADLINE, AFTER_FAKE_BREACH_CASH_HEADLINE,
 FAKE_BREACH_GRAY_TAG, FAKE_BREACH_GRAY_TONE,
 // ★ [PREV-LIMITDOWN 2026-12-08 用户口径] 第四十四条「前两日跌停 + 今天竞价 ≤ −8%」的不买标签
-PREV_LIMITDOWN_LOW_OPEN_NO_BUY_TAG, PREV_LIMITDOWN_LOW_OPEN_TONE } from './tvrb-constants.js';
+PREV_LIMITDOWN_LOW_OPEN_NO_BUY_TAG, PREV_LIMITDOWN_LOW_OPEN_TONE,
+// ★ [PREV-REVERSAL 2026-12-09 用户口径] 第四十五条「抢购高潮 · 反包未封板不买」的不买标签
+PREV_REVERSAL_NO_BUY_TAG, PREV_REVERSAL_NO_BUY_TONE } from './tvrb-constants.js';
 // ★★ [PREV-LIMITDOWN 2026-12-08 用户口径] 第四十四条的唯一判定 + 说明文案（纯函数，§6 一份实现）
 import { judgePrevLimitDownLowOpen, prevLimitDownLowOpenNote,
   PREV_LIMITDOWN_LOW_OPEN_RULE_NO, PREV_LIMITDOWN_LOW_OPEN_MAX_TEXT,
   PREV_LD_STATUS_PREV_UNKNOWN, PREV_LD_STATUS_AUC_UNKNOWN } from './prev-limitdown-low-open.js';
+// ★★ [PREV-REVERSAL 2026-12-09 用户口径] 第四十五条的唯一判定 + 说明文案（纯函数，§6 一份实现）
+import { judgePrevReversalNoLimit, prevReversalNoLimitNote,
+  PREV_REVERSAL_RULE_NO, PREV_REVERSAL_OPEN_MAX_TEXT,
+  PREV_REV_STATUS_PREV_UNKNOWN, PREV_REV_STATUS_REV_UNKNOWN } from './prev-reversal-no-limit.js';
 // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条【首日破百 · 新周期】的唯一判定实现（纯函数）
 // ★★ [AFTER-FIRST100 2026-12-03 新增 · 2026-12-07 重修] 第四十一条【首日破百次日 · 持有/买入昨日龙】的判定（同一份文件）
 import { judgeNewCycleTrigger, judgeAfterFirst100 } from './new-cycle-first100.js';
@@ -996,6 +1002,120 @@ export function _applyPrevLimitDownLowOpenNoBuy(out, opts) {
       '】有 ' + res.unknown.length + ' 只票的【前两日收盘涨幅 / 今天竞价涨幅】读不到，' +
       '本条对它们【判不出 ⇒ 没有施加限制】（§10：判不出 ≠ 已确认安全）：' +
       res.unknown.join('、') + '。');
+  }
+  return res;
+}
+
+/**
+ * ★★ [PREV-REVERSAL 2026-12-09 用户口径，逐字] 第四十五条 ★★
+ *   「一般大反包后+出现跌停，就是走弱迹象，这叫抢购高潮了。抢购高潮后，应该空仓的。」
+ *   「京能电力和艾艾精工反包能涨停，金牛化工和一鸣食品反包却不能涨停……不用振幅来约束，
+ *    就看它反包是否涨停。就可以对准了。」「卖点侧也要作用下，这样并写上理由打上标签」。
+ *
+ * 触发（三个同时成立）：
+ *   ① 该票在 D-1 **或** D-2（任一）【收盘跌停】（`limit-up.js#getCloseLimitState`）；
+ *   ② D-1 / D-2 / D-3 里存在【反包日】：竞价涨幅 < −5%、收盘涨幅 > 0（水下开盘一路拉回、收红）；
+ *   ③ 该反包日【没封涨停】（封板 = 承接还在，不拦）。
+ *
+ * 动作（⛔ 只灰不删、⛔ 不替补、⛔ 不顺延；⛔ 不碰客观数据）：
+ *   · 命中行 ⇒ 标签【`PREV_REVERSAL_NO_BUY_TAG`】+ `noBuyRowGray` + 清仓位/持有；
+ *   · 剔出 `buyNames`；卖点侧的【走弱卖】由 plan 层写（铁律 4）。
+ *   · 已经是「不买」的行不重复改写。
+ *
+ * ⚠️ 顺序：紧跟第四十四条之后 ⇒ 两条同时成立时保留第四十四条（今天竞价 ≤ −8% 更具体）。
+ * §10：三天里读不到 ⇒ 判不出 ⇒ 不施加限制，但把「判不出」写进 notes。
+ */
+export function _applyPrevReversalNoBuy(out, opts) {
+  const res = { count: 0, names: [], unknown: [], facts: new Map() };
+  if (!out) return res;
+  const o = opts || {};
+  const dayList = [String(o.prevDate || '').trim(), String(o.prev2Date || '').trim(), String(o.prev3Date || '').trim()];
+  const closePctOf = (typeof o.closePctOf === 'function') ? o.closePctOf : null;
+  const auctionPctOf = (typeof o.auctionPctOf === 'function') ? o.auctionPctOf : null;
+  // §10：交易日链 / 两个取值器缺一 ⇒ 本条判不出 ⇒ 零行为（⛔ 不猜）
+  if (!dayList[0] || !closePctOf || !auctionPctOf) return res;
+
+  const _pctOf = function (d, n) {
+    if (!d) return null;
+    try {
+      const v = closePctOf(d, n);
+      return (v === null || v === undefined || v === '') ? null : v;
+    } catch (e) { return null; }
+  };
+  const _aucOf = function (d, n) {
+    if (!d) return null;
+    try {
+      const v = auctionPctOf(d, n);
+      return (v === null || v === undefined || v === '') ? null : v;
+    } catch (e) { return null; }
+  };
+
+  const seenRows = new Set();
+  const unknownRows = new Set();
+  const factsFor = function (p, nm) {
+    let code = String(p.code || '').trim();
+    if (!code && typeof o.codeOf === 'function') {
+      try { code = String(o.codeOf(nm) || '').trim(); } catch (e) { code = ''; }
+    }
+    return {
+      name: nm,
+      code: code,
+      d1Date: dayList[0], d1Pct: _pctOf(dayList[0], nm),
+      d2Date: dayList[1], d2Pct: _pctOf(dayList[1], nm),
+      revs: dayList.map(function (d) {
+        return { date: d, aucPct: _aucOf(d, nm), closePct: _pctOf(d, nm) };
+      })
+    };
+  };
+
+  eachBuyBlock(out, function (b) {
+    if (!b || typeof b !== 'object') return;
+    const picks = Array.isArray(b.picks) ? b.picks : [];
+    let hit = 0;
+    picks.forEach(function (p) {
+      if (!p || !p.name) return;
+      if (seenRows.has(p)) return;
+      seenRows.add(p);
+      const nm = String(p.name).trim();
+      if (!_isBuyablePick(p)) return;          // 已经是「不买」的行：保留更具体的原因，不重复改写
+      const facts = factsFor(p, nm);
+      const judged = judgePrevReversalNoLimit(facts);
+      if (judged.status === PREV_REV_STATUS_PREV_UNKNOWN) { unknownRows.add(nm); return; }
+      if (judged.status === PREV_REV_STATUS_REV_UNKNOWN) { unknownRows.add(nm); return; }
+      if (!judged.hit) return;
+      hit++;
+      p.position = '';
+      p.holdTag = '';
+      p.buyActionTag = PREV_REVERSAL_NO_BUY_TAG;
+      p.buyActionTone = PREV_REVERSAL_NO_BUY_TONE;
+      p.noBuyRowGray = true;
+      p.prevReversalNoLimit = true;
+      p.actionNote = prevReversalNoLimitNote(facts, judged);
+      res.names.push(nm);
+      res.facts.set(nm, { facts: facts, judged: judged });
+      if (out.buyNames && typeof out.buyNames.delete === 'function') out.buyNames.delete(nm);
+    });
+    if (hit > 0 && hit === picks.length) {
+      b.prevReversalNoLimitGray = true;
+      if (!Array.isArray(b.notes)) b.notes = [];
+      b.notes.push('⚠️ 本题材的票前两个交易日里收盘跌停过、且反包那天【没封住涨停】⇒ 抢购高潮后走弱，' +
+        '今天【一律不买】（只灰化显示，其它题材不受影响）。');
+    }
+    res.count += hit;
+  });
+
+  res.unknown = Array.from(unknownRows);
+  if (res.count > 0 && Array.isArray(out.notes)) {
+    out.notes.push('⚠️【第' + PREV_REVERSAL_RULE_NO + '条 · ' + PREV_REVERSAL_NO_BUY_TAG + '】' +
+      res.count + ' 只票前两个交易日收盘跌停过、且 ' + dayList.filter(Boolean).join(' / ') +
+      ' 里出现过「竞价 < ' + PREV_REVERSAL_OPEN_MAX_TEXT + ' 一路拉回收红、但没封涨停」的大反包 ⇒ ' +
+      '抢购高潮（出货）后走弱，今天【不买】：' + res.names.join('、') + '。' +
+      '（只灰化这几行、⛔ 不替补、⛔ 不顺延；其它票照常。）');
+  }
+  if (res.unknown.length > 0 && Array.isArray(out.notes)) {
+    out.notes.push('⚠️【第' + PREV_REVERSAL_RULE_NO + '条 · ' + PREV_REVERSAL_NO_BUY_TAG + '】有 ' +
+      res.unknown.length + ' 只票的【前两日收盘涨幅 / 三天竞价涨幅】读不到，' +
+      '本条对它们【判不出 ⇒ 没有施加限制】（§10：判不出 ≠ 已确认安全）：' + res.unknown.join('、') + '。');
   }
   return res;
 }
