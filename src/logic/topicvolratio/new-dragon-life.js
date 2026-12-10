@@ -27,7 +27,9 @@ import {
   NEW_DRAGON_LIFE_RULE_NO,
   NEW_DRAGON_LIFE_TAG,
   NEW_DRAGON_LIFE_TONE,
-  NEW_DRAGON_LIFE_BLOCK_TOPIC
+  NEW_DRAGON_LIFE_BLOCK_TOPIC,
+  NEW_DRAGON_LIFE_END_TAG,
+  NEW_DRAGON_LIFE_END_NOTE
 } from './tvrb-constants.js';
 import { _sameTopicLoose, _num } from './tvrb-utils.js';
 import { formatRangePct, HOLD_TAG } from '../decision/decision-rules.js';
@@ -91,12 +93,22 @@ function _findMemberAndTopic(list, name) {
  */
 export function buildNewDragonLifeBlock(opts) {
   const o = opts || {};
-  if (o.cashAlertShow !== true) return { block: null, reason: 'no-cash-alert', names: [] };
+  if (o.cashAlertShow !== true) return { block: null, reason: 'no-cash-alert', names: [], ended: [] };
   // ② 昨日买点侧未知 ⇒ 判不出（§10：⛔ 不把「读不到」当「昨天没买」）
   const prevArr = (o.prevBuyNames && typeof o.prevBuyNames.forEach === 'function')
     ? Array.from(o.prevBuyNames)
     : (Array.isArray(o.prevBuyNames) ? o.prevBuyNames : null);
-  if (!prevArr) return { block: null, reason: 'no-prev', names: [] };
+  if (!prevArr) return { block: null, reason: 'no-prev', names: [], ended: [] };
+
+  // ★★ [LIFE-ONE-DAY 2026-12-11 用户口径] 续命【只续一天】：
+  //   昨天已经是续命票（昨天并没有真买入，按规则昨天冲高就出了）⇒ 今天不得再续命。
+  //   来源 = 上一交易日存档里的 `newDragonLife.picks`（由 composable 读档后传进来）。
+  //   undefined / null = 调用方没接这条输入（旧调用 / 单测桩）⇒ 不施加限制，保持原行为。
+  const lifeRaw = (o.prevLifeNames && typeof o.prevLifeNames.forEach === 'function')
+    ? Array.from(o.prevLifeNames)
+    : (Array.isArray(o.prevLifeNames) ? o.prevLifeNames : null);
+  const life = lifeRaw ? new Set(lifeRaw.map(function (x) { return String(x || '').trim(); })) : null;
+  const ended = [];
 
   const dm = (o.buyDragonMap instanceof Map) ? o.buyDragonMap : new Map();
   const list = Array.isArray(o.list) ? o.list : [];
@@ -112,6 +124,8 @@ export function buildNewDragonLifeBlock(opts) {
     const name = String(raw || '').trim();
     if (!name || seen.has(name)) return;
     seen.add(name);
+    // ★ [LIFE-ONE-DAY] 昨天已经续命过 ⇒ 今天不再续命（记进 ended，交给卖点侧改「不再持有」）
+    if (life && life.has(name)) { ended.push(name); return; }
     // 停牌不选（连续停牌第 2 天及以上，买不进）
     if (skip && skip.has(name)) return;
     const d = dm.get(name);
@@ -161,9 +175,14 @@ export function buildNewDragonLifeBlock(opts) {
     picked.push(p);
   });
 
-  if (picked.length === 0) return { block: null, reason: 'no-hit', names: [] };
+  if (picked.length === 0) return { block: null, reason: 'no-hit', names: [], ended: ended };
 
   const names = picked.map(function (p) { return p.name; });
+  const _lifeNotes = ended.length
+    ? ['⚠️【第' + NEW_DRAGON_LIFE_RULE_NO + '条 · 续命只续一天】' + ended.join('、') +
+       ' 昨天已经续命过（昨天没有真买入）⇒ 按规则昨天冲高就该出，今天【不再续命】；' +
+       '卖点侧同步改成【' + NEW_DRAGON_LIFE_END_TAG + '】，不再标【持有】。']
+    : [];
   const block = {
     // 决策看板「题材头」形状：本块不是题材排名 ⇒ 不给圆点 / 数量（§10 不拿 0 冒充）
     block: {
@@ -178,19 +197,20 @@ export function buildNewDragonLifeBlock(opts) {
     reason: '今天建议空仓（第一题材平均竞价量比 < 25），但这 ' + picked.length +
       ' 只是昨日买点侧已经买过、今天仍是所在题材龙一的票 ⇒ 龙头还在续命 ⇒ 继续持有。',
     picks: picked,
-    notes: [
+    notes: _lifeNotes.concat([
       NEW_DRAGON_LIFE_NOTE,
       '名单来源：上一交易日（' + (pText || '—') + '）买点侧【真的买了】的票（灰行不算）' +
       ' ∩ 今天【仍是所在题材龙一】（9:26 竞价口径）；停牌不选、竞价一字照选。',
       '让路：昨天二次确认退潮的题材今天禁入（第二十六条）；越红线 / 逼近红线（三十四 / 三十六）优先级更高。' +
       '同一只票若也被第三十 / 三十一 / 三十五条选中，会各占一行、各带自己的标签（来源不同，相互印证）。'
-    ],
+    ]),
     qualified: true,
     pickCount: picked.length,
     isNewDragonLife: true,
-    newDragonLifeDate: dText
+    newDragonLifeDate: dText,
+    ended: ended
   };
-  return { block: block, reason: 'hit', names: names };
+  return { block: block, reason: 'hit', names: names, ended: ended };
 }
 
 /**
@@ -200,11 +220,31 @@ export function buildNewDragonLifeBlock(opts) {
  *   「只持有 · 冲高就出」：换标签 / 换配色 / 清掉一字买入提示 / 重写说明。
  *   ⛔ 不改存档、⛔ 不改选股（只改这一块展示的票行文案）、⛔ 不动别的块。
  */
-export function applyNewDragonLifeOverlay(plan) {
+export function applyNewDragonLifeOverlay(plan, opts) {
   if (!plan || typeof plan !== 'object') return plan;
   const src = plan.newDragonLife || (plan.buy && plan.buy.newDragonLife);
   if (!src || !Array.isArray(src.picks) || src.picks.length === 0) return plan;
-  const picks = src.picks.map(function (p) {
+
+  // ★★ [LIFE-ONE-DAY 2026-12-11] 历史日也要遵守「续命只续一天」：
+  //   10-29 的存档里 上海九百 仍是续命（当时没有这条限制）⇒ 上屏前把它从续命块里摘掉，
+  //   并把卖点侧那一行从【持有】改成【续命结束 · 不再持有】。
+  const o = opts || {};
+  const lifeRaw = (o.prevLifeNames && typeof o.prevLifeNames.forEach === 'function')
+    ? Array.from(o.prevLifeNames)
+    : (Array.isArray(o.prevLifeNames) ? o.prevLifeNames : null);
+  const life = lifeRaw
+    ? new Set(lifeRaw.map(function (x) { return String(x || '').trim(); }))
+    : null;
+  const dropNames = [];
+  const remainRaw = life
+    ? src.picks.filter(function (p) {
+      const nm = String((p && p.name) || '').trim();
+      if (life.has(nm)) { dropNames.push(nm); return false; }
+      return true;
+    })
+    : src.picks;
+
+  const picks = remainRaw.map(function (p) {
     if (!p || typeof p !== 'object') return p;
     const oldNote = String(p.actionNote || '');
     const tail = /（昨日买点侧 = .*?）/.exec(oldNote);
@@ -218,13 +258,70 @@ export function applyNewDragonLifeOverlay(plan) {
       NEW_DRAGON_LIFE_NOTE + (tail ? tail[0] : '');
     return np;
   });
-  const nb = Object.assign({}, src, { picks: picks, topic: NEW_DRAGON_LIFE_BLOCK_TOPIC });
-  const out = Object.assign({}, plan, { newDragonLife: nb });
+
+  const out = Object.assign({}, plan);
+  if (dropNames.length) {
+    out.newDragonLifeEnded = (Array.isArray(plan.newDragonLifeEnded) ? plan.newDragonLifeEnded : []).concat(dropNames);
+    _markEndedSellRows(out, dropNames);
+  }
+
+  if (picks.length === 0) {
+    // 全部被「只续一天」摘掉 ⇒ 整块消失（今天没有续命票）
+    out.newDragonLife = null;
+    if (plan.buy && typeof plan.buy === 'object') {
+      out.buy = Object.assign({}, plan.buy);
+      // ⚠️ 存档里 `plan.newDragonLife` 与 `plan.buy.newDragonLife` 是两份独立对象（JSON 各存一份），
+      //   ⛔ 不能按引用相等判断，必须一并清掉，否则视图那条兜底路径还会把旧的续命块渲染出来。
+      out.buy.newDragonLife = null;
+    }
+    return out;
+  }
+
+  const _notes = (Array.isArray(src.notes) ? src.notes : []).concat(dropNames.length
+    ? ['⚠️【第' + NEW_DRAGON_LIFE_RULE_NO + '条 · 续命只续一天】' + dropNames.join('、') +
+       ' 昨天已经续命过 ⇒ 今天不再续命（昨天按规则冲高就该出）；卖点侧已改为【' +
+       NEW_DRAGON_LIFE_END_TAG + '】。']
+    : []);
+  const nb = Object.assign({}, src, {
+    picks: picks,
+    topic: NEW_DRAGON_LIFE_BLOCK_TOPIC,
+    pickCount: picks.length,
+    notes: _notes
+  });
+  out.newDragonLife = nb;
   if (plan.buy && typeof plan.buy === 'object') {
     out.buy = Object.assign({}, plan.buy);
-    if (plan.buy.newDragonLife === src) out.buy.newDragonLife = nb;
+    out.buy.newDragonLife = nb;
   }
   return out;
+}
+
+/**
+ * 卖点侧「续命结束」改写（显示层与规则层共用）：
+ *   把卖点行从【持有】改成【续命结束 · 不再持有】，并前置说明。
+ *   ⛔ 不删行、不改分组、不动客观数据；更高优先级（异动卖）已改写的行不动。
+ */
+function _markEndedSellRows(out, names) {
+  if (!out || !Array.isArray(out.sell) || out.sell.length === 0) return 0;
+  const set = new Set((names || []).map(function (x) { return String(x || '').trim(); }));
+  if (set.size === 0) return 0;
+  const sell = out.sell.map(function (g) {
+    if (!g || !Array.isArray(g.items)) return g;
+    const items = g.items.map(function (it) {
+      if (!it || !it.name || !set.has(String(it.name).trim())) return it;
+      if (it.devRuleStage) return it;
+      const np = Object.assign({}, it);
+      np.sellActionTag = NEW_DRAGON_LIFE_END_TAG;
+      np.sellActionTone = 'sell';
+      np.holdTag = '';
+      np.actionNote = NEW_DRAGON_LIFE_END_NOTE +
+        (String(it.actionNote || '').trim() ? (' ' + String(it.actionNote)) : '');
+      return np;
+    });
+    return Object.assign({}, g, { items: items });
+  });
+  out.sell = sell;
+  return set.size;
 }
 
 /**
@@ -238,11 +335,16 @@ export function applyNewDragonLifeOverlay(plan) {
  * @returns {number} 被改写说明的行数
  */
 export function applyNewDragonLifeSellNote(out) {
-  if (!out || !out.newDragonLife || !Array.isArray(out.newDragonLife.picks)) return 0;
-  if (!Array.isArray(out.sell) || out.sell.length === 0) return 0;
-  const names = new Set(out.newDragonLife.picks.map(function (p) { return String((p && p.name) || '').trim(); }));
-  if (names.size === 0) return 0;
-  let n = 0;
+  if (!out || !Array.isArray(out.sell) || out.sell.length === 0) return 0;
+  // ★ [LIFE-ONE-DAY] 昨天续命、今天不再续命的票 ⇒ 卖点侧从【持有】改成【续命结束 · 不再持有】
+  const ended = Array.isArray(out.newDragonLifeEnded) ? out.newDragonLifeEnded : [];
+  let n = ended.length ? _markEndedSellRows(out, ended) : 0;
+  if (!out.newDragonLife || !Array.isArray(out.newDragonLife.picks)) return n;
+  const endedSet = new Set(ended.map(function (x) { return String(x || '').trim(); }));
+  const names = new Set(out.newDragonLife.picks.map(function (p) { return String((p && p.name) || '').trim(); })
+    .filter(function (x) { return !endedSet.has(x); }));
+  if (names.size === 0) return n;
+  let cnt = 0;
   out.sell.forEach(function (g) {
     (g && Array.isArray(g.items) ? g.items : []).forEach(function (it) {
       if (!it || !it.name) return;
@@ -256,8 +358,8 @@ export function applyNewDragonLifeSellNote(out) {
       it.actionNote = String(it.actionNote || '').trim()
         ? (lead + ' ' + String(it.actionNote))
         : lead;
-      n++;
+      cnt++;
     });
   });
-  return n;
+  return n + cnt;
 }

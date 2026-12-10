@@ -284,7 +284,7 @@ describe('静态锁 — 接线不许被改回去', () => {
     //   锁的本意不变：⛔ 绝不能把存档 plan 原样返回上屏。
     expect(body).toMatch(/const _ldPlan = applySingleLimitDownOverlay\(_prvPlan,/);
     // ★ [NEWDRAGON-HOLD-OVERLAY 2026-12-10 用户口径] 最后一层：第三十七条历史存档标签改写（只持有 · 冲高就出）。
-    expect(body).toMatch(/return applyNewDragonLifeOverlay\(_ldPlan\)/);
+    expect(body).toMatch(/return applyNewDragonLifeOverlay\(_ldPlan, \{ prevLifeNames: _prevLife \}\)/);
     expect(body).not.toContain('return snap.plan;');
     expect(body).not.toContain('return pub.plan;');
     // 第二层必须在第一层之上叠加，⛔ 不许各自独立从 data.plan 起算

@@ -2030,6 +2030,13 @@ export function useTopicVolRatioBoard() {
         return;
       }
       const names = collectBuyNames(dec.plan);
+      // ★★ [LIFE-ONE-DAY 2026-12-11 用户口径] 续命只续一天：把昨日【续命】名单一起带出去，
+      //   今天规则层拿到它 ⇒ 昨日已续命的票今天不得再续命（卖点侧同步改「不再持有」）。
+      const _ndlPrev = (dec.plan && dec.plan.newDragonLife) ||
+        (dec.plan && dec.plan.buy && dec.plan.buy.newDragonLife) || null;
+      const lifeNames = (_ndlPrev && Array.isArray(_ndlPrev.picks))
+        ? _ndlPrev.picks.map(function (x) { return String((x && x.name) || '').trim(); }).filter(Boolean)
+        : [];
       // ★★ [FAKE-BREACH 2026-12-07 用户口径] 第41条要区分「昨天没买」和「昨天是【伪破百日】」：
       //   后者买点侧照样空仓，但文案必须写明「伪破百次日 ⇒ 第41条不启动」，⛔ 不许退化成
       //   「昨日买点名单读不到 / 昨天没买」那种含糊话（用户会以为又是读档失败）。
@@ -2043,6 +2050,7 @@ export function useTopicVolRatioBoard() {
       prevBuyPlanNames.value = {
         date: prev,
         names: names,
+        lifeNames: lifeNames,
         status: 'hit',
         fakeBreach: prevFakeBreach,
         rulesCurrent: isRulesSigCurrent(r && r.row && r.row.rules_sig)
@@ -2847,6 +2855,11 @@ export function useTopicVolRatioBoard() {
         prevTvrbBuyNames: (prevBuyPlanNames.value && prevBuyPlanNames.value.date === pd)
           ? prevBuyPlanNames.value.names
           : null,
+        // ★★ [LIFE-ONE-DAY 2026-12-11 用户口径] 续命只续一天：昨天已经是续命的票，今天不得再续命。
+        //   undefined = 本调用方没接这条输入（旧调用/单测桩）⇒ 不施加限制；[] = 昨天确实没有续命票。
+        prevTvrbLifeNames: (prevBuyPlanNames.value && prevBuyPlanNames.value.date === pd)
+          ? (prevBuyPlanNames.value.lifeNames || [])
+          : undefined,
         // ★★ [FAKE-BREACH 2026-12-07 用户口径] 昨日存档里写没写「伪破百日」⇒ 第41条今天不启动
         //   （昨天一只都没买，今天继续空仓）。日期核对红线：不是这一天的 ⇒ false（⛔ 不拿旧日期顶替）。
         prevTvrbFakeBreach: (prevBuyPlanNames.value && prevBuyPlanNames.value.date === pd)
@@ -3472,7 +3485,12 @@ export function useTopicVolRatioBoard() {
     });
     // ★★ [NEWDRAGON-HOLD-OVERLAY 2026-12-10 用户口径] 第三十七条：历史存档里的旧标签 + 一字买入提示
     //   必须在上屏前统一改写成【只持有 · 冲高就出】（4-15 华远控股就是这种票）。
-    return applyNewDragonLifeOverlay(_ldPlan);
+    // ★★ [LIFE-ONE-DAY 2026-12-11 用户口径] 续命只续一天：存档里连挂两天的续命票（10-29 上海九百）
+    //   上屏前摘掉，并把卖点侧那一行从【持有】改成【续命结束 · 不再持有】。
+    const _prevLife = (prevBuyPlanNames.value && prevBuyPlanNames.value.date === _pd)
+      ? (prevBuyPlanNames.value.lifeNames || null)
+      : null;
+    return applyNewDragonLifeOverlay(_ldPlan, { prevLifeNames: _prevLife });
   });
 
   // ════════════════════════════════════════════════════════════════════════════════════════

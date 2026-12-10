@@ -239,3 +239,96 @@ describe('第三十七条 · 显示层叠加（历史存档 → 只持有 · 冲
     expect(applyNewDragonLifeOverlay(plan)).toBe(plan);
   });
 });
+
+describe('第三十七条 · 续命只续一天（2026-12-11 用户口径）', function () {
+  it('昨日已续命的票 ⇒ 今天不再续命（摘掉 + 记 ended + 写说明）', function () {
+    const r = buildNewDragonLifeBlock({
+      cashAlertShow: true,
+      prevBuyNames: ['上海九百', '凯众股份'],
+      prevLifeNames: ['上海九百'],
+      buyDragonMap: _dm([{ name: '上海九百', rank: 1 }, { name: '凯众股份', rank: 1 }]),
+      list: _list('商业百货', [{ name: '上海九百', pct: 9.99 }, { name: '凯众股份', pct: 5 }]),
+      date: '2026-10-29'
+    });
+    expect(r.names).toEqual(['凯众股份']);
+    expect(r.ended).toEqual(['上海九百']);
+    expect(r.block.notes.join('')).toContain('续命只续一天');
+    expect(r.block.notes.join('')).toContain('上海九百');
+  });
+
+  it('全部都是昨日续命票 ⇒ 今天整块不出现，但 ended 仍要带出去给卖点侧', function () {
+    const r = buildNewDragonLifeBlock({
+      cashAlertShow: true,
+      prevBuyNames: ['上海九百'],
+      prevLifeNames: ['上海九百'],
+      buyDragonMap: _dm([{ name: '上海九百', rank: 1 }]),
+      list: _list('商业百货', [{ name: '上海九百', pct: 9.99 }]),
+      date: '2026-10-29'
+    });
+    expect(r.block).toBeNull();
+    expect(r.reason).toBe('no-hit');
+    expect(r.ended).toEqual(['上海九百']);
+  });
+
+  it('调用方没接 prevLifeNames（undefined）⇒ 保持原行为，不施加限制', function () {
+    const r = buildNewDragonLifeBlock({
+      cashAlertShow: true,
+      prevBuyNames: ['上海九百'],
+      buyDragonMap: _dm([{ name: '上海九百', rank: 1 }]),
+      list: _list('商业百货', [{ name: '上海九百', pct: 9.99 }])
+    });
+    expect(r.names).toEqual(['上海九百']);
+    expect(r.ended).toEqual([]);
+  });
+
+  it('计划接线：prevTvrbLifeNames 命中 ⇒ 不出续命块，out.newDragonLifeEnded 带票名', function () {
+    const m = { name: '甲', isYizi: false, pct: 20, aucPct: 5, aucVolRatio: 10, aucShare: null, code: '000001' };
+    const topic = { topic: '测试题材', rank: 1, count: 4, yiziCount: 0, members: [m,
+      { ...m, name: '乙' }, { ...m, name: '丙' }, { ...m, name: '丁' }] };
+    const dm = new Map([
+      ['甲', { rank: 1, topic: '测试题材', pct: 20 }],
+      ['乙', { rank: 2, topic: '测试题材', pct: 19 }],
+      ['丙', { rank: 3, topic: '测试题材', pct: 18 }],
+      ['丁', { rank: 4, topic: '测试题材', pct: 17 }]
+    ]);
+    const plan = buildTopicVolRatioPlan([topic], dm, {
+      prevTvrbBuyNames: new Set(['甲']),
+      prevTvrbLifeNames: ['甲'],
+      buyDragonMap: dm
+    });
+    expect(plan.newDragonLife).toBeNull();
+    expect(plan.newDragonLifeEnded).toEqual(['甲']);
+    expect(plan.notes.join('')).toContain('续命只续一天');
+  });
+
+  it('显示层叠加：10-29 存档里连挂第二天的上海九百被摘掉，卖点侧改【续命结束 · 不再持有】', function () {
+    const archive = {
+      newDragonLife: {
+        picks: [{ name: '上海九百', buyActionTag: '新龙续命 · 冲高就出', sellActionTag: '持有' }],
+        notes: []
+      },
+      buy: {},
+      sell: [{ items: [{ name: '上海九百', sellActionTag: '持有', holdTag: '持有', actionNote: '原说明' }] }]
+    };
+    const seen = applyNewDragonLifeOverlay(archive, { prevLifeNames: ['上海九百'] });
+    expect(seen.newDragonLife).toBeNull();
+    expect(seen.newDragonLifeEnded).toEqual(['上海九百']);
+    expect(seen.sell[0].items[0].sellActionTag).toBe('续命结束 · 不再持有');
+    expect(seen.sell[0].items[0].holdTag).toBe('');
+    expect(seen.sell[0].items[0].actionNote).toContain('续命只续一天');
+    // ⛔ 存档原样
+    expect(archive.sell[0].items[0].sellActionTag).toBe('持有');
+  });
+
+  it('卖点侧：规则层 newDragonLifeEnded 命中 ⇒ 该行不再标【持有】', function () {
+    const out = {
+      newDragonLife: null,
+      newDragonLifeEnded: ['上海九百'],
+      sell: [{ items: [{ name: '上海九百', sellActionTag: '持有', holdTag: '持有' }] }]
+    };
+    const n = applyNewDragonLifeSellNote(out);
+    expect(n).toBe(1);
+    expect(out.sell[0].items[0].sellActionTag).toBe('续命结束 · 不再持有');
+    expect(out.sell[0].items[0].holdTag).toBe('');
+  });
+});

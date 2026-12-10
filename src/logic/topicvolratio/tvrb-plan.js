@@ -2291,6 +2291,8 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
       // ⚠️ 只认【上一交易日题材量比买点侧】的名单（collectBuyNames 可买口径），
       //    ⛔ 不是 ctx.prevBuyNames（那是决策看板买点，口径不同）。
       prevBuyNames: o.prevTvrbBuyNames || null,
+      // ★★ [LIFE-ONE-DAY 2026-12-11 用户口径] 续命只续一天：昨日已续命的票今天不得再续命。
+      prevLifeNames: o.prevTvrbLifeNames,
       buyDragonMap: buyDragonMap,
       list: list,
       skipBuyNames: buySkipNames,
@@ -2299,6 +2301,13 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
       date: String(o.date || ''),
       prevDate: String(o.prevDate || '')
     });
+    // ★ [LIFE-ONE-DAY] 昨日续命过、今天被摘掉的票 ⇒ 交给卖点侧改成【续命结束 · 不再持有】
+    if (_nl.ended && _nl.ended.length) {
+      out.newDragonLifeEnded = _nl.ended;
+      out.notes.push('⚠️【第' + NEW_DRAGON_LIFE_RULE_NO + '条 · 续命只续一天】' + _nl.ended.join('、') +
+        ' 昨天已经续命（昨天没有真买入，按规则当天冲高就该出）⇒ 今天【不再续命】；' +
+        '卖点侧同步改成【续命结束 · 不再持有】。');
+    }
     if (_nl.block) {
       out.newDragonLife = _nl.block;
       // §6：同一份对象挂进买点槽位（四个装饰器经 _buyBlocksOf 遍历，⛔ 别在组合式里再铺一遍）
