@@ -1,1 +1,2607 @@
-���o���ڲǭ����w,�)���k�쵫��ޕ��ל�Ȩ��[o�brK[n؜���zW,����n��]u��G�맭���jy������z֯��o��brKZ��o��(����� �W���ۮ�^��)�
+/* 「题材量比」看板（独立看板，类名统一 tvrb- 前缀，⛔ 不蹭任何其它看板的前缀）
+   视觉与其它看板保持一致（同款圆角卡片 + 渐变头部），但类名完全独立：
+   任何一边改版都不会悄悄影响另一边 —— 尤其【决策看板 / 分笔看板必须保持不变】。
+
+   ⚠️ 本文件是全局加载的（src/assets/main.css 里 @import）：
+      ⛔ 绝不写 .row / .stat / .panel 这类通用名（会串改早盘竞价等看板）；
+      ⛔ 也不要用 .dcb-* / .decision-* / .tbb-* / .tick-*（那是别家看板的，混用等于把看板耦合成一体）。
+      ⛔ 分笔面板内部的 .tbb-* 类由 tick-panel.css 提供（全局已加载），本文件【不再重复定义】。 */
+
+/* 头部用【渐变粉色】（2026-10-11 用户口径：「把标题栏的渐变色改下，颜色变成渐变粉色（股市忌讳绿色）」）。
+   ⚠️ 改动原因记录：原先是青绿渐变 #14b8a6→#0f766e，正好落在「绿」上，与用户口径冲突 ⇒ 全看板的主色
+      一并从青绿系换成粉色系（下方 .tvrb-rank-dot / .tvrb-meta-vr / .tvrb-pick-tag /
+      .tvrb-compact-toggle / .tvrb-rules-copy 同步）。
+   ⛔ 行内【语义色不在此列】：买=红 / 卖=绿 / 涨=红 / 跌=绿 是【全站统一口径】，⛔ 绝不跟着头部改色
+      （改了就把买卖点读反了）。粉色只用于【看板自身标识】（头部 / 排名圆点 / 本看板自己的档位标签）。 */
+.tvrb-board {
+    margin: 0 15px 10px;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 16px;
+    overflow: visible;   /* 规则面板要铺满整条头部，⛔ 不能 hidden（会被裁掉右边） */
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+}
+
+.tvrb-board.minimized .tvrb-header {
+    border-radius: 15px;
+}
+
+.tvrb-header {
+    position: relative;   /* 规则面板以【整条头部】定位 */
+    border-radius: 15px 15px 0 0;
+    padding: 10px 14px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    background: linear-gradient(135deg, #ec4899, #be185d);
+    transition: background 0.2s;
+}
+
+.tvrb-header:hover {
+    background: linear-gradient(135deg, #db2777, #9d174d);
+}
+
+.tvrb-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: #ffffff;
+    white-space: nowrap;
+}
+
+.tvrb-summary {
+    flex: 1;
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.95);
+    text-align: right;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* 三角按钮：与其它看板【同尺寸同底色】（24×24 圆底 + 12px 实心三角 ▲/▼） */
+.tvrb-toggle-btn {
+    width: 24px;
+    height: 24px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.9);
+    cursor: pointer;
+    border-radius: 50%;
+    transition: all 0.2s;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+    background: rgba(255, 255, 255, 0.2);
+}
+
+.tvrb-body {
+    border-radius: 0 0 15px 15px;
+    overflow: hidden;
+    padding: 8px 10px 10px;
+    background: #ffffff;
+}
+
+/* §10：未就绪 / 失败必须看得见 —— 用醒目的告警色，绝不用「今天没有信号」的灰字糊过去 */
+.tvrb-error {
+    margin: 4px 2px 8px;
+    padding: 6px 8px;
+    font-size: 12px;
+    color: #b91c1c;
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+    border-radius: 8px;
+}
+
+.tvrb-empty {
+    padding: 12px 6px;
+    font-size: 12px;
+    color: #94a3b8;
+    text-align: center;
+}
+
+/* [COMPACT] 「简洁」开关：置内容区顶部（与决策看板同一位置口径） */
+.tvrb-compact-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 2px 6px;
+}
+
+/* 本看板主色已改粉（2026-10-11）⇒ 这个小胶囊也统一到粉，别再是青绿 */
+.tvrb-compact-toggle {
+    padding: 1px 8px;
+    font-size: 11px;
+    color: #be185d;
+    background: #fdf2f8;
+    border: 1px solid #fbcfe8;
+    border-radius: 10px;
+    cursor: pointer;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.tvrb-compact-toggle.on {
+    color: #ffffff;
+    background: #db2777;
+    border-color: #be185d;
+}
+
+.tvrb-section {
+    padding: 0 2px;
+}
+
+.tvrb-section-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 2px 6px;
+    font-size: 12px;
+    font-weight: 700;
+    color: #0f172a;
+}
+
+/* 涨红跌绿（中国习惯）：买点段 = 红、卖点段 = 绿（与决策看板同款）。 */
+.tvrb-section-title.buy {
+    color: #b91c1c;
+}
+
+.tvrb-section-title.sell {
+    color: #15803d;
+}
+
+/* ---- [CASH-ALERT 2026-10-13 用户口径] 空仓提醒（买点侧顶部的大字标语）----
+   用户原话：「在买点侧要提示醒目的空仓……文字大些，醒目些，看到这些文字，我就不开仓了。」
+   触发：能入选的排名第一题材 平均竞价量比 < 25（判据在 logic/topicvolratio/topic-vol-ratio-rules.js）。
+   ⚠️ 它【不在】下面 [COMPACT] 的任何一条隐藏选择器里 ⇒ 简洁模式下同样显示（刻意的：
+      这条标语的全部价值就是「必须被看见」）。
+   ⚠️ 配色走本看板既有的【风险告警】色系（与 .tvrb-error / .tvrb-note-box.unqualified 同语义），
+      ⛔ 与「涨红跌绿」的股价语义色无关。 */
+.tvrb-cash-alert {
+    margin: 2px 0 8px;
+    padding: 10px 12px;
+    text-align: center;
+    background: #fef2f2;
+    border: 2px solid #dc2626;
+    border-radius: 10px;
+}
+
+.tvrb-cash-alert-head {
+    font-size: 22px;
+    font-weight: 800;
+    /* 字距拉开一点，23px 的粗红字在手机上也能一眼看到 */
+    letter-spacing: 1px;
+    line-height: 1.25;
+    color: #b91c1c;
+}
+
+.tvrb-cash-alert-detail {
+    margin-top: 6px;
+    font-size: 12px;
+    line-height: 1.55;
+    color: #991b1b;
+}
+
+/* ---- ★★ [ABNORMAL-10D 2026-11-13 用户口径] 第三十四条【监管异动】的标语加强 ----
+   用户原话：「有文字提醒说明醒目些，十日达到100%异动，提示空仓」。
+   与「量比低 / 退潮」共用一个组件与一个灰化通道（§6 不造第二块板），只把视觉再压重一档：
+     · 边框 3px（其余 2px）、底色更深一点、大字 26px（其余 22px）；
+     · 左右各一条竖色带，让它在一屏文字里第一眼就能被挑出来。
+   ⚠️ 不做闪烁动画：用户是拿它做「今天开不开仓」的即时判断，闪动反而干扰阅读。 */
+.tvrb-cash-alert-abnormal {
+    padding: 12px 14px;
+    background: #fee2e2;
+    border-width: 3px;
+    box-shadow: inset 4px 0 0 #b91c1c, inset -4px 0 0 #b91c1c;
+}
+
+.tvrb-cash-alert-abnormal .tvrb-cash-alert-head {
+    font-size: 26px;
+    letter-spacing: 2px;
+    line-height: 1.2;
+}
+
+.tvrb-cash-alert-abnormal .tvrb-cash-alert-detail {
+    margin-top: 8px;
+    font-size: 12.5px;
+    line-height: 1.6;
+}
+
+/* ---- ★★ [ABN-TB 2026-11-17 用户口径] 第三十四条【延伸】· 异动第三天「同题材不买」提示板 ----
+   用户原话：「也就是重点监控第三天，第四天按照正常流程走，你添加下这个规则并在提示板上标明。」
+   ⚠️ 与 .tvrb-cash-alert（空仓标语）【刻意不同色】：那块是「今天全场别开仓」（深红 + 整段灰化），
+      本条只是「这几个题材今天别买，其它照常」⇒ 用【琥珀告警色】一眼区分，
+      字号也比空仓标语小一档（它是局部禁令，不是「今天不开仓」）。
+   ⚠️ 不在任何 [COMPACT] 隐藏选择器里 ⇒ 简洁模式下同样显示（用户要求「标明」，必须被看见）。
+   ⛔ 不做闪烁动画：与空仓标语同一理由（用户拿它做即时判断，闪动干扰阅读）。 */
+.tvrb-abn-tb {
+    margin: 2px 0 8px;
+    padding: 8px 10px;
+    background: #fffbeb;
+    border: 2px solid #f59e0b;
+    border-radius: 10px;
+}
+
+.tvrb-abn-tb-head {
+    font-size: 16px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    text-align: center;
+    line-height: 1.3;
+    color: #b45309;
+}
+
+.tvrb-abn-tb-detail {
+    margin-top: 5px;
+    font-size: 11.5px;
+    line-height: 1.55;
+    color: #92400e;
+}
+
+/* ---- ★ [EBB 2026-10-13 第五轮用户口径] 退潮首日 ----
+   1) 卖点侧的【说明】横幅：用户「你帮我完善下题材量比规则，并改下标签和说明」里的「说明」。
+      文案全在 Logic 层（detectEbbDay）；配色沿用本看板的【风险告警】色系（与 .tvrb-cash-alert 同语义）。
+      字号比空仓标语小（15px vs 22px）：它是【解释】，空仓标语才是必须一眼看见的那条。 */
+.tvrb-ebb-banner {
+    margin: 2px 0 8px;
+    padding: 8px 10px;
+    background: #fef2f2;
+    border: 2px solid #dc2626;
+    border-radius: 10px;
+}
+
+.tvrb-ebb-banner-head {
+    font-size: 15px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    text-align: center;
+    color: #b91c1c;
+}
+
+.tvrb-ebb-banner-detail {
+    margin-top: 5px;
+    font-size: 11.5px;
+    line-height: 1.55;
+    color: #991b1b;
+}
+
+/* ---- ★ [EBB-R20c 2026-10-20 用户口径] 二次确认退潮 + 常规选出补涨题材 ⇒ 买点侧顶部的
+   【节点说明】横幅。视觉沿用本看板【风险告警】色系（与 .tvrb-ebb-banner 同语义同配色），
+   ⛔ 类名独立 —— 两处 head 文本语义不同（节点说明 vs 卖点收紧），共用类名会让 DOM 查询混淆。
+   文案全在 Logic 层（out.ebbNodeNote，§21 模板零计算）；仅「二次确认 ∧ 常规选出」时渲染。 */
+.tvrb-ebb-node-note {
+    margin: 2px 0 8px;
+    padding: 8px 10px;
+    background: #fef2f2;
+    border: 2px solid #dc2626;
+    border-radius: 10px;
+}
+
+.tvrb-ebb-node-note-head {
+    font-size: 15px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    text-align: center;
+    color: #b91c1c;
+}
+
+.tvrb-ebb-node-note-detail {
+    margin-top: 5px;
+    font-size: 11.5px;
+    line-height: 1.55;
+    color: #991b1b;
+}
+
+/* 2) 买点侧【整体变灰】：用户「买点侧是提示空仓的……把买点侧的文字或者 UI 全部变成灰色，
+      这样空仓效果更加强烈些」。
+   ★ [CASH-ALERT-NOBUY 2026-10-16 用户口径] 触发条件由【视图层】挂类表达 = `cashAlert.show`
+       —— 它同时涵盖两种成因：① 退潮首日；② 空仓提醒（最强题材平均量比 < 25）。
+       用户原话：「这个提示下的买点侧，全部变成灰色……那个灰色的样式类似 10月13日的退潮首日
+       那个买点侧整版灰色，你可以参考下」⇒ 两种成因【共用同一套灰化类】，⛔ 不新造第二套。
+   ⛔ 只灰【题目 + 股票块】两块，⛔ 绝不灰 .tvrb-cash-alert ——
+      那条大字标语正是「看到就不开仓」的那一条，灰掉它等于把最该被看见的东西藏起来。
+   用 filter: grayscale 一处收口（§6）：行内所有徽标（红 / 绿 / 蓝 / 紫）一次变灰，
+   不必逐个 tone 类去写一遍（那样每加一个档就得回来补一条，必然漏）。 */
+.tvrb-section-title.tvrb-ebb {
+    color: #94a3b8;
+}
+
+.tvrb-buy-list.tvrb-ebb {
+    filter: grayscale(1);
+    opacity: 0.5;
+}
+
+/* 3) ★★ [EBB-R8 2026-10-14 用户口径] 退潮首日【买点侧唯一那只 · 市场龙二】的独立容器。
+      用户原话：「买点只有一个，那就是市场的龙二（不是同题材的）……把它入选到买点侧」。
+   ⛔ 它必须在 .tvrb-buy-list.tvrb-ebb（父级 grayscale + opacity）【之外】：
+      CSS 的 filter 不能被后代元素撤销，放进去就等于把「今天唯一能下手的那一只」也灰掉 —— 那这条设计就白做了。
+   配色：琥珀金描边 + 极浅金底。与旁边整片灰掉的题材块一眼分开，
+   又不抢上面 .tvrb-cash-alert 那条大字标语的风头（那条才是「看到就不开仓」的）。
+   ⛔ 别用红色系：红 = 常规【竞价买】（今天照常买），语义不同（这一条是「退潮日里的例外」）。 */
+.tvrb-ebb-only-buy {
+    margin: 2px 0 8px;
+    padding: 7px 9px 8px;
+    background: #fffbeb;
+    border: 2px solid #d97706;
+    border-radius: 10px;
+}
+
+/* ★ [DIVERGE 2026-10-20] 总龙首次分歧 · 买点容器 —— 与退潮替补同一视觉语义（琥珀金「今天真要买」），
+   ⛔ 类名独立（两条规则、DOM 查询不能混）；渲染在灰化容器之外。 */
+.tvrb-diverge-only-buy {
+    margin: 2px 0 8px;
+    padding: 7px 9px 8px;
+    background: #fffbeb;
+    border: 2px solid #d97706;
+    border-radius: 10px;
+}
+
+.tvrb-diverge-only-label {
+    margin-bottom: 5px;
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    color: #b45309;
+}
+
+.tvrb-ebb-only-label {
+    margin-bottom: 5px;
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    color: #b45309;
+}
+
+/* ---- ★ [DIVERGE-MANTRA 2026-10-21 用户口径] 分歧板上的口诀（用户指定原文，要求「醒目些」）----
+   视觉沿用本分歧容器（.tvrb-diverge-only-buy）的琥珀金系：虚线描边内衬，字重最大、居中 ——
+   它是这条板上的「行为准则」，必须比标签行更跳。 */
+.tvrb-diverge-mantra {
+    margin: 2px 0 7px;
+    padding: 6px 8px;
+    background: #fff7ed;
+    border: 1.5px dashed #d97706;
+    border-radius: 8px;
+    font-size: 15px;
+    font-weight: 900;
+    letter-spacing: 1.5px;
+    text-align: center;
+    color: #b45309;
+}
+
+/* ---- ★ [DIVERGE-GATE 2026-10-21 用户口径] 分歧判定计算中的占位 ----
+   门控期间买点侧【只有这一条】（旧规则选票一律不渲染，防误判）。中性灰 + 虚线 =
+   「在算、没结论」，⛔ 绝不借用红（告警）/ 金（可买）语义色。 */
+.tvrb-diverge-pending {
+    margin: 2px 0 8px;
+    padding: 10px 10px;
+    background: #f8fafc;
+    border: 2px dashed #94a3b8;
+    border-radius: 10px;
+    text-align: center;
+}
+
+.tvrb-diverge-pending-head {
+    font-size: 14px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    color: #475569;
+}
+
+/* ★★ [DIVERGE-GATE-2 2026-10-24] 进度小字：说清「分母是精算的票数」（回应用户「计算有那么久吗」）。
+   等宽数字 + 更小字号 ⇒ 只当背景信息，不抢 head 的视觉焦点。 */
+.tvrb-diverge-pending-wait {
+    margin-top: 4px;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    color: #94a3b8;
+}
+
+.tvrb-diverge-pending-detail {
+    margin-top: 5px;
+    font-size: 11.5px;
+    line-height: 1.55;
+    color: #64748b;
+    text-align: left;
+}
+
+/* ---- ★★ [BUY-PCT-GATE 2026-10-31 用户口径] 买点侧「9:26 竞价口径确认中」占位 ----
+   与分歧占位（.tvrb-diverge-pending）同一套观感 = 「在等结论，不是结论」：虚线框 + 灰蓝文字。
+   ⛔ 类名必须独立（DOM 查询 / E2E 不能混）—— 两者原因完全不同：一个等分歧判定，一个等选股口径。
+   配色刻意用【靛蓝】而不是分歧那个 slate 灰：口径问题说的是「数据在来的路上」，不是「今天可能有变数」。 */
+.tvrb-buysettle-pending {
+    margin: 2px 0 8px;
+    padding: 10px 10px;
+    background: #f5f7ff;
+    border: 2px dashed #a5b4fc;
+    border-radius: 10px;
+    text-align: center;
+}
+
+.tvrb-buysettle-pending-head {
+    font-size: 14px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    color: #4338ca;
+}
+
+/* ★★ [BUY-SETTLE 2026-10-31] 进度小字：「还差：A · B · C」—— 用户要的「标题栏提示等最终结果」 */
+.tvrb-buysettle-pending-wait {
+    margin-top: 5px;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1.5;
+    color: #4f46e5;
+    text-align: left;
+}
+
+/* ★★ [UX-PROGRESS 2026-11-30 用户口径] 等待时钟：已等 X 秒 · 预计还需 Y 秒 · 请勿刷新
+   目的：让「还要等多久」有上限感，避免用户以为卡死而手动刷新（刷新会从头再加载）。
+   ⚠️ 等宽数字（tabular-nums）避免每秒变化时宽度抖动。 */
+.tvrb-buysettle-pending-clock {
+    margin-top: 4px;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1.5;
+    color: #b45309;
+    text-align: left;
+    font-variant-numeric: tabular-nums;
+}
+
+.tvrb-buysettle-pending-detail {
+    margin-top: 5px;
+    font-size: 11.5px;
+    line-height: 1.55;
+    color: #6366f1;
+    text-align: left;
+}
+
+/* ---- ★★ [NET-QUIET 2026-10-31] 买点侧「上游读取超时」警示条 ----
+   与上面的占位【刻意不同】：占位 = 不显示票（还在等）；本警示 = **已经显示票**但可能还会变。
+   ⇒ 用琥珀色（警告语义）+ 细边框，不用虚线框（虚线在本项目里专指「在等结论」）。
+   ⛔ 类名独立，⛔ 别并入 .tvrb-buysettle-pending 的样式组。 */
+.tvrb-buystale-warn {
+    margin: 2px 0 8px;
+    padding: 8px 10px;
+    background: #fffbeb;
+    border: 1px solid #fbbf24;
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1.5;
+    color: #92400e;
+    text-align: left;
+}
+
+/* ---- ★ [EBB-D1 2026-10-21 用户口径] 昨日二次确认退潮题材块【单块】灰化（第二十六条）----
+   与整段灰化 .tvrb-buy-list.tvrb-ebb 同一套值（grayscale + opacity）—— 用户「那个灰色的样式
+   参考退潮首日那套」，⛔ 不新造第二套观感；差别只在作用域：只灰这一个题材块，其它题材块不灰。 */
+.tvrb-block.tvrb-prev-ebb-gray {
+    filter: grayscale(1);
+    opacity: 0.5;
+}
+
+/* ---- ★★ [ABNORMAL-ALL 2026-11-13 用户口径] 「要买点侧全部灰色」----
+   六个独立买点容器（弱势抱团 / 补涨 / 退潮替补 / 分歧 / 新龙 / 十日候补）刻意渲染在
+   .tvrb-buy-list.tvrb-ebb 之外（平时它们是「今天真要买的票」，不能被灰掉），
+   所以 cashAlert.show 那套父级 filter 管不到 ⇒ 监管异动日必须单独接管：
+   11-12 的东方海洋 / 大东方正是挂在 newDragon 里，不接管就还是彩色「新龙买」。
+   ⚠️ 值与上面两套灰化逐字相同（§6 不造第二套观感），差别只在作用域：挂在容器上，
+      label / note / 票行一次全灰。⛔ TvrbCashAlert 不在这些容器里 —— 那条大字标语保持醒目。 */
+.tvrb-abnormal-gray {
+    filter: grayscale(1);
+    opacity: 0.5;
+}
+
+/* ---- ★★ [ROW-GRAY 2026-11-25 用户口径] 第三十六条「逼近红线不买」【行级】灰化 ----
+   用户原话（10-25 华东重机）：「打上了标签，逼近红线不买，应该是（这只股票范围）灰色块啊。
+   因为不能买，所以那个股票是灰色块（非题材）」。
+   ⚠️ 作用域只到 .tvrb-row（一只股票），⛔ 不挂到 .tvrb-block / .tvrb-buy-list：
+      同题材其它票今天照常买，整段灰化是第三十四条（全场空仓）的语义，两者不能混（§6）。
+   数值与上面三套灰化逐字相同（grayscale + opacity 0.5），⛔ 不新造第四种观感。
+   判据在 Logic 层的 `p.noBuyRowGray`，本处只做视觉（§21）。 */
+.tvrb-row.tvrb-row-nobuy-gray {
+    filter: grayscale(1);
+    opacity: 0.5;
+}
+
+/* ---- ★★ [NEXT-DAY-BUY 2026-11-27 用户口径 · 规则手册八修] 第二十八条「次日买」的股票名删除符 ----
+   用户原话：「你在买点侧那里打上标签次日买，股票名称打上删除符。这样我就知道是明天买。」
+   ⇒ 只给【股票名】打删除线（⛔ 不灰整行、⛔ 不给序号打线）：
+     这一行仍然是【今天选出来的票】（选股结论成立），只是**下单时间在明天**，
+     视觉上必须和「今天不买 / 不开新仓」那几枚灰化标签区分开（那些是灰 + 半透明）。
+   判据在 Logic 层的 `p.nameDel`（nextday-buy.js），本处只做视觉（§21）。 */
+.tvrb-name.tvrb-name-del {
+    text-decoration: line-through;
+    text-decoration-thickness: 2px;
+    text-decoration-color: #b45309;
+    opacity: 0.75;
+}
+
+/* 蚂蚁线：选股段与卖点段之间的分隔（与决策看板同款行进虚线语言）。
+   ⛔ 动画名必须独立（tvrbAnts），共用 decisionAnts 等于把两个看板耦成一体。 */
+.tvrb-sep {
+    height: 2px;
+    margin: 12px 0;
+    background-image: repeating-linear-gradient(90deg, #94a3b8 0 5px, transparent 5px 10px);
+    background-size: 10px 2px;
+    background-repeat: repeat-x;
+    animation: tvrbAnts 1s linear infinite;
+}
+
+@keyframes tvrbAnts {
+    from { background-position: 0 0; }
+    to { background-position: 10px 0; }
+}
+
+/* ---- 题材块（选股 / 卖点共用）---- */
+.tvrb-block {
+    margin-bottom: 8px;
+    padding: 6px 8px;
+    background: #f8fafc;
+    border: 1px solid #eef2f7;
+    border-radius: 10px;
+}
+
+/* 题材区：纵向两行，行间距压到 2px 以免吃掉纵向空间
+   第 1 行 .tvrb-tags-row   = [昨有买入] [N 次入选]（买点侧专有；一个都没有 ⇒ 整行不渲染）
+   第 2 行 .tvrb-topic-row  = 题材名 ●排名 数量：n 竞价一字：n 平均量比：x.xx [选 n 只] */
+.tvrb-block-head {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+}
+
+/* 第 1 行：题材级标记（买点侧专有；一个都没有时整行不渲染 ⇒ 这里不会出现空行） */
+.tvrb-tags-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+/* 第 2 行：题材名称 + 排名圆点 + 数量 + 竞价一字 + 平均量比 + 选几只 */
+.tvrb-topic-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+/* 题材名【完整显示，永不压缩】（与决策看板同款处理） */
+.tvrb-topic {
+    flex: 0 0 auto;
+    font-size: 13px;
+    font-weight: 700;
+    color: #0f172a;
+}
+
+/* 实心圆点，里面的白字 = 该题材在本看板内的排名（粉色 = 本看板的主色） */
+.tvrb-rank-dot {
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1;
+    color: #ffffff;
+    background: #db2777;
+    border-radius: 50%;
+}
+
+.tvrb-meta {
+    flex-shrink: 0;
+    font-size: 11px;
+    color: #64748b;
+}
+
+/* 「竞价一字：n」里的数字用红色 —— 一字是「买不到 / 最强」的信号（与决策看板同款） */
+.tvrb-meta-num {
+    color: #dc2626;
+    font-weight: 700;
+}
+
+/* 「平均量比：x.xx」里的数值 = 本看板的排序依据 ⇒ 用本看板主色（粉）加粗，与普通 meta 的灰区分开 */
+.tvrb-meta-vr {
+    color: #be185d;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+/* 「选 n 只」：本看板档位结论（4~8 只 → 1 只；> 8 只 → 2 只） */
+.tvrb-pick-tag {
+    flex-shrink: 0;
+    padding: 0 5px;
+    font-size: 10px;
+    line-height: 15px;
+    font-weight: 700;
+    color: #be185d;
+    background: #fdf2f8;
+    border: 1px solid #fbcfe8;
+    border-radius: 4px;
+    white-space: nowrap;
+}
+
+/* ---- [TOPIC-PREV-BOUGHT] 题材行「昨有买入」标记 ----
+   语义：【题材级】—— 这个题材昨天【有票】被打过「买」标签 = 题材在延续。
+   ⛔ 不要写成「昨天已买」（会被读成【个股】结论）；个股级的信息由行尾【持有】表达。
+   ⛔ 卖点块【不传】这个标记（候选本来就是昨天买过的票，标了没信息量）。
+   配色：实心琥珀（白字），与同行的紫色「N 次入选」一眼可分。
+   （与决策看板 .dcb-prev-bought 逐值一致 —— 用户口径「标签逻辑基本一样」。） */
+.tvrb-prev-bought {
+    flex-shrink: 0;
+    padding: 0 5px;
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 15px;
+    color: #ffffff;
+    background: #b45309;
+    border: 1px solid #b45309;
+    border-radius: 4px;
+    white-space: nowrap;
+}
+
+/* ---- [TOPIC-STREAK] 题材行「N 次入选」标记 ----
+   语义：该题材在【含今日的最近 5 个交易日】里进过买点几次 —— 次数越大 = 频率越高。
+   配色：淡紫底 + 紫字（描边），与左边实心琥珀的「昨有买入」一眼可分，
+   也和行尾的持有紫（#7c3aed，在股票行）不是同一处，不会混。 */
+.tvrb-topic-streak {
+    flex-shrink: 0;
+    padding: 0 5px;
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 15px;
+    color: #6d28d9;
+    background: #f5f3ff;
+    border: 1px solid #ddd6fe;
+    border-radius: 4px;
+    white-space: nowrap;
+}
+
+/* ★★ [LEADER-TIMELINE 2026-11-27 用户口径] 第二十八条的「总龙一事件轴」一行小表：
+   首次分歧 → 首次退潮 → 二次确认退潮 → 切换日｜无三次退潮。
+   ⛔ 只在 Logic 层给了 block.timeline 才渲染；比「选择理由」更轻，像一行脚注 */
+.tvrb-timeline-line {
+    margin: 2px 0 3px;
+    padding: 2px 6px;
+    font-size: 11px;
+    line-height: 1.45;
+    color: #92400e;
+    background: #fffbeb;
+    border-left: 2px solid #f59e0b;
+    border-radius: 3px;
+    white-space: normal;
+}
+
+/* 事件轴下面那行「每个事件的判定依据」：比事件轴更轻，接在黄底条的下面 */
+.tvrb-timeline-basis {
+    margin: -1px 0 3px;
+    padding: 0 6px 3px;
+    font-size: 10px;
+    line-height: 1.45;
+    color: #a16207;
+    background: #fffbeb;
+    border-left: 2px solid #fcd34d;
+    border-radius: 0 0 3px 3px;
+}
+
+.tvrb-reason-line {
+    margin: 2px 0 4px;
+    font-size: 11px;
+    line-height: 1.5;
+    color: #475569;
+}
+
+/* 【规则编号】选票说明要标「规则几」，像法律条文一样能查出处。
+   编号由 Logic 层给出（RULE_NO），此处只负责视觉 —— ⛔ 不做任何判断（§21）。
+   蓝色与决策看板的 .dcb-rule-no 一致（本看板主色只用于头部 / 排名 / 自己那两枚档位标签）。 */
+.tvrb-rule-no {
+    margin-left: 2px;
+    color: #1d4ed8;
+    font-weight: 600;
+}
+
+.tvrb-block-note {
+    margin-top: 4px;
+    font-size: 11px;
+    color: #b45309;
+}
+
+/* 股票行下面的每一条规则都【圈起来 + 浅底色】（与决策看板同款视觉语言） */
+.tvrb-block-note.tvrb-note-box {
+    padding: 4px 7px;
+    border: 1px solid #fde68a;
+    border-radius: 6px;
+    background: #fffbeb;
+    line-height: 1.5;
+}
+
+/* 未选出任何票：用更强的告警色（浅红底），和上面的琥珀「提示」区分开 */
+.tvrb-block-note.tvrb-note-box.unqualified {
+    border-color: #fecaca;
+    background: #fef2f2;
+}
+
+.tvrb-block-note.unqualified {
+    color: #b91c1c;
+}
+
+/* ---- 股票行 ---- */
+.tvrb-row {
+    display: flex;
+    align-items: baseline;
+    /* 允许换行：逐行说明 / 卖出节奏提示是 flex-basis:100% 的整行子元素，
+       必须能让它们落到下一行；普通行（无说明）内容本来就一行放得下，不受影响。 */
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 3px 0;
+    font-size: 12px;
+    color: #1f2937;
+}
+
+.tvrb-seq {
+    width: 18px;
+    flex-shrink: 0;
+    font-size: 11px;
+    color: #94a3b8;
+    text-align: right;
+}
+
+.tvrb-name {
+    font-weight: 600;
+}
+
+/* 序号 / 股票名可点（展开、收起分笔明细），给个手型提示 */
+.tvrb-pen-trigger {
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+
+/* ---- [BOARD-RISK] 创业板 / 科创板风险提示 —— 防误买的最后一道岗 ----
+   视觉刻意做成【施工警示牌】：深墨底 + 明黄字 + 警示三角，紧跟在股票名右边。
+   ⛔ 为什么【不用红色】：行里所有红色系胶囊（#dc2626 竞价买 / #be123c 下杀买 /
+      #f43f5e 补涨竞价买）全都是「今天要买」的动作标签 —— 风险提示做成红底会被一眼读成
+      买点信号，正好帮倒忙。深墨 + 明黄在整行里没有任何同款，跳出来又不与任何语义撞车。 */
+.tvrb-risk {
+    padding: 0 5px;
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 14px;
+    color: #fde047;
+    background: #111827;
+    border: 1px solid #facc15;
+    border-radius: 4px;
+    white-space: nowrap;
+    letter-spacing: 0.2px;
+}
+
+/* 警示三角由 CSS 统一给（Logic 层的文案保持干净、便于断言）。
+   ① \FE0E = 文字变体选择符：强制用【文字形态】渲染 ⚠，避免某些系统把它画成彩色 emoji
+      （emoji 不吃 CSS 的 color，会变成一块不受控的黄图标）；
+   ② ⛔ 间距必须写 margin-right，【不要】写进 content 的尾随空格 —— 实测 CSS 压缩器
+      会把 content 里的尾随空格裁掉，符号就会和后面的文字贴死。 */
+.tvrb-risk::before {
+    content: '⚠\FE0E';
+    margin-right: 3px;
+    color: #fbbf24;
+    font-weight: 700;
+}
+
+/* ★★ [SELL-AUTO 2026-11-12 用户口径] 卖点行【成员来源】小标（紧跟股票名）。
+   用户原话：「那些持有，卖出的标签你看怎么不冲突，要区分开来。还有手动的添加买入也不要冲突。」
+   三档语义（判据唯一实现在 logic/topicvolratio/sell-members.js）：
+     · auto 自动   —— 昨日【买点侧】选中的票，自动继承进今日卖点侧，**不写任何标签**；
+     · buy  手动买 —— 昨日手动打过「买入」标签（与 auto 去重，手动优先）；
+     · hold 持有   —— 昨日手动打过「持有」标签（还拿着，继续看卖点）。
+   ⚠️ 必须与行内其它胶囊一眼分得开，且⛔ 不能抢「卖出动作」的视觉：
+     · .tvrb-suspend 灰实线 / .tvrb-risk 墨黄实线 / .tvrb-action-* 各色实线（动作结论）；
+     · 本组都压在 9px + 浅底，且 auto 用【虚线框】—— 明确「这不是你打的标签」；
+     · ⛔ 不用绿 / 不用高饱和红：绿色在竞价语义里是跌，实心红会被读成又一个卖出/买入动作。 */
+.tvrb-sell-src {
+    padding: 0 5px;
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 14px;
+    border-radius: 4px;
+    white-space: nowrap;
+}
+
+/* 自动继承：虚线框（形状本身就在说「机器给的，不是你标的」） */
+.tvrb-sell-src-auto {
+    color: #475569;
+    background: #f8fafc;
+    border: 1px dashed #94a3b8;
+}
+
+/* 手动「买入」：浅红实线（与买入标签的红同源，但不填充 —— 不抢动作胶囊） */
+.tvrb-sell-src-buy {
+    color: #b91c1c;
+    background: #fef2f2;
+    border: 1px solid #fca5a5;
+}
+
+/* 手动「持有」：浅靛实线（沿用「持有」在全站的蓝系） */
+.tvrb-sell-src-hold {
+    color: #4338ca;
+    background: #eef2ff;
+    border: 1px solid #a5b4fc;
+}
+
+/* [BOARD-SUSPEND 2026-10-13 用户口径] 当日停牌小标（买卖两侧都挂，紧跟股票名）。
+   口径 = 同花顺 fuyao 明确返回「该票无竞价 / 无成交」（唯一实现 logic/auction/suspend.js）。
+   ⛔ 不用红 / 绿（停牌既非涨也非跌）；视觉与决策看板 .dcb-suspend、早盘竞价
+   .auction-suspend-tag 一致 —— 同一个语义在全站长得一样。 */
+.tvrb-suspend {
+    padding: 0 5px;
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 14px;
+    color: #334155;
+    background: #f1f5f9;
+    border: 1px solid #94a3b8;
+    border-radius: 4px;
+    white-space: nowrap;
+}
+
+/* [TVRB-AUC-YIZI 2026-11-10 用户口径] 买点行【竞价一字涨停 · 等开板后进】徽标。
+   用户原话：「竞价涨停也可以选进，但是要标注竞价一字涨停，等开板后进，这样更清晰，
+              提醒样式稍微区分下，我一下子就看明白。」
+   ⚠️ 必须和行内其它胶囊【一眼分得开】：
+     · .tvrb-suspend 灰实线 / .tvrb-risk 深墨+明黄实线 / .tvrb-action-* 各色实线；
+     · 本徽标 = 浅橙底 + 橙色【虚线】框 + 左侧 3px 实心橙竖条 + 10px 加粗字。
+       虚线与竖条是刻意的：买点块可能被父级 filter:grayscale(1) 整段灰化，
+       颜色被抹掉后仍能靠【形状】认出来（⛔ 不能只靠色相区分）。
+   ⛔ 不用红色：整行红色系胶囊都是「今天要买」的动作标签，红色会被读成第二个买点信号。 */
+.tvrb-auction-yizi {
+    padding: 0 6px;
+    font-size: 10px;
+    font-weight: 800;
+    line-height: 15px;
+    color: #7c2d12;
+    background: #fff7ed;
+    border: 1px dashed #ea580c;
+    border-left: 3px solid #ea580c;
+    border-radius: 4px;
+    white-space: nowrap;
+    letter-spacing: 0.1px;
+}
+
+/* [BOARD-SUSPEND-GREY 2026-10-13 用户口径] 停牌票的买卖信号一律去色（与决策看板同口径、同色值）。
+   用户原话：「停牌后，买点侧的竞价买，尾盘买，等标签变成灰色，竞价量比也是。」
+   ⇒ 动作标签 .tvrb-action、竞价涨幅 .tvrb-auc、竞价量比 .tvrb-vratio、占比 .tvrb-share
+     统一降级为中性灰；仓位 / 持有 .tvrb-position / .tvrb-hold 只把文字转灰。
+   ⛔ 十日涨幅 / 龙标 / 名次变化 / 连板 / 封单额是客观数据，保留原色。
+   ★ 行级 :has(.tvrb-suspend) 一处收口（§6），买卖两侧同源；特异性已高于各 tone 类，⛔ 不用 !important。 */
+.tvrb-row:has(.tvrb-suspend) .tvrb-action,
+.tvrb-row:has(.tvrb-suspend) .tvrb-auc,
+.tvrb-row:has(.tvrb-suspend) .tvrb-vratio,
+.tvrb-row:has(.tvrb-suspend) .tvrb-share {
+    background: #f1f5f9;
+    color: #64748b;
+}
+
+.tvrb-row:has(.tvrb-suspend) .tvrb-position,
+.tvrb-row:has(.tvrb-suspend) .tvrb-hold {
+    color: #94a3b8;
+}
+
+/* 龙一 / 龙二 徽章：9px 小字，紧贴股票名（与决策看板龙标同款） */
+.tvrb-dragon {
+    padding: 0 4px;
+    font-size: 9px;
+    line-height: 14px;
+    color: #b45309;
+    background: #fffbeb;
+    border: 1px solid #fde68a;
+    border-radius: 4px;
+    white-space: nowrap;
+}
+
+/* ---- [DRAGON-RANK-CHANGE] 龙标旁边的【名次变化】数字（'+3' / '-2'）----
+   用户口径「数字前有加减号，不用背景色，上升用红色，下降用绿色」⇒ 所以这里
+     · 只给【文字颜色】，⛔ 刻意【不加】padding / 底色 / 边框 —— 加了就变成第二枚胶囊，
+       与旁边的龙标争视觉重心（要的是「龙二 +3」这样一句话，不是一个新标签）；
+     · 字号与龙标一致（9px），紧贴龙标，整行高度不变（line-height 14px）。
+   ⛔ 别改成「涨绿跌红」：A 股口径是【上升红 / 下降绿】（与欧美相反）。 */
+.tvrb-dragon-delta {
+    /* ⚠️ 负 margin 是刻意的：.tvrb-row 是 flex + gap: 8px 的容器，龙标与数字是两个 flex 子项，
+       gap 会把它们推开 8px。而这里要的是「龙二 +3」这样【一句话】——
+       -3px 把净间距收到 5px（比行内其它元素更紧），读起来才是「龙标 + 它的变化」，
+       而不是「两个并列的小标签」。⛔ 别去掉它。 */
+    margin-left: -3px;
+    font-size: 9px;
+    line-height: 14px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    /* 允许长按选中复制（与行内说明文字同一口径，见 .tvrb-selectable） */
+    user-select: text;
+}
+
+.tvrb-dragon-delta-up {
+    color: #dc2626;
+}
+
+.tvrb-dragon-delta-down {
+    color: #16a34a;
+}
+
+.tvrb-pct {
+    font-size: 11px;
+    color: #b91c1c;
+}
+
+/* ---- 竞价涨幅徽标（与决策看板同款：涨 → 红底 / 跌 → 绿底 / 平 → 灰底）---- */
+.tvrb-auc {
+    padding: 0 4px;
+    font-size: 9px;
+    line-height: 14px;
+    border-radius: 4px;
+    color: #ffffff;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.tvrb-auc-high { background-color: #dc2626; }   /* 竞价涨幅 > 0 → 红底 */
+.tvrb-auc-low  { background-color: #16a34a; }   /* 竞价涨幅 < 0 → 绿底 */
+.tvrb-auc-flat { background-color: #64748b; }   /* 竞价涨幅 = 0 → 灰底 */
+
+/* ---- 竞价量比徽标（与决策看板同款：靛蓝 = 量比的色）----
+   刻意用【靛蓝】，与「竞价涨幅」的红/绿/灰三档语义色分开 ——
+   量比说的是【强弱程度】，不是【涨跌方向】，套同一组红绿会让人误读成涨跌幅。
+   缺当日量比 ⇒ Logic 层给空串 ⇒ 徽标整个不渲染（§10，绝不显示 0.00 冒充「量比很小」）。 */
+.tvrb-vratio {
+    padding: 0 4px;
+    font-size: 9px;
+    line-height: 14px;
+    border-radius: 4px;
+    color: #ffffff;
+    background-color: #6366f1;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+/* 量比标签里的方向箭头（在文字【右边】）：相对字号略放大 + 轻微上移，
+   保证在小徽标里也看得清、且不撑高行高。 */
+.tvrb-vratio-arrow {
+    margin-left: 2px;
+    font-size: 10px;
+    font-weight: 700;
+    vertical-align: -1px;
+}
+
+/* 整标签配色：量比【增强】= 红底 + ↑｜量比【下降】= 绿底 + ↓（涨红跌绿）。
+   基本平 / 方向未知保持靛蓝底（§10 不猜方向）。 */
+.tvrb-vratio-up   { background-color: #dc2626; }
+.tvrb-vratio-down { background-color: #16a34a; }
+
+/* ---- [SEAL] 连板 + 封单额（+ 与上一交易日的变化）----
+   数据 = limit_pool（同花顺 fuyao 15:40 收盘快照）⇒ **只有当天涨停的股票才有值**；
+     §10：没有值 ⇒ Logic 层给空串 ⇒ 徽标整个不渲染（⛔ 绝不显示 0 / '--'）。
+   配色沿用全站「涨红跌绿」：封单【增加】= 红底 + ↑、【减少】= 绿底 + ↓；
+     无变化 / 算不出变化时保持【琥珀底】——那两档既不增也不减，涂红绿都会给错暗示（§10 不猜）。
+   刻意不用靛蓝（那是竞价量比的色）、也不用占比的红：封单是【收盘后】的第三个独立指标。
+   （与决策看板 .dcb-continue / .dcb-seal 逐值一致。） */
+.tvrb-continue {
+    padding: 0 4px;
+    font-size: 9px;
+    line-height: 14px;
+    border-radius: 4px;
+    color: #ffffff;
+    background-color: #b45309;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.tvrb-seal {
+    padding: 0 4px;
+    font-size: 9px;
+    line-height: 14px;
+    border-radius: 4px;
+    color: #ffffff;
+    background-color: #b45309;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+/* 变化量（在封单额右边）：与量比标签里的箭头同款处理 —— 略放大 + 轻微上移。 */
+.tvrb-seal-delta {
+    margin-left: 3px;
+    font-weight: 700;
+    font-size: 10px;
+    vertical-align: -1px;
+}
+
+.tvrb-seal-up   { background-color: #dc2626; }   /* 封单【增加】：红 + ↑ */
+.tvrb-seal-down { background-color: #16a34a; }   /* 封单【减少】：绿 + ↓ */
+
+/* ---- [SHARE-RULE] 竞价占比（当日竞价量 ÷ 昨日成交量）----
+   口径：保留 1 位小数（与早盘竞价第一页那个「取整」的占比刻意不同，⛔ 别去对齐）。
+   它是买卖【时机】的主判据 ⇒ 配色直接表达「这个数值有多强」，与门槛对应：
+     ≥ 龙头标准 4%  → 红（完全达标）
+     ≥ 其余标准 2%  → 琥珀（一般水平 / 龙头容错区）
+     其余（含 0.x%）→ 绿（水量不足）
+   ⛔ 缺数据 ⇒ Logic 层给空串 ⇒ 徽标不渲染，绝不显示 0.0%（§10）。 */
+.tvrb-share {
+    padding: 0 4px;
+    font-size: 9px;
+    line-height: 14px;
+    border-radius: 4px;
+    color: #ffffff;
+    background-color: #dc2626;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.tvrb-share-strong { background-color: #dc2626; }   /* ≥ 4%：完全达标 */
+.tvrb-share-meet   { background-color: #d97706; }   /* ≥ 2%：达到后排标准 */
+.tvrb-share-weak   { background-color: #16a34a; }   /* < 2%：水量不足 */
+
+/* ---- 仓位槽（本看板【没有仓位口径】）----
+   本看板按龙位取票，没有「前 N 只重仓 / 其余轻仓」这件事 ⇒ Logic 层一律给空字符串，
+   模板有 v-if ⇒ 正常不渲染。只有「昨天真买过」时会被改写成【持有】（tone = hold）。
+   保留 heavy / light 两档样式是为了「万一口径变了」也如实显示，而不是留一个没定义的类。
+   ⛔ 类名一律带 tvrb- 前缀（本项目 CSS 全局加载，`.light` 这种裸名会串改其它看板）。 */
+.tvrb-position {
+    margin-left: auto;
+    font-size: 11px;
+    font-weight: 600;
+    color: #b91c1c;
+    white-space: nowrap;
+}
+
+.tvrb-position.tvrb-pos-heavy { color: #b91c1c; }   /* 重仓 */
+.tvrb-position.tvrb-pos-light { color: #c2410c; }   /* 轻仓 */
+.tvrb-position.tvrb-pos-hold  { color: #7c3aed; }   /* 持有（昨天已买，今天继续拿） */
+
+/* 卖点侧的行尾时点（11:20卖 / 14:50卖 …） */
+.tvrb-sell-at {
+    margin-left: auto;
+    font-size: 11px;
+    font-weight: 600;
+    color: #15803d;
+    white-space: nowrap;
+}
+
+/* 【持有】上交易日也在买点里 = 强势股 → 行尾换成这枚蓝色标签。
+   刻意用蓝底而不复用红/橙：它既不是「买几成仓」也不是「几点卖」，是第三种结论（继续拿）。
+   卖点侧它会【顶替】.tvrb-sell-at 出现（v-else），所以同样带 margin-left:auto 靠右对齐。 */
+.tvrb-hold {
+    margin-left: auto;
+    padding: 1px 6px;
+    border-radius: 3px;
+    background: #1d4ed8;
+    color: #fff;
+    font-size: 10px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+/* 买点侧：仓位（重仓 / 轻仓）已经在行尾，持有标记紧跟其后，不再抢 margin-left:auto。
+   ⚠️ 行尾仓位本身已经是【持有】时，Logic 层不会再给这枚标记（否则同一行会出现两个「持有」），
+      所以这里的相邻选择器只会命中「重仓 / 轻仓 + 持有」。 */
+.tvrb-position + .tvrb-hold {
+    margin-left: 0;
+}
+
+/* ---- [ACTION] 动作徽标（买点 / 卖点共用同一组类名，tone 由 Logic 层给）----
+   语义与配色逐档与决策看板一致（用户口径「标签逻辑基本一样」）：
+     竞价买 #dc2626 红      = 现在就动手（最急）
+     下杀买 #be123c 深玫红  = 也是买点，但别在竞价追高、等回调再买
+     补涨竞价买 #f43f5e 亮玫红 = 靠自己不如靠题材龙一带动
+     尾盘买 / 尾盘卖 #d97706 琥珀 = 等一等（当日节奏）
+     先卖后买 #7c3aed 紫    = 两段动作（开盘先卖、尾盘接回）
+     竞价卖 #16a34a 绿      = 走弱，尽早出、别恋战
+     跟龙竞价卖 #0891b2 青蓝 = 不是自己走弱，是被同题材龙一带下去
+     10分钟时卖 #0f766e 深青绿 = 只差一点点 + 量比增，等 9:40 冲高再卖
+     持有 #1d4ed8 蓝        = 今天又进买点 ⇒ 是要买/加，不是卖
+     龙一字持有 #4338ca 深靛蓝 = 有一字板龙头撑腰，更笃定
+     竞价涨停卖 #047857 深绿 = 一字落袋（最确定、最急的一个卖）
+    看分笔卖 #c026d3 洋红 + 虚线边 = 【退潮首日专有】只有那两只可以等开盘看分笔再卖（不看占比）
+    退潮不买 #111827 深墨 + 白字 = 【退潮首日专有】买点侧每行的唯一标签（今天不开新仓，只有卖没有买）
+    异动卖  #111827 深墨 + 琥珀描边 + 浅金字 = 【异动专有】卖点侧「逼近/已达官方偏离红线 ⇒ 今天必须出掉」
+   ⛔ 别把这些改成粉色系：它们表达的是【买卖语义】，全站统一「涨红跌绿」，改色就把买卖读反了。 */
+.tvrb-action {
+    margin-left: auto;
+    padding: 1px 6px;
+    border-radius: 3px;
+    background: #d97706;
+    color: #fff;
+    font-size: 10px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.tvrb-action.tvrb-action-now       { background: #dc2626; }
+.tvrb-action.tvrb-action-dive      { background: #be123c; }
+.tvrb-action.tvrb-action-makeup    { background: #f43f5e; }
+.tvrb-action.tvrb-action-swap      { background: #7c3aed; }
+.tvrb-action.tvrb-action-late      { background: #d97706; }
+.tvrb-action.tvrb-action-out       { background: #16a34a; }
+.tvrb-action.tvrb-action-selllate  { background: #d97706; }
+.tvrb-action.tvrb-action-hold      { background: #1d4ed8; }
+.tvrb-action.tvrb-action-follow    { background: #0891b2; }
+.tvrb-action.tvrb-action-tenmin    { background: #0f766e; }
+.tvrb-action.tvrb-action-yizihold  { background: #4338ca; }
+.tvrb-action.tvrb-action-limitup   { background: #047857; }
+
+/* ★ [EBB 2026-10-13 第五轮用户口径] 【看分笔卖】= 退潮首日只有那两只可等开盘看分笔再卖。
+   洋红底（与全部既有档都不同色）+ 白色虚线边：虚线是刻意的 —— 它表示「这一档是【条件性允许】，
+   不是常规结论」（常规动作都是实线实心），与「竞价卖 #16a34a」的实心绿一眼就能分开。
+   ⛔ 别改成绿色/灰色：绿 = 竞价卖（今天就走），灰 = 停牌去色，两者都会读错。 */
+.tvrb-action.tvrb-action-pen {
+    background: #c026d3;
+    /* ⚠️ 用 outline（不占布局）而不是 border：border 会把这一枚胶囊撑高 2px，
+       与同一行其它动作标签对不齐。outline-offset 负值 = 虚线画在胶囊内部。 */
+    outline: 1px dashed rgba(255, 255, 255, 0.8);
+    outline-offset: -2px;
+}
+
+/* ★ [EBB 2026-10-13 第六轮用户口径] 【退潮不买】= 退潮首日买点侧每行的唯一标签。
+   用户原话：「退潮当天，只有卖没有买」「买点侧还标有 持有 竞价买，应该标的是，'退潮不买'」。
+   说明「为什么不用红 / 绿 / 中性灰」见 logic/topicvolratio/topic-vol-ratio-rules.js 的
+   EBB_NO_BUY_TONE 长注释（简短版：红色系 = 今天要买、会被读反；中性灰会被父级 grayscale 吞掉）。
+   ⚠️ 深底 + 亮字是刻意的：买点侧整体挂 `filter: grayscale(1)`（退潮空仓视觉），
+      grayscale 保留明度 ⇒ 黑底白字在灰化后仍是整行对比最强的元素，一眼就能看见「今天不买」。 */
+.tvrb-action.tvrb-action-ebb-nobuy {
+    background: #111827;
+    color: #f8fafc;
+    letter-spacing: 0.3px;
+}
+
+/* ★★ [DEV-RULE 2026-11-25 用户口径] 【异动卖】= 卖点侧「官方偏离值逼近/已达红线 ⇒ 今天必须出掉」。
+   用户原话：「如果是卖点侧，要当天出掉（要有提示说明）」＋「新增标签"异动卖"」。
+   为什么是「深墨底 + 琥珀实线描边」：
+     · 底 = 与买点侧【退潮不买 / 异动不买】同一枚深墨（#111827），一眼就能认出「这是那条异动约束」；
+     · 琥珀描边 = 与「无描边的退潮不买」区分开：那条是「今天不开新仓」，这条是「手里这只今天必须走」；
+     · ⛔ 不用红色系：本看板「涨红跌绿」，红色系 = 今天要买，挂在卖点行上会把人读反；
+     · ⛔ 不用虚线（虚线在本页的语义是「条件性允许」，见 tvrb-action-pen）；这条是【确定结论】。 */
+.tvrb-action.tvrb-action-dev-sell {
+    background: #111827;
+    color: #fef3c7;
+    letter-spacing: 0.3px;
+    outline: 1px solid #f59e0b;
+    outline-offset: -2px;
+}
+
+/* ★★ [EBB-R8 2026-10-14 用户口径] 【总龙二买】= 退潮首日买点侧【唯一那一只】的专属标签。
+   用户拍板：单独一枚标签（⛔ 不是复用 finishBuyBlock 的 竞价买 / 尾盘买）。
+   琥珀金底 + 极浅金字 + 内描边：与紧邻的【退潮不买】（深墨底白字）形成
+   「唯一可下手」对「一律别动」的最强对比。
+   ⛔ 别改成红色系（#dc2626 = 同页常规【竞价买】，两枚「买」字辈挨着会读混）；
+      也⛔ 别用中性灰（会被父级 grayscale 语义吞掉 —— 虽然本行挂在灰化容器之外，但语义要一致）。
+   ⚠️ outline 用【实线】（与 tvrb-action-pen 的虚线区分：虚线 = 条件性允许，实线 = 今天的确定结论）。 */
+.tvrb-action.tvrb-action-ebb-second {
+    background: #b45309;
+    color: #fffbeb;
+    letter-spacing: 0.3px;
+    outline: 1px solid rgba(255, 251, 235, 0.85);
+    outline-offset: -2px;
+}
+
+/* ★★ [SWITCH 2026-10-22 用户口径] 第二十八条【新龙 / 新题材切换日】的新龙容器 ——
+   与退潮替补 / 分歧买点同一视觉语义（琥珀金「今天真要买」），⛔ 类名独立（三条规则各不相同）。
+   ⛔ 必须渲染在 .tvrb-buy-list.tvrb-ebb（父级 grayscale + opacity）【之外】：CSS 的 filter
+      不能被后代撤销，放进去等于把今天要买的新龙也灰掉（与 .tvrb-ebb-only-buy 同一条理由）。
+   左边框加粗到 3px 以区分（新龙 = 新周期开启，是这一屏最重要的结论）。 */
+.tvrb-newdragon-only-buy {
+    margin: 2px 0 8px;
+    padding: 7px 9px 8px;
+    background: #fffbeb;
+    border: 2px solid #d97706;
+    border-left-width: 3px;
+    border-radius: 10px;
+}
+
+.tvrb-newdragon-only-label {
+    margin-bottom: 5px;
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    color: #b45309;
+}
+
+/* ★★ [R10-BACKUP 2026-10-24 用户口径] 第二十九条【十日涨幅 · 在列次数候补】容器 ——
+   前提与另外三段完全一样：⛔ 必须渲染在 .tvrb-buy-list.tvrb-ebb（父级 grayscale + opacity）【之外】，
+   CSS 的 filter 不能被后代撤销，放进去等于把今天要买的那一只也灰掉。
+   ⚠️ 配色刻意用【青蓝】而不是琥珀金：琥珀金那三处（退潮替补 / 分歧买点 / 新龙）都是
+      「周期节点的例外买点」，而候补是【常规题材作废后的替换】—— 语义不同，颜色必须能一眼分开，
+      ⛔ 也别用红色系（那是同页常规【竞价买】，两枚「买」字辈挨着会读混）。 */
+.tvrb-r10backup-only-buy {
+    margin: 2px 0 8px;
+    padding: 7px 9px 8px;
+    background: #ecfeff;
+    border: 2px solid #0891b2;
+    border-left-width: 3px;
+    border-radius: 10px;
+}
+
+.tvrb-r10backup-only-label {
+    margin-bottom: 5px;
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    color: #0e7490;
+}
+
+/* 候补行上的「十日涨幅第 N 名 · 首次在列」徽标（与在列次数标签同一套青灰底，但更小更淡） */
+.tvrb-r10-label {
+    padding: 0 4px;
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 13px;
+    color: #0e7490;
+    background: #ecfeff;
+    border: 1px solid #a5f3fc;
+    border-radius: 4px;
+    white-space: nowrap;
+}
+
+/* 候补的动作标签【十日涨幅候补买】（tone = 'r10backup'，由 Logic 层给，CSS 只做视觉映射 §21） */
+.tvrb-action.tvrb-action-r10backup {
+    background: #0891b2;
+    color: #ecfeff;
+    letter-spacing: 0.3px;
+    outline: 1px solid rgba(236, 254, 255, 0.85);
+    outline-offset: -2px;
+}
+
+/* ★★ [AUTO-PICK-TOP20 2026-11-14 用户口径] 「数量 > 8 只」那档的买点行上，
+   标注「20日涨幅第 N 名 +值」—— 告诉用户「这两只凭什么被选」（就是 20日涨幅前排那两只）。
+   与上面 .tvrb-r10-label（十日涨幅候补行）刻意不同色（靛蓝 vs 青），避免两个口径看混。 */
+.tvrb-r20-label {
+    padding: 0 4px;
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 13px;
+    color: #4338ca;
+    background: #eef2ff;
+    border: 1px solid #c7d2fe;
+    border-radius: 4px;
+    white-space: nowrap;
+}
+
+/* ★★ [ABN-DEV 2026-11-14 用户口径] 买点行上的【官方偏离值】徽标。
+   口径 = 交易所《交易规则》5.4.2「收盘价格涨跌幅偏离值累计值」，已扣掉对应指数
+   （⛔ 与右边的 pctText「十日原始涨幅」不是一回事，颜色也刻意分开：这里是紫调 + 红/琥珀分级）。
+   四档色调由 Logic 层给（devTone = severe / near / watch / normal / muted），
+   模板只做视觉映射（§21），⛔ 不许在 CSS 里判数值。 */
+.tvrb-dev-label {
+    padding: 0 4px;
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 13px;
+    border-radius: 4px;
+    /* 🔴🔴 [DEV-WRAP 2026-11-16 用户手机端截图] 「10日偏离 +178.6% · 已触发（10日偏离 +178.6%、
+       30日偏离 +223.4%）」这一串在 9px 下也撑到 ~300px，而卡片内宽手机端只有 ~280px
+       ⇒ 原来写 `white-space: nowrap` 直接顶出右边框（用户原话「你看文字都超出右边了」）。
+       ⇒ 改成【允许在徽标内部折行】+ 定死最大宽度 + 任意位置可断，⛔ 不许再用 nowrap
+         （nowrap 在 flex 行里会让子项溢出父容器，`overflow:hidden` 又会裁字）。 */
+    display: inline-block;
+    box-sizing: border-box;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    vertical-align: baseline;
+    border: 1px solid transparent;
+}
+
+.tvrb-dev-gap {
+    font-weight: 800;
+}
+
+.tvrb-dev-severe {
+    color: #b91c1c;
+    background: #fef2f2;
+    border-color: #fecaca;
+}
+
+.tvrb-dev-near {
+    color: #b45309;
+    background: #fffbeb;
+    border-color: #fde68a;
+}
+
+.tvrb-dev-watch {
+    color: #6d28d9;
+    background: #f5f3ff;
+    border-color: #ddd6fe;
+}
+
+.tvrb-dev-normal {
+    color: #475569;
+    background: #f8fafc;
+    border-color: #e2e8f0;
+}
+
+.tvrb-dev-muted {
+    color: #64748b;
+    background: #f1f5f9;
+    border-color: #e2e8f0;
+}
+
+/* ══════════════════════════════════════════════════════════════════════════════════
+   ★★ [DEV-TREND 2026-11-28 用户口径] 官方偏离值 5 日趋势图（点徽标展开，默认收起）
+   上面 = 竞价口径；下面 = 收盘口径；两根曲线共用同一把纵轴尺子（含红线），
+   所以「离红线还有多远」是眼睛能直接量的。颜色：触发红 / 逼近橙（与徽标同一套）。
+   ⛔ 这里只有视觉，阈值判定全在 Logic 层（§21）。
+   ══════════════════════════════════════════════════════════════════════════════════ */
+.tvrb-dev-trigger {
+    cursor: pointer;
+}
+
+.tvrb-dev-trigger:hover {
+    filter: brightness(0.97);
+    text-decoration: underline dotted;
+}
+
+.tvrb-devt {
+    /* 整行独占（在 .tvrb-row 里换行），与逐行说明文字同一条左边线（26px）；右侧不越界 */
+    flex: 0 0 calc(100% - 26px);
+    margin: 2px 0 8px 26px;
+    padding: 6px 8px 5px;
+    background: #fafaf9;
+    border: 1px solid #e2e8f0;
+    border-left-width: 3px;
+    border-left-color: #7c3aed;
+    border-radius: 6px;
+    box-sizing: border-box;
+    max-width: 100%;
+    min-width: 0;
+}
+
+.tvrb-devt-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    font-size: 10px;
+    line-height: 15px;
+    color: #475569;
+}
+
+.tvrb-devt-t {
+    font-weight: 700;
+    color: #4c1d95;
+}
+
+.tvrb-devt-win {
+    color: #64748b;
+}
+
+.tvrb-devt-x {
+    margin-left: auto;
+    padding: 0 4px;
+    font-size: 13px;
+    line-height: 15px;
+    color: #94a3b8;
+    cursor: pointer;
+}
+
+.tvrb-devt-x:hover {
+    color: #b91c1c;
+}
+
+.tvrb-devt-sec {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin-top: 5px;
+}
+
+.tvrb-devt-cap {
+    flex: 0 0 auto;
+    width: 44px;
+    font-size: 9px;
+    font-weight: 700;
+    color: #6d28d9;
+}
+
+/* 绘图区：SVG / 圆点 / 数值共用同一个 0~100% 坐标系。
+   ⛔ 不要再靠 padding-top / margin-top 去「对齐」—— 折线会跟圆点错位（上下差半行）。
+   高度 40px = SVG viewBox 的 40 个单位；上方留 12px 给最高点的数值文字。 */
+.tvrb-devt-plot {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 40px;
+    margin-top: 12px;
+}
+
+.tvrb-devt-svg {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 40px;
+    overflow: visible;
+}
+
+/* 红线（交易所阈值）：虚线，曲线越过去就是「已触发」 */
+.tvrb-devt-thr {
+    stroke: #dc2626;
+    stroke-width: 1;
+    stroke-dasharray: 4 3;
+    opacity: 0.75;
+    vector-effect: non-scaling-stroke;
+}
+
+/* 折线：逐段着色（平 = 紫 / 逼近 = 橙 / 触发 = 红），颜色由下面的色阶变量给 */
+.tvrb-devt-line {
+    fill: none;
+    stroke: var(--devt-line, #7c3aed);
+    stroke-width: 1.5;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+    vector-effect: non-scaling-stroke;
+}
+
+.tvrb-devt-dot {
+    position: absolute;
+    width: 6px;
+    height: 6px;
+    margin-left: -3px;
+    margin-top: -3px;
+    border-radius: 50%;
+    background: var(--devt-dot, #94a3b8);
+    box-shadow: 0 0 0 1px #fff;
+}
+
+/* 数值：贴在圆点上方（5 个点 × 8px 字号，手机端也放得下） */
+.tvrb-devt-v {
+    position: absolute;
+    transform: translate(-50%, -100%);
+    margin-top: -4px;
+    font-size: 8px;
+    line-height: 10px;
+    font-weight: 700;
+    color: var(--devt-text, #64748b);
+    white-space: nowrap;
+}
+
+/* 色阶：只提供三个变量，⛔ 不直接写 background / color ——
+   否则同一个类落在数值文字上会把文字底色也染红（红字压红底 = 看不见）。 */
+.tvrb-devt-severe {
+    --devt-line: #dc2626;
+    --devt-dot: #dc2626;
+    --devt-text: #b91c1c;
+}
+
+.tvrb-devt-near {
+    --devt-line: #f59e0b;
+    --devt-dot: #f59e0b;
+    --devt-text: #b45309;
+}
+
+.tvrb-devt-watch {
+    --devt-line: #7c3aed;
+    --devt-dot: #7c3aed;
+    --devt-text: #6d28d9;
+}
+
+.tvrb-devt-ok,
+.tvrb-devt-normal {
+    --devt-line: #7c3aed;
+    --devt-dot: #64748b;
+    --devt-text: #475569;
+}
+
+.tvrb-devt-muted,
+.tvrb-devt-unknown {
+    --devt-line: #cbd5e1;
+    --devt-dot: #cbd5e1;
+    --devt-text: #94a3b8;
+}
+
+/* 日期轴：与圆点共用同一套百分比坐标。
+   ⛔ 不许用 flex + space-between（日期中心落在「区间」上，和 0%/100% 的圆点对不齐）。 */
+.tvrb-devt-dates {
+    position: relative;
+    height: 12px;
+    margin: 1px 0 0 49px;
+}
+
+.tvrb-devt-date {
+    position: absolute;
+    top: 0;
+    transform: translateX(-50%);
+    font-size: 8px;
+    line-height: 12px;
+    color: #94a3b8;
+    white-space: nowrap;
+}
+
+/* 图例：收盘口径下方单独一行（不与日期挤在一起） */
+.tvrb-devt-legend {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    margin-top: 2px;
+    padding-left: 49px;
+    font-size: 8px;
+    line-height: 12px;
+    color: #64748b;
+}
+
+.tvrb-devt-lg {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+}
+
+.tvrb-devt-lg-near {
+    background: #f59e0b;
+}
+
+.tvrb-devt-lg-severe {
+    background: #dc2626;
+}
+
+.tvrb-devt-state {
+    margin-top: 4px;
+    font-size: 9px;
+    line-height: 13px;
+    color: #64748b;
+}
+
+.tvrb-devt-err {
+    color: #b45309;
+}
+
+
+/* 偏离值面板（买点侧上方那张「市场前十 / 买点票 还有多远到红线」的表） */
+.tvrb-dev-board {
+    margin: 6px 0 10px;
+    padding: 8px 10px 9px;
+    background: #fbfaff;
+    border: 1px solid #ddd6fe;
+    border-left-width: 3px;
+    border-left-color: #7c3aed;
+    border-radius: 6px;
+    /* ★ [DEV-LAYOUT 2026-11-15 用户「右边文字超出了看板边界」] 面板自身先收住：
+       max-width + border-box 保证连 3px 左边框/padding 都算进父宽，min-width:0 让它在
+       flex/grid 父级里可以收缩到内容以下（父级默认 min-width:auto 会顶住不缩 ⇒ 整块溢出）。 */
+    box-sizing: border-box;
+    max-width: 100%;
+    min-width: 0;
+}
+
+.tvrb-dev-board-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px;
+    margin-bottom: 6px;
+    font-size: 12px;
+    font-weight: 800;
+    color: #4c1d95;
+    min-width: 0;
+}
+
+.tvrb-dev-board-sub {
+    font-size: 10px;
+    font-weight: 600;
+    color: #6b7280;
+    /* subText 是一整句中文长串：flex item 不许撑宽头部，长串允许在任意字符后折行 */
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow-wrap: anywhere;
+}
+
+/* ★★ [DEV-BASIS 2026-11-24 用户口径] 「竞价口径」toggle ——
+   用户原话：「再添加一个竞价口径 toggle，我点开的时候，就可以看到竞价时间的看是否触发，
+   这样我就可以对比收盘口径」。⇒ 一枚开关 + 当前口径说明 + 两套数据是否就绪。
+   ⛔ 窄屏不许撑破父容器（与 [DEV-LAYOUT] 同一条红线）：允许折行、不裁字。 */
+.tvrb-dev-basis-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 6px;
+    min-width: 0;
+}
+
+.tvrb-dev-basis-btn {
+    flex: 0 0 auto;
+    padding: 2px 8px;
+    font-size: 11px;
+    font-weight: 800;
+    line-height: 1.6;
+    color: #6b7280;
+    background: #f3f4f6;
+    border: 1px solid #d1d5db;
+    border-radius: 999px;
+    cursor: pointer;
+}
+
+/* 打开 = 正在看【竞价口径】（9:25 那一刻） */
+.tvrb-dev-basis-btn.is-on {
+    color: #7c2d12;
+    background: #ffedd5;
+    border-color: #fb923c;
+}
+
+.tvrb-dev-basis-btn:disabled {
+    cursor: default;
+    opacity: 0.55;
+}
+
+.tvrb-dev-basis-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 10px;
+    font-weight: 700;
+    color: #7c2d12;
+    overflow-wrap: anywhere;
+}
+
+.tvrb-dev-basis-note {
+    flex: 0 1 auto;
+    min-width: 0;
+    font-size: 10px;
+    color: #6b7280;
+    overflow-wrap: anywhere;
+}
+
+/* ★★ [IDX-LABEL 2026-11-14] 「对应指数是什么？」说明块 —— 用户「在提示板上面说明下」。
+   语义与下面的「计算公式」分开：这块回答【减的是谁】，公式块回答【怎么减】。
+   用蓝灰底而不是紫底，两块一眼能分开；同样属于说明层级，⛔ 不抢表格里的数字。 */
+.tvrb-dev-index-note {
+    margin: 0 0 7px;
+    padding: 5px 8px 6px;
+    background: #f0f9ff;
+    border-left: 2px solid #7dd3fc;
+    border-radius: 4px;
+    text-align: left;
+}
+
+.tvrb-dev-index-note-head {
+    margin-bottom: 3px;
+    font-size: 10px;
+    font-weight: 800;
+    color: #075985;
+}
+
+.tvrb-dev-index-note-line {
+    font-size: 10px;
+    line-height: 1.55;
+    color: #475569;
+    text-wrap: pretty;
+    /* 板块映射行里有 sh000002 / 000/001/002/003 这类长代号串，窄屏必须能断 */
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
+/* ★★ [ABN-DEV-UX 2026-11-14] 「计算公式（可自核）」块 —— 用户原话：
+      「还有把计算公式具体的也一起标注在上头，我自己也要验证下。」
+   ⇒ 印在表格上方、浅紫底 + 左侧细竖线，属于「说明」层级，⛔ 不许抢过下面那些数字。
+   三条公式 + 一个真实算例都由 Logic 层给（DEV_FORMULA_LINES），这里只管排版。 */
+.tvrb-dev-formula {
+    margin: 0 0 7px;
+    padding: 5px 8px 6px;
+    background: #f5f3ff;
+    border-left: 2px solid #a78bfa;
+    border-radius: 4px;
+    text-align: left;
+}
+
+.tvrb-dev-formula-head {
+    margin-bottom: 3px;
+    font-size: 10px;
+    font-weight: 800;
+    color: #5b21b6;
+}
+
+.tvrb-dev-formula-line {
+    font-size: 10px;
+    line-height: 1.55;
+    color: #4b5563;
+    /* 公式里有「−」「÷」等符号，允许换行但不要断开算式：用平衡换行更好读 */
+    text-wrap: pretty;
+    /* ★ [DEV-LAYOUT] 公式行含 +199.95% / β0.335 等长串，窄屏兜底允许断行 */
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
+/* ★★ [DEV-LAYOUT 2026-11-15 用户「排版出现问题，右边文字超出了看板边界」]
+   🔴 根因：原来只有 width:100% 但表格是【auto 布局】——width 只是「首选宽度」，
+      一旦某列内容更宽，整张表就会突破 100%。加了 [IDX-LABEL] 的「票名 + 指数标签 + 档位 chip」
+      且 td 全是 white-space:nowrap ⇒ 第一列被撑宽 ⇒ 10日/30日两列被推到父容器右边、直接被裁。
+   ✅ 修法：table-layout:fixed 让宽度【严格等于】父容器（内容再长也不许撑破），
+      列宽由第一行的 th 定死；长内容一律靠折行消化，⛔ 不用 overflow:hidden 把字切掉。 */
+.tvrb-dev-table {
+    width: 100%;
+    table-layout: fixed;
+    border-collapse: collapse;
+    font-size: 11px;
+}
+
+.tvrb-dev-table th {
+    padding: 2px 6px;
+    text-align: right;
+    font-weight: 700;
+    color: #6b7280;
+    border-bottom: 1px solid #ede9fe;
+    white-space: nowrap;
+}
+
+/* 第一列要装「票名 + 指数标签 + 档位 chip」，比两个短数字列宽；
+   fixed 布局下这三个百分比就是全部列宽，第二行 colspan=3 自动占满 100%。 */
+.tvrb-dev-table th:nth-child(1) { width: 52%; }
+.tvrb-dev-table th:nth-child(2) { width: 24%; }
+.tvrb-dev-table th:nth-child(3) { width: 24%; }
+
+.tvrb-dev-table th:first-child,
+.tvrb-dev-table td:first-child {
+    text-align: left;
+}
+
+/* 票名列允许折行：窄屏时「指数标签 / 档位 chip」整体挪到下一行，⛔ 不再把表格顶宽 */
+.tvrb-dev-table td:first-child {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
+/* ---- 一只票两行（2026-11-14 用户定的版式）----
+   第 1 行 `-row-main`：票 + 档位小标签｜10日偏离｜30日偏离（三个短数字，右对齐成列）；
+   第 2 行 `-row-gap` ：整行横排的「距 200% 差 130.8 点（股价再涨约 +80%）」+ 自核算式，
+                       左对齐、跨 3 列。虚线只画在【组尾】（第二行）⇒ 两行看起来是一组。 */
+.tvrb-dev-table td {
+    padding: 3px 6px 0;
+    text-align: right;
+    color: #334155;
+    white-space: nowrap;                 /* 两个短数字列不折行；票名列由上面的 :first-child 覆盖 */
+    box-sizing: border-box;
+}
+
+.tvrb-dev-table tr.tvrb-dev-row-gap td {
+    padding: 0 6px 6px;
+    text-align: left;
+    white-space: normal;
+    border-bottom: 1px dashed #f1f5f9;
+    /* ★ [DEV-LAYOUT] 第二行是横排长文案（自核算式 / 点差 / 指数 ±1% 影响），
+       fixed 布局下它必须自己折行消化；overflow-wrap 让 +199.95% 这种长串也不会顶破边界。
+       加一点行高，折成 2~3 行时仍然好读，⛔ 不改变「横排文字」的版式约定。 */
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    line-height: 1.55;
+}
+
+.tvrb-dev-name {
+    font-weight: 700;
+}
+
+/* ★★ [ABN-TRIGGER 2026-11-15 用户口径] 「首次触发 / 二次触发 / 三次触发」——
+   用户原话：「给已达到交易所严重异常波动标准的股票，打上标签，首次触发，二次触发，三次触发等字样，
+   这样我就知道它是第几次，这样我好采取不同策略」。
+   ⇒ 首次与二次以上必须【一眼分得开】（策略不同）：
+     首次 = 琥珀底（风险刚起，仍可参与）；
+     二次及以上 = 实心红（已被反复监管，风险升级）。
+   ⚠️ [DEV-LAYOUT] 同款约束：整枚 inline-block + nowrap，放不下就整体折到下一行，
+      ⛔ 不许撑宽第一列、⛔ 不许用 overflow:hidden 裁字。
+   §10：判不出 / 今天没触发 ⇒ 不渲染（视图 v-if），⛔ 不写占位。 */
+.tvrb-dev-trigger {
+    margin-left: 5px;
+    padding: 0 4px;
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 13px;
+    border-radius: 4px;
+    border: 1px solid transparent;
+    white-space: nowrap;
+    cursor: help;
+    display: inline-block;
+    vertical-align: baseline;
+    max-width: 100%;
+}
+
+.tvrb-dev-trigger-first {
+    color: #b45309;
+    background: #fff7ed;
+    border-color: #fed7aa;
+}
+
+.tvrb-dev-trigger-repeat {
+    color: #ffffff;
+    background: #dc2626;
+    border-color: #b91c1c;
+}
+
+/* ★ [IDX-LABEL 2026-11-14] 票名后那枚「对应指数」小标签（深证A股指数 / 上证A股指数 / …）。
+   蓝灰调，与档位 chip（语义色）刻意区分：这枚是【口径说明】，不是风险等级。
+   悬停 title 给指数代码与板块（Logic 层拼好）。判不出 ⇒ 空串 ⇒ 不渲染（§10）。 */
+.tvrb-dev-index-tag {
+    margin-left: 5px;
+    padding: 0 4px;
+    font-size: 9px;
+    font-weight: 600;
+    line-height: 13px;
+    color: #0369a1;
+    background: #f0f9ff;
+    border: 1px solid #bae6fd;
+    border-radius: 4px;
+    white-space: nowrap;
+    cursor: help;
+    /* ★ [DEV-LAYOUT] 作为整体折行：窄屏放不下时整枚标签挪到下一行，
+       ⛔ 不让半个标签被劈开，也不让它把第一列顶宽 */
+    display: inline-block;
+    vertical-align: baseline;
+    max-width: 100%;
+}
+
+/* 档位小标签（逼近 / 已触发 / 留意 / 正常）—— 颜色与买点行那枚徽标同一套语义色 */
+.tvrb-dev-stage {
+    margin-left: 5px;
+    padding: 0 4px;
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 13px;
+    border-radius: 4px;
+    border: 1px solid transparent;
+    white-space: nowrap;
+    /* ★ [DEV-LAYOUT] 同指数标签：整枚折行，⛔ 不撑宽第一列 */
+    display: inline-block;
+    vertical-align: baseline;
+    max-width: 100%;
+}
+
+.tvrb-dev-stage-severe {
+    color: #b91c1c;
+    background: #fef2f2;
+    border-color: #fecaca;
+}
+
+.tvrb-dev-stage-near {
+    color: #b45309;
+    background: #fffbeb;
+    border-color: #fde68a;
+}
+
+.tvrb-dev-stage-watch {
+    color: #6d28d9;
+    background: #f5f3ff;
+    border-color: #ddd6fe;
+}
+
+.tvrb-dev-stage-normal,
+.tvrb-dev-stage-muted {
+    color: #64748b;
+    background: #f1f5f9;
+    border-color: #e2e8f0;
+}
+
+/* 第二行主段：「股价再涨约 +5.2%（同期指数不动 · 条件估算）」 */
+.tvrb-dev-need-main {
+    font-weight: 700;
+    font-size: 11px;
+    color: #334155;
+}
+
+.tvrb-dev-need-value {
+    font-weight: 800;
+}
+
+/* ★ [IDX-MOVE 2026-11-14 用户「接近警示再标为红色」]：
+   判据由 Logic 层 `deviationNeedAlert` 给（near / severe / 需涨 ≤10%）⇒ 视图只映射类名（§21）。
+   ⚠️ 涨=红是 A 股口径；这里标的是「快碰到监管红线」的风险，同色不冲突。 */
+.tvrb-dev-need-alert {
+    color: #dc2626;
+}
+
+/* 「条件估算」这半句必须常驻：用户当场指出同期指数也在变，⛔ 不许省掉限定语 */
+.tvrb-dev-need-hint {
+    margin-left: 2px;
+    font-size: 10px;
+    font-weight: 600;
+    color: #94a3b8;
+}
+
+/* 灰字段：自核算式 / 距红线点差 / 指数 ±1% 影响（用户「放到后面，灰色」） */
+.tvrb-dev-gap-calc {
+    margin-left: 8px;
+    font-size: 10px;
+    font-weight: 600;
+    color: #94a3b8;
+}
+
+.tvrb-dev-row-main.tvrb-dev-tone-severe td,
+.tvrb-dev-row-gap.tvrb-dev-tone-severe .tvrb-dev-need-main {
+    color: #b91c1c;
+    font-weight: 700;
+}
+
+.tvrb-dev-row-main.tvrb-dev-tone-near td,
+.tvrb-dev-row-gap.tvrb-dev-tone-near .tvrb-dev-need-main {
+    color: #b45309;
+    font-weight: 700;
+}
+
+.tvrb-dev-warn {
+    margin-top: 5px;
+    font-size: 10px;
+    line-height: 1.5;
+    color: #b45309;
+}
+
+/* ★★ [RULE-35-RENDER 2026-11-19 用户口径] 第三十五条【30日涨幅抱团】容器 ——
+   前提与另外五段完全一样：⛔ 必须渲染在 .tvrb-buy-list.tvrb-ebb（父级 grayscale + opacity）【之外】。
+   ⚠️ 配色用【深青 teal-700】而不是紫罗兰（第三十条）/ 橙色（第三十一条）：
+      三条规则同一天互斥（第三十五条命中 ⇒ 另两条让路），颜色必须能一眼区分是谁出的票。
+   ⚠️ 边框比第三十条【更粗】（4px 左侧）：它是优先级最高的一条（覆盖式，另三条让路）。 */
+.tvrb-top30-huddle-only-buy {
+    margin: 2px 0 8px;
+    padding: 7px 9px 8px;
+    background: #f0fdfa;
+    border: 2px solid #0f766e;
+    border-left-width: 4px;
+    border-radius: 10px;
+}
+
+.tvrb-top30-huddle-only-label {
+    margin-bottom: 4px;
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    color: #115e59;
+}
+
+/* 容器内说明：把「题材退潮 ⇄ 这只还能买」的矛盾讲清，⛔ 与行内说明不重复 */
+.tvrb-top30-huddle-only-note {
+    margin-bottom: 5px;
+    font-size: 10px;
+    line-height: 1.6;
+    color: #0f766e;
+}
+
+/* ★★ [ROUNDABOUT 2026-11-29 用户口径] 第三十九条【绕异动成功（假死回生）】容器 ——
+   与上面几段同一前提：⛔ 必须渲染在灰化容器 .tvrb-buy-list（父级 grayscale）【之外】，
+   它正是当天【唯一可买】的那一只。
+   ⚠️ 配色用【琥珀 amber】而不是青（第三十五条）/ 靛蓝（第三十七条）：本看板规矩是
+      「一条规则一个可区分的颜色」，不能和「抱团 / 续命」读混。
+   ⚠️ 左侧 4px 强调边：它是覆盖式结论（常规题材块其它票全部不买），视觉权重与第三十五条同级。 */
+.tvrb-roundabout-only-buy {
+    margin: 2px 0 8px;
+    padding: 7px 9px 8px;
+    background: linear-gradient(180deg, #fffbeb 0%, #fef3c7 100%);
+    border: 2px solid #b45309;
+    border-left-width: 4px;
+    border-radius: 10px;
+    box-shadow: 0 1px 2px rgba(180, 83, 9, 0.12);
+}
+
+.tvrb-roundabout-only-label {
+    margin-bottom: 5px;
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    color: #92400e;
+}
+
+/* ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条【首日破百 · 新周期】容器 ——
+   与上面几段同一前提：⛔ 必须渲染在灰化容器 .tvrb-buy-list【之外】，
+   这 1~2 只（20日总龙 + 连板最高）正是当天【唯一可买】的票。
+   ⚠️ 配色用【玫红 rose】：本节点是「新周期开启」的最高优先级结论，
+      与抱团（青）/ 续命（靛蓝）/ 绕异动（琥珀）区分开。 */
+.tvrb-newcycle-only-buy {
+    margin: 2px 0 8px;
+    padding: 7px 9px 8px;
+    background: linear-gradient(180deg, #fff1f2 0%, #ffe4e6 100%);
+    border: 2px solid #be123c;
+    border-left-width: 4px;
+    border-radius: 10px;
+    box-shadow: 0 1px 2px rgba(190, 18, 60, 0.12);
+}
+
+.tvrb-newcycle-only-label {
+    margin-bottom: 5px;
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    color: #9f1239;
+}
+
+/* ★★ [NEW-DRAGON-LIFE 2026-11-28 用户口径] 第三十七条【新龙续命】容器 ——
+   与上面几段同一前提：⛔ 必须渲染在 .tvrb-buy-list.tvrb-ebb（父级 grayscale + opacity）【之外】，
+   CSS 的 filter 不能被后代撤销，放进去等于把今天要续命持有的这只也灰掉。
+   ★ 2026-12-10 用户口径：「本意是只持有，不会当天买入……要让人一眼看出是冲高就出，不是买入标志」
+     ⇒ 配色由【靛蓝】改为【琥珀金 newlifehold】（与冲高卖 / 晚点卖同族），
+       ⛔ 不再使用任何「买」字辈颜色（红 / 靛蓝）；左侧 4px 强调边保留。 */
+.tvrb-new-dragon-life-buy {
+    margin: 2px 0 8px;
+    padding: 8px 10px 9px;
+    background: linear-gradient(180deg, #fffbeb 0%, #fef3c7 100%);
+    border: 2px solid #b45309;
+    border-left-width: 4px;
+    border-radius: 10px;
+    box-shadow: 0 1px 2px rgba(180, 83, 9, 0.12);
+}
+
+.tvrb-new-dragon-life-label {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 5px;
+}
+
+/* 「第三十七条」小药丸：一眼看出是哪条规则，和正文标题分开 */
+.tvrb-new-dragon-life-rule {
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: #b45309;
+    color: #fffbeb;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.3px;
+}
+
+.tvrb-new-dragon-life-title {
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    color: #78350f;
+}
+
+.tvrb-new-dragon-life-sub {
+    font-size: 10px;
+    font-weight: 600;
+    color: #b45309;
+    opacity: 0.9;
+}
+
+/* 容器内说明：讲【为什么这一块存在】，⛔ 与行内说明不重复 */
+.tvrb-new-dragon-life-note {
+    margin-bottom: 5px;
+    font-size: 10px;
+    line-height: 1.65;
+    color: #92400e;
+}
+
+/* 优先级附注：降一档存在感，避免整段说明太重 */
+.tvrb-new-dragon-life-caveat {
+    display: block;
+    margin-top: 2px;
+    color: #b45309;
+}
+
+/* 动作标签【新龙续命 · 冲高就出】（tone = 'newlifehold'，由 Logic 层给，CSS 只做视觉映射 §21）
+   ★ 2026-12-10：琥珀金 + 左侧「↗」，与买入标签（红 / 靛蓝）一眼分开 —— 用户要求「不是买入标志」。 */
+.tvrb-action.tvrb-action-newlifehold {
+    background: #b45309;
+    color: #fffbeb;
+    letter-spacing: 0.3px;
+    outline: 1px solid rgba(255, 251, 235, 0.85);
+    outline-offset: -2px;
+}
+.tvrb-action.tvrb-action-newlifehold::before {
+    content: '↗ ';
+    font-weight: 900;
+}
+
+/* 靛蓝【newlife】：绕异动（39）/ 新周期（40·41·42·43）等【买入】块继续用这一档（★ 2026-12-10 起 37 条不再用它） */
+.tvrb-action.tvrb-action-newlife {
+    background: #4338ca;
+    color: #eef2ff;
+    letter-spacing: 0.3px;
+    outline: 1px solid rgba(238, 242, 255, 0.85);
+    outline-offset: -2px;
+}
+
+/* ★★ [WEAK-HUDDLE 2026-10-27 用户口径] 第三十条【弱势切抱团】容器 ——
+   前提与另外四段完全一样：⛔ 必须渲染在 .tvrb-buy-list.tvrb-ebb（父级 grayscale + opacity）【之外】，
+   CSS 的 filter 不能被后代撤销，放进去等于把今天要买的这只也灰掉。
+   ⚠️ 配色刻意用【紫罗兰】而不是琥珀金 / 青蓝：琥珀金那三处（退潮替补 / 分歧买点 / 新龙）都是
+      「周期节点的例外买点」，青蓝是「题材作废后的替换」，而本条是「退潮题材里那只最强市场龙头的抱团」
+      —— 语义又不一样，颜色必须能一眼分开；⛔ 也别用红（同页常规【竞价买】是红，两枚「买」字辈挨着会读混）。
+   ⚠️ 用户要求「放在最前面」⇒ 视图里它排在其他前置买点之前；这里用更粗的左边框强调它是最优先的一条。 */
+.tvrb-weak-huddle-only-buy {
+    margin: 2px 0 8px;
+    padding: 7px 9px 8px;
+    background: #f5f3ff;
+    border: 2px solid #6d28d9;
+    border-left-width: 4px;
+    border-radius: 10px;
+}
+
+.tvrb-weak-huddle-only-label {
+    margin-bottom: 4px;
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    color: #5b21b6;
+}
+
+/* 容器内的一句说明（用户「添加文字，弱势切抱团」）：把「题材退潮 ⇄ 这只还能买」的矛盾一次讲清，
+   ⛔ 与行内说明不重复：这里讲【为什么这一块存在】，行内说明讲【这一只为什么是它】。 */
+.tvrb-weak-huddle-only-note {
+    margin-bottom: 5px;
+    font-size: 10px;
+    line-height: 1.6;
+    color: #6d28d9;
+}
+
+/* 动作标签【弱势切抱团】（tone = 'weakhuddle'，由 Logic 层给，CSS 只做视觉映射 §21） */
+.tvrb-action.tvrb-action-weakhuddle {
+    background: #6d28d9;
+    color: #f5f3ff;
+    letter-spacing: 0.3px;
+    outline: 1px solid rgba(245, 243, 255, 0.85);
+    outline-offset: -2px;
+}
+
+/* ★★ [CATCH-UP 2026-10-27 用户口径] 第三十一条【补涨题材】容器 ——
+   前提与另外五段一样：⛔ 必须渲染在 .tvrb-buy-list.tvrb-ebb（父级 grayscale + opacity）【之外】，
+   CSS 的 filter 不能被后代撤销，放进去等于把今天要买的这只也灰掉。
+   ⚠️ 配色刻意用【深橙】而不是紫罗兰（第三十条）/ 琥珀金（退潮替补·分歧买点·新龙）/ 青蓝（十日候补）：
+      「低位补涨」是第六条例外买点，六种颜色必须能一眼分开；⛔ 也别用红（同页常规【竞价买】是红）。
+   ⚠️ 左边框比紫罗兰那条细一档（3px）：本条强度低于第三十条【弱势切抱团】（市场龙头 > 低位补涨），
+      视觉权重上不能反超。 */
+.tvrb-catchup-only-buy {
+    margin: 2px 0 8px;
+    padding: 7px 9px 8px;
+    background: #fff7ed;
+    border: 2px solid #c2410c;
+    border-left-width: 3px;
+    border-radius: 10px;
+}
+
+.tvrb-catchup-only-label {
+    margin-bottom: 4px;
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    color: #9a3412;
+}
+
+/* 容器内的一句说明：把「题材退潮 ⇄ 这几只还能买」的矛盾一次讲清（用户「更新下规则和说明」），
+   ⛔ 与行内说明不重复：这里讲【为什么这一块存在 + 为什么只选连板票】，行内说明讲【这一只为什么是它】。 */
+.tvrb-catchup-only-note {
+    margin-bottom: 5px;
+    font-size: 10px;
+    line-height: 1.6;
+    color: #c2410c;
+}
+
+/* 动作标签【补涨题材】（tone = 'catchup'，由 Logic 层给，CSS 只做视觉映射 §21） */
+.tvrb-action.tvrb-action-catchup {
+    background: #c2410c;
+    color: #fff7ed;
+    letter-spacing: 0.3px;
+    outline: 1px solid rgba(255, 247, 237, 0.85);
+    outline-offset: -2px;
+}
+
+/* 买点侧：仓位（和/或持有标签）已经在行里，动作徽标紧跟其后，不再抢 margin-left:auto */
+.tvrb-position + .tvrb-action {
+    margin-left: 0;
+}
+
+.tvrb-action + .tvrb-hold {
+    margin-left: 0;
+}
+
+/* ---- [ROW-NOTE] 逐行「为什么这么买卖」的说明文字 ----
+   买点 / 卖点两处共用此一条：写出占比数值、龙头 / 其余门槛来源、以及作为辅助的竞价涨幅与量比方向。
+   整行独占（flex-basis:100%）⇒ 在 .tvrb-row 里换行、与行首左对齐（26px = 序号宽 + gap）。
+   浅灰底 + 左边一条细竖线：属于「解释」层级，不能盖过上面的数据徽标。
+   ★ [2026-10-22 用户口径更新] 简洁模式（.tvrb-compact）【隐藏】这条 —— 用户原话「我希望简洁版
+      不要出现股票下面的说明文字（就是根据规则几判定……），要放到原版」。
+      （推翻旧拍板「与决策看板 .dcb-row-note 同口径不隐藏」—— 判据在原版全量可核对，§10 仍满足。） */
+.tvrb-row-note {
+    flex-basis: 100%;
+    margin: 1px 0 3px 26px;
+    padding: 3px 6px;
+    font-size: 10.5px;
+    line-height: 1.5;
+    color: #475569;
+    background: #f8fafc;
+    border-left: 2px solid #cbd5e1;
+    border-radius: 0 6px 6px 0;
+    box-sizing: border-box;
+    word-break: break-word;
+}
+
+/* ---- [SELL-OPEN] 卖出节奏提示（按今日竞价高低开细分）----
+   tone 由 Logic 层给（danger / watch / plan / hold / surge），CSS 只做视觉映射，⛔ 不判断档位（§21）。
+   提示整行独占（flex-basis:100%），所以在 .tvrb-row 里换行显示、左对齐与行首齐平。 */
+.tvrb-sell-hint {
+    flex-basis: 100%;
+    display: flex;
+    align-items: baseline;
+    gap: 4px;
+    margin: 1px 0 3px 26px;
+    padding: 3px 6px;
+    font-size: 10.5px;
+    line-height: 1.5;
+    border-radius: 6px;
+    box-sizing: border-box;
+}
+
+.tvrb-sell-hint-text {
+    word-break: break-word;
+}
+
+/* 小低开 → 开盘立刻出：用最强告警色（与「❗危」徽标同色系） */
+.tvrb-sell-hint.tvrb-tone-danger {
+    color: #b91c1c;
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+}
+
+/* 深低开 → 盯盘等反弹：琥珀色（与买点侧的「提示」同色系，是提醒不是告警） */
+.tvrb-sell-hint.tvrb-tone-watch {
+    color: #92400e;
+    background: #fffbeb;
+    border: 1px solid #fde68a;
+}
+
+/* 小幅高开 → 看分时定：蓝色（待观察，不是必须动作） */
+.tvrb-sell-hint.tvrb-tone-plan {
+    color: #1d4ed8;
+    background: #eff6ff;
+    border: 1px solid #bfdbfe;
+}
+
+/* 小幅高开 + 竞价量比【没走弱】（基本平 / 增强）→ 尾盘卖（看好）：
+   青绿色 —— 与 danger 红 / watch 琥珀 / plan 蓝 都区分开，表达「不用盯盘、拿住就行」。
+   ⚠️ 这一档保留决策看板的原色：它是【档位语义色】而不是【看板主色】，
+      跟着改成粉色会让两个看板的「档位 → 颜色」对不上（用户要的是「标签逻辑基本一样」）。 */
+.tvrb-sell-hint.tvrb-tone-hold {
+    color: #0f766e;
+    background: #f0fdfa;
+    border: 1px solid #99f6e4;
+}
+
+/* 深低开 + 竞价量比【暴增】（≥ 5 倍）→ 【冲高就卖】：
+   紫色（比「盯盘」琥珀更乐观，比「立刻出」红不着急）。 */
+.tvrb-sell-hint.tvrb-tone-surge {
+    color: #6d28d9;
+    background: #f5f3ff;
+    border: 1px solid #ddd6fe;
+}
+
+/* 「❗危」感叹号警示徽标：只在 danger 档有徽标，另两档的「盯 / 观」是中性标注 */
+.tvrb-sell-badge {
+    flex-shrink: 0;
+    padding: 0 4px;
+    font-size: 9.5px;
+    line-height: 14px;
+    font-weight: 700;
+    color: #fff;
+    background: #dc2626;
+    border-radius: 3px;
+    white-space: nowrap;
+}
+
+.tvrb-sell-hint.tvrb-tone-watch .tvrb-sell-badge {
+    background: #d97706;
+}
+
+.tvrb-sell-hint.tvrb-tone-plan .tvrb-sell-badge {
+    background: #2563eb;
+}
+
+.tvrb-sell-hint.tvrb-tone-hold .tvrb-sell-badge {
+    background: #0d9488;
+}
+
+.tvrb-sell-hint.tvrb-tone-surge .tvrb-sell-badge {
+    background: #7c3aed;
+}
+
+/* 行尾时点跟着档位变色：绿（原规则）→ 红（立刻出）/ 琥珀（盯盘）/ 蓝（看分时）/ 青绿（尾盘卖·看好） */
+.tvrb-sell-at.tvrb-tone-danger {
+    color: #dc2626;
+}
+
+.tvrb-sell-at.tvrb-tone-watch {
+    color: #b45309;
+}
+
+.tvrb-sell-at.tvrb-tone-plan {
+    color: #1d4ed8;
+}
+
+.tvrb-sell-at.tvrb-tone-hold {
+    color: #0f766e;
+}
+
+.tvrb-sell-at.tvrb-tone-surge {
+    color: #6d28d9;
+}
+
+/* ---- 分笔明细面板（复用分笔买卖看板的 TbbPenPanel）----
+   ⛔ 内层 .tbb-panel 自己已经带 `margin: 1px 0 6px 26px`（与股票名左对齐）⇒
+      本层【只做容器】，⛔ 不要再加 margin / padding / 底色，否则会双份缩进 + 双层底。
+   .tvrb-pen-empty = 还没抓到 / 没数据时的占位（§10 缺失必须如实可见，⛔ 不留一片空白），
+      视觉做成与 .tbb-panel 同一个盒子（同样的边距 / 圆角 / 底色），两种状态切换时不会跳。 */
+.tvrb-pen-panel {
+    display: block;
+}
+
+.tvrb-pen-empty {
+    margin: 1px 0 6px 26px;
+    padding: 6px 8px;
+    font-size: 11px;
+    color: #94a3b8;
+    background: #f9fafb;
+    border: 1px solid #eef2f7;
+    border-radius: 6px;
+    box-sizing: border-box;
+}
+
+/* ---- 规则面板（灰色小问号）---- */
+.tvrb-rules {
+    /* ⛔ 刻意【不设 position:relative】—— 面板要以 .tvrb-header 为定位基准铺满整条头部 */
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    margin-left: 16px;
+}
+
+.tvrb-rules-q {
+    width: 16px;
+    height: 16px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    color: #ffffff;
+    background: #94a3b8;
+    border-radius: 50%;
+    cursor: pointer;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.tvrb-rules-q:hover {
+    background: #64748b;
+}
+
+/* 面板铺满【整条头部】的左右内边距之间（left/right 都给值 + width:auto ⇒ 窄屏也不会被裁掉右边） */
+.tvrb-rules-panel {
+    position: absolute;
+    top: calc(100% - 2px);
+    left: 10px;
+    right: 10px;
+    z-index: 30;
+    width: auto;
+    max-width: none;
+    max-height: 62vh;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 0 10px 8px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.12);
+}
+
+.tvrb-rules-line {
+    font-size: 11px;
+    line-height: 1.7;
+    color: #475569;
+    white-space: normal;
+    word-break: break-word;
+}
+
+/* 面板顶部工具条（粘住不滚走）+ 一键复制全部规则按钮 */
+.tvrb-rules-panel .tvrb-rules-bar {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 0 -10px 4px;
+    padding: 7px 10px 6px;
+    background: #f8fafc;
+    border-bottom: 1px solid #e2e8f0;
+    /* ⛔ 工具条自己「不可选」：面板挂着 .tvrb-selectable，那条白名单写的是 `.tvrb-selectable *`，
+       会把面板内所有子节点一起放开选区 ⇒ 必须靠 .tvrb-rules-panel 前缀提权压住按钮文字。 */
+    -webkit-user-select: none;
+    -moz-user-select: none;
+    -ms-user-select: none;
+    user-select: none;
+}
+
+.tvrb-rules-panel .tvrb-rules-bar-title {
+    font-size: 11px;
+    font-weight: 600;
+    color: #64748b;
+    letter-spacing: 0.5px;
+}
+
+.tvrb-rules-panel .tvrb-rules-copy {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 9px;
+    font-size: 11px;
+    line-height: 1.6;
+    color: #be185d;   /* 取头部渐变的主色（粉），与本看板同色系 */
+    background: #ffffff;
+    border: 1px solid #fbcfe8;
+    border-radius: 6px;
+    cursor: pointer;
+    white-space: nowrap;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.tvrb-rules-panel .tvrb-rules-copy:hover {
+    background: #fdf2f8;
+    border-color: #f9a8d4;
+}
+
+.tvrb-rules-panel .tvrb-rules-copy:active {
+    background: #fce7f3;
+    color: #9d174d;
+}
+
+/* ---- 长按选中复制白名单（与决策看板 .dcb-selectable 同一口径）----
+   base.css 有全局 `* { user-select:none }` ⇒ 这里做白名单放行；
+   JS 侧同一个选择器在 useAppBootstrap#_isCopyableTarget 里放行 contextmenu / selectstart。
+   ⛔ 只放行「文字选区」这一件事，不碰任何点击 / 长按手势。 */
+.tvrb-selectable,
+.tvrb-selectable * {
+    -webkit-user-select: text;
+    -moz-user-select: text;
+    -ms-user-select: text;
+    user-select: text;
+    -webkit-touch-callout: default;
+}
+
+/* ---- [COMPACT] 简洁模式：隐藏解释性文字与提示板，只留【题材行 + 股票行 + 行内标签 + 分笔图】----
+   ★ [2026-10-22 用户口径] 行内说明（.tvrb-row-note，即每只股票下面的「根据规则几判定……」）
+     【隐藏】—— 用户原话「我希望简洁版不要出现股票下面的说明文字（就是根据规则几判定……），
+     要放到原版……其它保留（包括分笔图等）」。原版（不点简洁）全量显示不变。
+   ★ [2026-10-22 用户口径追加] 红/黄【提示板】也只进原版 —— 用户原话「买点侧和卖点侧那个红色
+     或者黄色提示板也放在原版（比如分歧提示，退潮提示语等）」：
+     · .tvrb-ebb-node-note（买点侧退潮节点说明横幅）
+     · .tvrb-diverge-mantra（分歧板口诀条）
+     · .tvrb-ebb-banner（卖点侧退潮判定横幅）
+     · .tvrb-cash-alert（空仓大字标语 —— ★ 推翻旧拍板「刻意保留」：本轮口径是所有提示板只进原版；
+       简洁模式下决策警示仍由行级【退潮不买】/【分歧日不买】标签承载，不丢决策信息）
+   ⛔ .tvrb-note-empty（「这一块为什么没有股票」）【不隐藏】—— 全隐藏会剩一行光秃秃的题材名，
+      反而让人以为「没算出来」（§10）。
+   ⛔ 买点内容块不隐藏：.tvrb-ebb-only-buy / .tvrb-diverge-only-buy / .tvrb-newdragon-only-buy
+      是【当天的买点票】，不是提示板（用户「其它不变」）。
+   ⛔ 分笔面板（.tvrb-pen-panel）也不隐藏 —— 那是用户主动点开的量化数据（用户「其它保留」）。
+   ⛔ 用 CSS 隐藏而不是模板 v-if：模板分支越少越稳。 */
+.tvrb-board.tvrb-compact .tvrb-reason-line,
+.tvrb-board.tvrb-compact .tvrb-sell-hint,
+.tvrb-board.tvrb-compact .tvrb-rules,
+.tvrb-board.tvrb-compact .tvrb-row-note,
+.tvrb-board.tvrb-compact .tvrb-ebb-node-note,
+.tvrb-board.tvrb-compact .tvrb-diverge-mantra,
+.tvrb-board.tvrb-compact .tvrb-ebb-banner,
+.tvrb-board.tvrb-compact .tvrb-cash-alert,
+/* ★★ [ABN-DEV 2026-11-14 用户口径] 官方偏离值面板 = 【解释性事实】，不进简洁版。
+   用户原话：「还有把这个提示板放到题材量比原版中，简洁版默认没有，不显示」。
+   ⇒ 与上面 .tvrb-cash-alert / .tvrb-block-note 同一处理：只在这里隐藏，模板不加 v-if 分支
+     （⛔ 不留两套渲染路径）。买点行上的单枚偏离值徽标【不隐藏】—— 那是行内标签，属于「简洁版保留」的那类。 */
+.tvrb-board.tvrb-compact .tvrb-dev-board,
+.tvrb-board.tvrb-compact .tvrb-block-note:not(.tvrb-note-empty) {
+    display: none;
+}
+
+/* ---- ★★ [TVRB-DATA-GATE 2026-11-04 用户口径 · 第七轮] 数据缺失 ⇒ 不能选股的提示板 ----
+   语义分工（⛔ 别和占位混）：
+     · 占位（.tvrb-diverge-pending / .tvrb-buysettle-pending）= 虚线 + 灰蓝/靛蓝 =「在算，等结论」；
+     · 本板 = **实线 + 深红** =「这就是结论：今天不能选股」。
+   用虚线会让人以为「再等等就有票」，那正好与它要表达的意思相反。
+   ⛔ 不在 .tvrb-compact 的隐藏清单里 —— 这条提示任何模式下都必须看见（用户「看到就不开仓」）。 */
+.tvrb-datagate {
+    margin: 2px 0 8px;
+    padding: 11px 11px 9px;
+    background: #fef2f2;
+    border: 2px solid #dc2626;
+    border-radius: 10px;
+    text-align: left;
+}
+
+.tvrb-datagate-head {
+    font-size: 16px;
+    font-weight: 900;
+    letter-spacing: 0.5px;
+    color: #991b1b;
+    text-align: center;
+}
+
+/* 副标题：一句话说清「为什么宁可不选」+ 点明「下面没有票」 */
+.tvrb-datagate-sub {
+    margin-top: 6px;
+    font-size: 12px;
+    line-height: 1.55;
+    color: #7f1d1d;
+    text-align: center;
+}
+
+.tvrb-datagate-strong {
+    font-weight: 900;
+    color: #991b1b;
+}
+
+/* 每条缺项：白底小卡 ⇒ 与红色外框分层，逐条读不糊成一片 */
+.tvrb-datagate-item {
+    margin-top: 7px;
+    padding: 8px 9px;
+    background: #ffffff;
+    border: 1px solid #fecaca;
+    border-radius: 8px;
+}
+
+.tvrb-datagate-item-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.tvrb-datagate-idx {
+    flex: none;
+    width: 17px;
+    height: 17px;
+    line-height: 17px;
+    text-align: center;
+    border-radius: 50%;
+    background: #dc2626;
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 800;
+}
+
+.tvrb-datagate-label {
+    font-size: 13px;
+    font-weight: 900;
+    color: #991b1b;
+}
+
+/* 现状（几只里有几只 / 百分比）：等宽数字，方便和早盘竞价那几列对账 */
+.tvrb-datagate-stat {
+    font-size: 11.5px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: #b91c1c;
+    background: #fee2e2;
+    border-radius: 5px;
+    padding: 1px 6px;
+}
+
+.tvrb-datagate-why {
+    margin-top: 5px;
+    font-size: 11.5px;
+    line-height: 1.6;
+    color: #7f1d1d;
+}
+
+.tvrb-datagate-fix {
+    margin-top: 3px;
+    font-size: 11.5px;
+    line-height: 1.6;
+    color: #475569;
+}
+
+.tvrb-datagate-k {
+    font-weight: 800;
+    color: #334155;
+}
+
+/* 底部总述：把「缺数据为什么一定是错票」讲成口径，而不是一句道歉 */
+.tvrb-datagate-detail {
+    margin-top: 8px;
+    padding-top: 7px;
+    border-top: 1px dashed #fca5a5;
+    font-size: 11px;
+    line-height: 1.6;
+    color: #7f1d1d;
+}
