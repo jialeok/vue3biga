@@ -279,7 +279,12 @@ describe('静态锁 — 接线不许被改回去', () => {
     // ★ [PREV-REVERSAL-OVERLAY 2026-12-09 用户验收报障] 出口又多了一层第四十五条叠加
     //   （历史日读的是旧规则版本定稿的存档 ⇒ 规则层算得再对也上不了屏）。
     //   锁的本意不变：⛔ 绝不能把存档 plan 原样返回上屏 —— 现在出口是「总约束 → 第四十五条」两层之后的结果。
-    expect(body).toMatch(/return applyPrevReversalOverlay\(_abnPlan,/);
+    expect(body).toMatch(/const _prvPlan = applyPrevReversalOverlay\(_abnPlan,/);
+    // ★ [SINGLE-LIMITDOWN-OVERLAY 2026-12-10 用户口径] 出口再加一层第四十六条叠加（历史日同样要灰化 + 标签）。
+    //   锁的本意不变：⛔ 绝不能把存档 plan 原样返回上屏。
+    expect(body).toMatch(/const _ldPlan = applySingleLimitDownOverlay\(_prvPlan,/);
+    // ★ [NEWDRAGON-HOLD-OVERLAY 2026-12-10 用户口径] 最后一层：第三十七条历史存档标签改写（只持有 · 冲高就出）。
+    expect(body).toMatch(/return applyNewDragonLifeOverlay\(_ldPlan\)/);
     expect(body).not.toContain('return snap.plan;');
     expect(body).not.toContain('return pub.plan;');
     // 第二层必须在第一层之上叠加，⛔ 不许各自独立从 data.plan 起算

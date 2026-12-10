@@ -126,6 +126,9 @@ export function annotateAuctionYizi(out) {
   collectBuyBlocks(out).forEach(function(blk) {
     (blk.picks || []).forEach(function(p) {
       if (!p) return;
+      // ★★ [NEWDRAGON-HOLD-ONLY 2026-12-10 用户口径] 第三十七条是【只持有 · 冲高就出】的行，
+      //   ⛔ 绝不能挂「竞价一字涨停 · 等下杀买」这种【买入】提示（4-15 华远控股就是竞价涨停的持有票）。
+      if (p.holdOnly === true) { p.auctionYiziTag = ''; return; }
       // ★ [AUCTION-YIZI-WAIT] 行上显式点名「等下杀买」⇒ 用那一份文案（只有第二十八条新题材那只走这条）
       const waitTag = String(p.waitBuyTag || '').trim();
       p.auctionYiziTag = isAuctionYiziPick(p) ? (waitTag || AUCTION_YIZI_TAG) : '';

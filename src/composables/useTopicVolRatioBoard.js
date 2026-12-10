@@ -297,6 +297,10 @@ import { applyAbnormalOverlay, isAbnormalAllGray, buildAbnormalFactFromMaps } fr
 //   按「定稿不重算」的红线直接读存档 ⇒ 规则层再正确也上不了屏。
 //   ⇒ 与第三十四条同一手法：上屏前按当日真实逐日数据再叠一遍（⛔ 不改存档、⛔ 不重选股）。
 import { applyPrevReversalOverlay } from '../logic/topicvolratio/prev-reversal-overlay.js';
+// ★★ [SINGLE-LIMITDOWN-OVERLAY 2026-12-10 用户口径] 第四十六条：历史日期显示层叠加（与 45 同款）
+import { applySingleLimitDownOverlay } from '../logic/topicvolratio/single-limitdown-overlay.js';
+// ★★ [NEWDRAGON-HOLD-OVERLAY 2026-12-10 用户口径] 第三十七条：历史存档上的旧标签统一改写成「只持有 · 冲高就出」
+import { applyNewDragonLifeOverlay } from '../logic/topicvolratio/new-dragon-life.js';
 // ★★ [ABN-DEV 2026-11-14 用户口径] 交易所官方「收盘价格涨跌幅偏离值」（10 日 +100% / 30 日 +200%）：
 //   用户原话「现在我自己计算的 20 日涨幅 100% 股票成异动不是很准确，它要计算和大盘指数的偏值」
 //   「这些在买点侧，也说明下，很重要，特别是竞价时，或者收盘后」。
@@ -3436,7 +3440,7 @@ export function useTopicVolRatioBoard() {
     const _pd = d ? (getPreviousTradingDay(d) || '') : '';
     const _pd2 = _pd ? (getPreviousTradingDay(_pd) || '') : '';
     const _pd3 = _pd2 ? (getPreviousTradingDay(_pd2) || '') : '';
-    return applyPrevReversalOverlay(_abnPlan, {
+    const _prvPlan = applyPrevReversalOverlay(_abnPlan, {
       prevDate: _pd,
       prev2Date: _pd2,
       prev3Date: _pd3,
@@ -3450,6 +3454,25 @@ export function useTopicVolRatioBoard() {
         try { return dd ? getStockHistoryValue(dd, n, 'aucPctChg') : null; } catch (e) { return null; }
       }
     });
+    // ★★ [SINGLE-LIMITDOWN-OVERLAY 2026-12-10 用户口径] 第四十六条与 45 同款显示层叠加：
+    //   历史日读的是定稿存档（rules_sig 早于本条）⇒ 用当日真实逐日数据再叠一遍，
+    //   只做「灰化 + 标签 + 说明」，⛔ 不改写存档、⛔ 不删票、⛔ 不重选股；幂等。
+    const _ldPlan = applySingleLimitDownOverlay(_prvPlan, {
+      prevDate: _pd,
+      prev2Date: _pd2,
+      codeOf: function (n) {
+        try { return getStockCode(n) || ''; } catch (e) { return ''; }
+      },
+      closePctOf: function (dd, n) {
+        try { return getStockHistoryValue(dd, n, 'changePct'); } catch (e) { return null; }
+      },
+      auctionPctOf: function (dd, n) {
+        try { return dd ? getStockHistoryValue(dd, n, 'aucPctChg') : null; } catch (e) { return null; }
+      }
+    });
+    // ★★ [NEWDRAGON-HOLD-OVERLAY 2026-12-10 用户口径] 第三十七条：历史存档里的旧标签 + 一字买入提示
+    //   必须在上屏前统一改写成【只持有 · 冲高就出】（4-15 华远控股就是这种票）。
+    return applyNewDragonLifeOverlay(_ldPlan);
   });
 
   // ════════════════════════════════════════════════════════════════════════════════════════

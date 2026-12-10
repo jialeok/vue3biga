@@ -2,10 +2,10 @@ import { describe, it, expect } from 'vitest';
 import {
   buildNewDragonLifeBlock,
   applyNewDragonLifeSellNote,
+  applyNewDragonLifeOverlay,
   NEW_DRAGON_LIFE_NOTE
 } from './new-dragon-life.js';
 import { NEW_DRAGON_LIFE_TAG, NEW_DRAGON_LIFE_RULE_NO } from './tvrb-constants.js';
-import { AUCTION_YIZI_WAIT_TAG } from './auction-yizi-tag.js';
 import { buildTopicVolRatioPlan } from './topic-vol-ratio-rules.js';
 
 /** 今日题材清单样本（成员行与真实 collectDecisionTopics 同形的最小集） */
@@ -95,7 +95,7 @@ describe('第三十七条【新龙续命】buildNewDragonLifeBlock', function ()
     expect(r.reason).toBe('no-hit');
   });
 
-  it('竞价一字涨停 ⇒ 照常选进，并挂统一「等下杀买」标签（⛔ 无跳过 / 顺延）', function () {
+  it('★ 竞价一字涨停 ⇒ 只持有，⛔ 不再挂「等下杀买」买入标签（2026-12-10 用户口径）', function () {
     const r = buildNewDragonLifeBlock({
       cashAlertShow: true,
       prevBuyNames: ['国芳集团'],
@@ -103,8 +103,13 @@ describe('第三十七条【新龙续命】buildNewDragonLifeBlock', function ()
       list: _list('零售', [{ name: '国芳集团', pct: 9.99, isYizi: true }])
     });
     expect(r.block.picks).toHaveLength(1);
-    expect(r.block.picks[0].waitBuyTag).toBe(AUCTION_YIZI_WAIT_TAG);
-    expect(r.block.picks[0].aucLimitUp).toBe(true);
+    expect(r.block.picks[0].waitBuyTag).toBeUndefined();
+    expect(r.block.picks[0].holdOnly).toBe(true);
+    expect(r.block.picks[0].actionNote).toContain('不是买入信号');
+  });
+
+  it('★ 标签文案 = 冲高就出（不是买点）', function () {
+    expect(NEW_DRAGON_LIFE_TAG).toContain('冲高就出');
   });
 
   it('同日多票 + 昨日名单去重 ⇒ 各占一行（原版分开，票重复不要紧）', function () {
@@ -200,5 +205,37 @@ describe('第三十七条【新龙续命】计划接线（buildTopicVolRatioPlan
     });
     expect(plan.newDragonLife).toBeNull();
     expect(plan.notes.join('')).toContain('新龙续命');
+  });
+});
+
+describe('第三十七条 · 显示层叠加（历史存档 → 只持有 · 冲高就出）', function () {
+  it('4-15 华远控股：旧标签 + 「等下杀买」被改写，说明写清「不是买入信号」', function () {
+    const archive = {
+      newDragonLife: {
+        topic: '新龙续命 · 买点',
+        picks: [{
+          name: '华远控股', code: '600743',
+          buyActionTag: '新龙续命', buyActionTone: 'newlife',
+          auctionYiziTag: '竞价一字涨停 · 等下杀买',
+          actionNote: '【第37条 · 新龙续命】昨日已在买点侧买入……（昨日买点侧 = 竞价买）'
+        }]
+      },
+      buy: {}
+    };
+    const seen = applyNewDragonLifeOverlay(archive);
+    const p = seen.newDragonLife.picks[0];
+    expect(p.buyActionTag).toBe(NEW_DRAGON_LIFE_TAG);
+    expect(p.buyActionTone).toBe('newlifehold');
+    expect(p.auctionYiziTag).toBe('');
+    expect(p.holdOnly).toBe(true);
+    expect(p.actionNote).toContain('不是买入信号');
+    expect(p.actionNote).toContain('（昨日买点侧 = 竞价买）');
+    // 存档原样（⛔ 不改写）
+    expect(archive.newDragonLife.picks[0].buyActionTag).toBe('新龙续命');
+  });
+
+  it('没有第三十七条 ⇒ 原样返回（同一个引用）', function () {
+    const plan = { blocks: [] };
+    expect(applyNewDragonLifeOverlay(plan)).toBe(plan);
   });
 });

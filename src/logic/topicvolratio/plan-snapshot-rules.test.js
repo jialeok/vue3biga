@@ -397,7 +397,8 @@ describe('tvrb · [RULES-BUMP-ALL] 规则升级后历史日也重算', () => {
     // ★★ [PREV-LIMITDOWN 2026-12-08] 新增第四十四条（前两日跌停 + 今天竞价 ≤ −8% ⇒ 不买）⇒ 79 → 80
 // ★★ [PREV-REVERSAL 2026-12-09] 新增第四十五条（前两日跌停 + 水下反包却没封板 ⇒ 抢购高潮、不买 / 走弱卖）⇒ 80 → 81
     // ★★ [PREV-REVERSAL-STACK 2026-12-09] 第四十五条并列叠加 + 显示层叠加 ⇒ 81 → 82
-    expect(TVRB_RULES_VERSION).toBe(82);
+    // ★★ [SINGLE-LIMITDOWN 2026-12-10] 第三十七条语义澄清 + 第四十六条新增 ⇒ 82 → 84
+    expect(TVRB_RULES_VERSION).toBe(84);
   });
 
   // ★★ [ABN-MAINBOARD-GUARD 2026-11-14] 第三十四条「全场十日涨幅最高票」只认主板。
@@ -564,7 +565,8 @@ describe('tvrb · [RULES-BUMP-ALL] 规则升级后历史日也重算', () => {
     // ★★ [PREV-LIMITDOWN 2026-12-08] 新增第四十四条（前两日跌停 + 今天竞价 ≤ −8% ⇒ 不买）⇒ 79 → 80
 // ★★ [PREV-REVERSAL 2026-12-09] 新增第四十五条（前两日跌停 + 水下反包却没封板 ⇒ 抢购高潮、不买 / 走弱卖）⇒ 80 → 81
     // ★★ [PREV-REVERSAL-STACK 2026-12-09] 第四十五条并列叠加 + 显示层叠加 ⇒ 81 → 82
-    expect(TVRB_RULES_VERSION).toBe(82);
+    // ★★ [SINGLE-LIMITDOWN 2026-12-10] 第三十七条语义澄清 + 第四十六条新增 ⇒ 82 → 84
+    expect(TVRB_RULES_VERSION).toBe(84);
     expect(_swCacheNo(readFileSync('public/sw.js', 'utf8'))).toBeGreaterThanOrEqual(67);
   });
 

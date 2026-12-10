@@ -18,7 +18,9 @@ import { _applyPrevEbbSecondNoBuy, _applyLeaderLimitDownNoBuy, _applySecondTopic
   // ★★ [PREV-LIMITDOWN 2026-12-08 用户口径] 第四十四条：前两日收盘跌停过 + 今天竞价 ≤ −8% ⇒ 这一行不买
   _applyPrevLimitDownLowOpenNoBuy,
   // ★★ [PREV-REVERSAL 2026-12-09 用户口径] 第四十五条：前两日跌停 + 水下反包却没封板 ⇒ 抢购高潮、这一行不买
-  _applyPrevReversalNoBuy } from './tvrb-blocks.js';
+  _applyPrevReversalNoBuy,
+  // ★★ [SINGLE-LIMITDOWN 2026-12-10 用户口径] 第四十六条：D-1 几乎跌停 + D 竞价 < −3%（D-2 不是跌停）⇒ 这一行不买
+  _applySingleLimitDownNoBuy } from './tvrb-blocks.js';
 // ★★ [PREV-LIMITDOWN 2026-12-08 用户口径 · 铁律 4] 第四十四条的卖点侧说明（与买点侧同源同措辞）
 import { prevLimitDownLowOpenSellNote } from './prev-limitdown-low-open.js';
 // ★★ [PREV-REVERSAL 2026-12-09 用户口径 · 铁律 4] 第四十五条：判定 + 买卖两侧说明。
@@ -27,7 +29,9 @@ import { prevLimitDownLowOpenSellNote } from './prev-limitdown-low-open.js';
 //   ⇒ `vite build` 直接失败 ⇒ 线上 bundle 根本没更新（03-19 存档仍是 rules_sig=v79 就是铁证）。
 //   ✅ 标签常量一律从 `tvrb-constants.js` 取（与 `_applyPrevReversalNoBuy` 用的是同一枚）。
 import { judgePrevReversalNoLimit, prevReversalSellNote } from './prev-reversal-no-limit.js';
-import { PREV_REVERSAL_SELL_TAG } from './tvrb-constants.js';
+// ★★ [SINGLE-LIMITDOWN 2026-12-10 用户口径 · 铁律 4] 第四十六条：判定 + 卖点侧说明（与买点侧同源）
+import { judgeSingleLimitDownLowOpen, singleLimitDownLowOpenSellNote } from './single-limitdown-low-open.js';
+import { PREV_REVERSAL_SELL_TAG, SINGLE_LD_SELL_TAG } from './tvrb-constants.js';
 // ★★ [PREV-LIMITDOWN 2026-12-08 用户口径] 第四十四条的事实取数：D-1 / D-2 收盘涨幅 + 今日竞价涨幅。
 //   · `getPreviousTradingDay` = 交易日链唯一实现（跳过周末 / 节假日），用 D-1 反推 D-2；
 //   · `getStockHistoryValue` = 逐日行内存缓存（首屏整段拉入）⇒ 同步、0 请求、0 抓取额度；
@@ -2898,6 +2902,25 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
     }
   });
 
+  // ★★ [SINGLE-LIMITDOWN 2026-12-10 用户口径] 第四十六条【单日几乎跌停 + 次日竞价再低开 ⇒ 不买】：
+  //   D-1 收盘 ≤ −9.5%、D-2 > −9.5%（⛔ 排除两连跌）、今天竞价 < −3% ⇒ 这一行灰化不买。
+  //   验证案例：04-09 法尔胜（−9.88 / −3.02）、07-01 兴业科技（−10.00 / −6.48）。
+  //   ⚠️ 排在 44 / 45 之后：已灰的行按【并列叠加】处理（铁律 5），⛔ 不覆盖更具体的原因。
+  //   ⚠️ 必须在卖点段之前：剔出 buyNames 要赶在卖点判「今天又进买点 ⇒ 持有」之前。
+  _applySingleLimitDownNoBuy(out, {
+    prevDate: _pldPrevDate,
+    prev2Date: _pldPrev2Date,
+    codeOf: function (n) {
+      try { return getStockCode(n) || ''; } catch (e) { return ''; }
+    },
+    closePctOf: function (d, n) {
+      try { return getStockHistoryValue(d, n, 'changePct'); } catch (e) { return null; }
+    },
+    auctionPctOf: function (d, n) {
+      try { return d ? getStockHistoryValue(d, n, 'aucPctChg') : null; } catch (e) { return null; }
+    }
+  });
+
   // ★★ [ROUNDABOUT 2026-11-29 用户口径] 第三十九条【绕异动成功（假死回生）】：
   //   前两个交易日（同一窗口）连续两天逼近红线、当天脱离且 9:25 竞价高开 ⇒ 命中股是今天【唯一可买】。
   //   · 只覆盖 `out.blocks`（常规题材块）：其它票灰化 + 标签【绕异动 · 其它不买】、剔出 buyNames；
@@ -3201,6 +3224,46 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
           it.holdTag = '';
           it.actionNote = prevReversalSellNote(judged) + (_oldNote ? ' ' + _oldNote : '');
           it.prevReversalNoLimit = true;
+        });
+      });
+    })();
+
+    // ★★ [SINGLE-LIMITDOWN 2026-12-10 用户口径 · 铁律 4] 第四十六条卖点侧同步：
+    //   买点侧说「单日跌停 + 竞价低开 ⇒ 今天不买」，卖点侧就必须给【卖出】动作、写同一条理由。
+    //   ⚠️ 判据与买点侧同一份（judgeSingleLimitDownLowOpen），⛔ 不另写一套；
+    //      卖点行的票今天不一定在买点侧 ⇒ 这里逐只重新取同一份事实判一次。
+    (function () {
+      if (!_pldPrevDate || !_pldPrev2Date) return;
+      const _numOf = function (v) {
+        if (v === null || v === undefined || v === '') return null;
+        const n = Number(String(v).replace('%', '').replace(/\+/g, '').trim());
+        return isFinite(n) ? n : null;
+      };
+      (out.sell || []).forEach(function (g) {
+        (g && Array.isArray(g.items) ? g.items : []).forEach(function (it) {
+          if (!it || !it.name) return;
+          const nm = String(it.name).trim();
+          let code = String(it.code || '').trim();
+          if (!code) { try { code = String(getStockCode(nm) || '').trim(); } catch (e) { code = ''; } }
+          let auc = null;
+          try { auc = getStockHistoryValue(_pldPrevDate, nm, 'aucPctChg'); } catch (e) { auc = null; }
+          const facts = {
+            name: nm,
+            code: code,
+            aucPct: _numOf(auc),
+            d1Date: _pldPrevDate,
+            d1Pct: (function () { try { return getStockHistoryValue(_pldPrevDate, nm, 'changePct'); } catch (e) { return null; } })(),
+            d2Date: _pldPrev2Date,
+            d2Pct: (function () { try { return getStockHistoryValue(_pldPrev2Date, nm, 'changePct'); } catch (e) { return null; } })()
+          };
+          const judged = judgeSingleLimitDownLowOpen(facts);
+          if (!judged.hit) return;
+          const _oldNote = String(it.actionNote || '').trim();
+          it.sellActionTag = SINGLE_LD_SELL_TAG;
+          it.sellActionTone = 'sell';
+          it.holdTag = '';
+          it.actionNote = singleLimitDownLowOpenSellNote(judged) + (_oldNote ? ' ' + _oldNote : '');
+          it.singleLimitDownNoBuy = true;
         });
       });
     })();

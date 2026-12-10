@@ -299,13 +299,14 @@
               >
                 <div class="tvrb-new-dragon-life-label tvrb-selectable">
                   <span class="tvrb-new-dragon-life-rule">第三十七条</span>
-                  <span class="tvrb-new-dragon-life-title">新龙续命 · 买点</span>
-                  <span class="tvrb-new-dragon-life-sub">昨日买过 · 今日仍是龙一</span>
+                  <span class="tvrb-new-dragon-life-title">新龙续命 · 只持有（冲高就出）</span>
+                  <span class="tvrb-new-dragon-life-sub">昨日买过 · 今天绝不买入 · 冲高就卖</span>
                 </div>
                 <div class="tvrb-new-dragon-life-note tvrb-selectable">
                   今天建议空仓（第一题材平均竞价量比 &lt; 25、整段灰化），
                   但这一只是【昨天买点侧已经买过】、今天【仍然是所在题材龙一】的票 ⇒
-                  龙头还在续命 ⇒ 继续持有（不是今天新开仓）。
+                  龙头还在续命。<b>这一行不是买入信号</b>：今天绝不新开仓，只持有；
+                  竞价或盘中冲高就获利了结 —— 竞价涨停 ≈ +10% 已经到顶【必出】，一般 +5% 左右就可以走。
                   <span class="tvrb-new-dragon-life-caveat">退潮题材不续命；越红线 / 逼近红线（34 / 36）优先。</span>
                 </div>
                 <TvrbBuyBlock

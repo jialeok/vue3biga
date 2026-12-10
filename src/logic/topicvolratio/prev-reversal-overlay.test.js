@@ -228,7 +228,10 @@ describe('第四十五条 · 显示层必须真的接上（静态锁，本轮报
     const i = src.indexOf('const _displayPlanBase = computed(');
     expect(i).toBeGreaterThan(0);
     const seg = src.slice(i, i + 4000);
-    expect(seg).toContain('return applyPrevReversalOverlay(');
+    // ★ [SINGLE-LIMITDOWN-OVERLAY 2026-12-10] 出口变成「总约束 → 45 → 46」三层链：
+    //   45 仍然是上屏链路上的一环（只是从 return 变成中转变量），本锁的意图不变。
+    expect(seg).toContain('applyPrevReversalOverlay(');
+    expect(seg).toMatch(/const _ldPlan = applySingleLimitDownOverlay\(_prvPlan,/);
   });
 });
 

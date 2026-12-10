@@ -381,22 +381,23 @@ export const TOP30_HUDDLE_TITLE =
 // ⚠️ 优先级：三十四（全场空仓）> 三十六（逼近红线）> 二十六（题材次日禁入）> 本条 > 十九（空仓提醒）。
 //   ⇒ 高优先级命中时本条整块让路；本条命中时才轮到「空仓提醒」被续命票顶掉。
 export const NEW_DRAGON_LIFE_RULE_NO = '三十七';
-/** 动作标签（买点行上唯一那枚「买」字辈） */
-export const NEW_DRAGON_LIFE_TAG = '新龙续命';
+/** 动作标签（★★ 2026-12-10 用户口径：这一行【只持有、绝不买入】，标签必须一眼看出是「冲高就出」） */
+export const NEW_DRAGON_LIFE_TAG = '新龙续命 · 冲高就出';
 /** 独立买点块的合成题材头（渲染在灰化容器之外的那一段的标题） */
-export const NEW_DRAGON_LIFE_BLOCK_TOPIC = '新龙续命 · 买点';
+export const NEW_DRAGON_LIFE_BLOCK_TOPIC = '新龙续命 · 只持有（冲高就出）';
 /**
- * 配色档：独立一档【靛蓝 newlife】。
- * ⚠️ 原来先复用第三十条的紫罗兰 weakhuddle，但那条也是「空仓日逆势还能买」，
- *   两条同色后屏幕上分不清是谁出的票 ⇒ 按本看板既有规矩（每条规则一色）单独给一档。
- *   紫罗兰 = 第三十条弱势切抱团；青绿 = 第三十五条；橙 = 第三十一条；靛蓝 = 本条。
+ * 配色档：★ 2026-12-10 改为【琥珀金 newlifehold】（原来是靛蓝 newlife = 买入色）。
+ *   用户原话：「新龙续命那里我本意是，只持有，不会当天买入的。但是UI设计得不明显……
+ *     要让人一眼就可以看出是冲高就出，不是买入标志」。
+ *   ⇒ 复用本看板「冲高卖 / 晚点卖」那一族琥珀色的语义，⛔ 不再使用任何「买」字辈色的靛蓝。
  */
-export const NEW_DRAGON_LIFE_TONE = 'newlife';
+export const NEW_DRAGON_LIFE_TONE = 'newlifehold';
 /** 悬停说明（文案唯一出处；组件只渲染 Logic 给的值，§21） */
 export const NEW_DRAGON_LIFE_TITLE =
-  '第三十七条【新龙续命】：今天命中「建议空仓」提醒（第一题材平均竞价量比 < 25、整段灰化），' +
-  '但这一只是你【昨天买点侧已经买过】的票，今天它【仍然是所在题材的龙一】⇒ 说明它没有跟着退潮，' +
-  '反而是新龙头还在续命，所以今天不空仓、继续持有（不是今天新开仓）。' +
+  '第三十七条【新龙续命 · 冲高就出】：今天命中「建议空仓」提醒（第一题材平均竞价量比 < 25、整段灰化），' +
+  '但这一只是你【昨天买点侧已经买过】的票，今天它【仍然是所在题材的龙一】⇒ 说明它没有跟着退潮。' +
+  '⚠️ 这一行【不是买入信号】：今天绝不新开仓，只把它当【持有 · 获利了结】的提醒 —— ' +
+  '竞价或盘中冲高就走（竞价涨停 ≈ +10% 已经到顶、必出；一般冲到 +5% 左右就可以获利了结）。' +
   '⚠️ 它同时仍会在下面的灰化块里出现一次（那块照旧灰化、不恢复）—— 题材结论与股票结论是两件事。';
 
 /**
@@ -863,8 +864,9 @@ export const R29_TOPIC_GATE_TONE = EBB_NO_BUY_TONE;
 export const ROUNDABOUT_RULE_NO = 39;
 /** 命中股的动作标签（买点档，⛔ 不进 `NO_BUY_ACTION_TAGS`） */
 export const ROUNDABOUT_BUY_TAG = '绕异动成功';
-/** 买点配色档：复用【新龙续命】那一档（⛔ 不新造 CSS） */
-export const ROUNDABOUT_BUY_TONE = NEW_DRAGON_LIFE_TONE;
+/** 买点配色档：沿用原【靛蓝 newlife】那一档（★ 2026-12-10 起 37 条改用 newlifehold；
+ *  这里必须写死 'newlife'，⛔ 不能再引用 NEW_DRAGON_LIFE_TONE —— 否则绕异动会跟着变成「持有色」） */
+export const ROUNDABOUT_BUY_TONE = 'newlife';
 /** 独立买点块的标题（渲染在灰化容器之外） */
 export const ROUNDABOUT_BLOCK_TOPIC = '绕异动成功 · 买点';
 /** 常规题材块里被本条灰化的行标签（不买档，必须并入 `NO_BUY_ACTION_TAGS`） */
@@ -897,8 +899,8 @@ export const NEW_CYCLE_PREV_BELOW = 100;
 export const NEW_CYCLE_TODAY_MIN = 100;
 /** 命中股的动作标签（买点档，⛔ 不进 `NO_BUY_ACTION_TAGS`） */
 export const NEW_CYCLE_BUY_TAG = '首日破百 · 新周期买';
-/** 买点配色档：复用【新龙续命】那一档（⛔ 不新造 CSS） */
-export const NEW_CYCLE_BUY_TONE = NEW_DRAGON_LIFE_TONE;
+/** 买点配色档：沿用原【靛蓝 newlife】那一档（★ 同 ROUNDABOUT_BUY_TONE：写死，⛔ 不跟随 37 条） */
+export const NEW_CYCLE_BUY_TONE = 'newlife';
 /** 独立买点块的标题（渲染在灰化容器之外） */
 export const NEW_CYCLE_BLOCK_TOPIC = '首日破百 · 新周期（第四十条）';
 /** 其它买点行被本条灰化时的标签（不买档，必须并入 `NO_BUY_ACTION_TAGS`） */
@@ -980,7 +982,7 @@ export const NEW_CYCLE_CONTINUE_RULE_NO = 42;
 export const NEW_CYCLE_WINDOW_RULE_NO = 43;
 /** 新周期延续选中的票（总龙 / 连板最高） */
 export const NEW_CYCLE_CONTINUE_BUY_TAG = '新周期延续 · 买';
-export const NEW_CYCLE_CONTINUE_BUY_TONE = NEW_DRAGON_LIFE_TONE;
+export const NEW_CYCLE_CONTINUE_BUY_TONE = 'newlife';
 /** 命中日其它旧买点被灰化的标签（不买档，必须并入 `NO_BUY_ACTION_TAGS`） */
 export const NEW_CYCLE_CONTINUE_GRAY_TAG = '新周期延续 · 其它不买';
 export const NEW_CYCLE_CONTINUE_GRAY_TONE = EBB_NO_BUY_TONE;
@@ -1156,6 +1158,24 @@ export const PREV_REVERSAL_NO_BUY_TONE = EBB_NO_BUY_TONE;
 export const PREV_REVERSAL_SELL_TAG = '抢购高潮 · 走弱卖';
 
 // ══════════════════════════════════════════════════════════════════════════════════════
+// ★★ [SINGLE-LIMITDOWN 2026-12-10 用户口径] 第四十六条【单日几乎跌停 + 次日竞价再低开 ⇒ 不买】
+//
+// 用户口径（逐字）：「情况 1：D-1 ≤ -9.5%（几乎跌停或跌停），并且 D 竞价 < -3%，
+//   这个还要添加一个条件，D-2 不能是小于 -9.5% 或者跌停，因为相当于是 D 前面有两个跌停板了，
+//   我只想找一个小于等于 -9.5% 的」。
+//   ⇒ ① D-1 收盘 ≤ −9.5%（几乎跌停/跌停）；② D-2 收盘 > −9.5%（⛔ 排除两连跌）；
+//     ③ D 日 9:25 竞价涨幅 < −3%。三条同时成立 ⇒ 买点侧【灰化不买】、卖点侧【走弱卖】。
+//   验证案例：2026-04-09 法尔胜（D-1 −9.88 / 竞价 −3.02，两日 −10.51）、
+//             2026-07-01 兴业科技（D-1 −10.00 / 竞价 −6.48，两日 +0.02）。
+// ⚠️ 阈值本体在 `single-limitdown-low-open.js`（§6 一份实现，⛔ 不在这里写第二遍）。
+/** 买点侧命中行的动作标签（「不买」档：必须并入 `NO_BUY_ACTION_TAGS`，否则计数会虚高） */
+export const SINGLE_LD_NO_BUY_TAG = '单日跌停 · 次日竞价低开不买';
+/** 买点侧配色档：与【退潮不买 / 异动不买 / 逼近红线不买】同一档 */
+export const SINGLE_LD_NO_BUY_TONE = EBB_NO_BUY_TONE;
+/** 卖点侧命中行的动作标签（铁律 4：买点侧不买 ⇒ 卖点侧必须给「走」的动作） */
+export const SINGLE_LD_SELL_TAG = '单日跌停 · 走弱卖';
+
+// ══════════════════════════════════════════════════════════════════════════════════════
 // ★★ [BUYABLE-COUNT 2026-11-19 用户口径] 「今天不能下单」的行尾标签总表（§6 唯一清单）
 //
 // 用户原话：「可以改下计数那里」。
@@ -1211,5 +1231,7 @@ export const NO_BUY_ACTION_TAGS = [
     // ★ [PREV-LIMITDOWN 2026-12-08 用户口径] 第四十四条：前两日收盘跌停过 + 今天竞价 ≤ −8% ⇒ 不买
     PREV_LIMITDOWN_LOW_OPEN_NO_BUY_TAG,
     // ★ [PREV-REVERSAL 2026-12-09 用户口径] 第四十五条：前两日收盘跌停过 + 水下反包却没封板 ⇒ 抢购高潮、不买
-    PREV_REVERSAL_NO_BUY_TAG
+    PREV_REVERSAL_NO_BUY_TAG,
+    // ★ [SINGLE-LIMITDOWN 2026-12-10 用户口径] 第四十六条：D-1 几乎跌停 + D 竞价 < −3%（且 D-2 不是跌停）⇒ 不买
+    SINGLE_LD_NO_BUY_TAG
 ];

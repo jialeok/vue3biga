@@ -31,12 +31,18 @@ import {
 } from './tvrb-constants.js';
 import { _sameTopicLoose, _num } from './tvrb-utils.js';
 import { formatRangePct, HOLD_TAG } from '../decision/decision-rules.js';
-import { AUCTION_YIZI_WAIT_TAG } from './auction-yizi-tag.js';
 
-/** 买点侧行内说明（唯一文案来源，买 / 卖两侧共用同一件事） */
+/**
+ * 买点侧行内说明（唯一文案来源，买 / 卖两侧共用同一件事）。
+ *
+ * ★ 2026-12-10 用户口径（逐字）：「新龙续命那里我本意是，**只持有，不会当天买入的**……
+ *   像竞价是 10% 已经到顶了，肯定要出的，一般 5% 就可以了」⇒
+ *   这一行【不是买入信号】，是【持有 · 获利了结】提示：今天绝不新买，冲高就走。
+ */
 export const NEW_DRAGON_LIFE_NOTE =
-  '昨日已在买点侧买入、今天它【仍然是所在题材的龙一】⇒ 说明它没有跟着退潮，龙头还在续命' +
-  ' ⇒ 今天继续持有（不是今天新开仓）。';
+  '昨日已在买点侧买入、今天它【仍然是所在题材的龙一】⇒ 龙头还在续命。' +
+  '⚠️ 这一行【不是买入信号】：今天【绝不新开仓】，只持有；' +
+  '竞价或盘中冲高就获利了结 —— 竞价涨停 ≈ +10% 已经到顶【必出】，一般冲到 +5% 左右就可以走。';
 
 /**
  * 在今日题材清单里反查一只票的成员行 + 所在题材名。
@@ -142,11 +148,16 @@ export function buildNewDragonLifeBlock(opts) {
       position: '',
       buyActionTag: NEW_DRAGON_LIFE_TAG,
       buyActionTone: NEW_DRAGON_LIFE_TONE,
+      // ★★ [NEWDRAGON-HOLD-ONLY 2026-12-10 用户口径] 只持有、绝不买入：
+      //   `holdOnly` 让「竞价一字涨停 · 等下杀买」那枚【买入】标签不再挂到这一行
+      //   （annotateAuctionYizi 读到 true 直接跳过）—— 4-15 华远控股就是竞价涨停的持有票，
+      //   屏幕上不该出现「等下杀买」这种买入提示。
+      holdOnly: true,
       actionNote: '【第' + NEW_DRAGON_LIFE_RULE_NO + '条 · ' + NEW_DRAGON_LIFE_TAG + '】' + NEW_DRAGON_LIFE_NOTE +
         (pText ? ('（昨日买点侧 = ' + pText + '）') : '')
     };
-    // 竞价一字涨停：照常选进，挂统一标签（与全通道口径一致，⛔ 无跳过 / 顺延）
-    if (m && m.isYizi) p.waitBuyTag = AUCTION_YIZI_WAIT_TAG;
+    // ⛔ 这里【不再】挂 `waitBuyTag`（旧实现会挂「竞价一字涨停 · 等下杀买」）：
+    //   那是买入提示，与「只持有、冲高就出」正面矛盾（2026-12-10 用户报障）。
     picked.push(p);
   });
 
@@ -183,6 +194,40 @@ export function buildNewDragonLifeBlock(opts) {
 }
 
 /**
+ * ★★ [NEWDRAGON-HOLD 2026-12-10 用户口径] 第三十七条的【显示层叠加】：
+ *   历史日读的是定稿存档（当时的标签还是【新龙续命】+ 竞价一字时挂着【竞价一字涨停 · 等下杀买】），
+ *   用户打开 4-15 华远控股看到的仍是旧 UI ⇒ 必须在上屏前把这一块的行【统一改写】成
+ *   「只持有 · 冲高就出」：换标签 / 换配色 / 清掉一字买入提示 / 重写说明。
+ *   ⛔ 不改存档、⛔ 不改选股（只改这一块展示的票行文案）、⛔ 不动别的块。
+ */
+export function applyNewDragonLifeOverlay(plan) {
+  if (!plan || typeof plan !== 'object') return plan;
+  const src = plan.newDragonLife || (plan.buy && plan.buy.newDragonLife);
+  if (!src || !Array.isArray(src.picks) || src.picks.length === 0) return plan;
+  const picks = src.picks.map(function (p) {
+    if (!p || typeof p !== 'object') return p;
+    const oldNote = String(p.actionNote || '');
+    const tail = /（昨日买点侧 = .*?）/.exec(oldNote);
+    const np = Object.assign({}, p);
+    np.buyActionTag = NEW_DRAGON_LIFE_TAG;
+    np.buyActionTone = NEW_DRAGON_LIFE_TONE;
+    np.holdOnly = true;
+    np.auctionYiziTag = '';          // ⛔ 清掉「竞价一字涨停 · 等下杀买」这种买入提示（4-15 华远控股）
+    np.waitBuyTag = '';
+    np.actionNote = '【第' + NEW_DRAGON_LIFE_RULE_NO + '条 · ' + NEW_DRAGON_LIFE_TAG + '】' +
+      NEW_DRAGON_LIFE_NOTE + (tail ? tail[0] : '');
+    return np;
+  });
+  const nb = Object.assign({}, src, { picks: picks, topic: NEW_DRAGON_LIFE_BLOCK_TOPIC });
+  const out = Object.assign({}, plan, { newDragonLife: nb });
+  if (plan.buy && typeof plan.buy === 'object') {
+    out.buy = Object.assign({}, plan.buy);
+    if (plan.buy.newDragonLife === src) out.buy.newDragonLife = nb;
+  }
+  return out;
+}
+
+/**
  * 卖点侧说明同步（铁律 4）：续命那几只票在卖点侧要继续标【持有】，并写明为什么。
  *
  * ⛔ 只改【说明 / 持有标签】，⛔ 不动分组、不改客观数据、不删行；
@@ -206,7 +251,8 @@ export function applyNewDragonLifeSellNote(out) {
       //   那一行的动作是「今天必须出掉」，与「续命持有」正面矛盾（优先级 36 > 37）。
       if (it.devRuleStage) return;
       const lead = '【第' + NEW_DRAGON_LIFE_RULE_NO + '条 · ' + NEW_DRAGON_LIFE_TAG + '】' + NEW_DRAGON_LIFE_NOTE +
-        '卖点侧动作 = 【' + HOLD_TAG + '】（昨日已买过，今天仍在买点里 ⇒ 不是今天新开仓，也不必今天卖出）。';
+        '卖点侧动作 = 【' + HOLD_TAG + '】但【冲高就出】：昨天已经买过、今天仍在买点里 ⇒ 不是今天新开仓；' +
+        '竞价涨停（≈ +10%）必出，一般 +5% 左右就可以获利了结。';
       it.actionNote = String(it.actionNote || '').trim()
         ? (lead + ' ' + String(it.actionNote))
         : lead;

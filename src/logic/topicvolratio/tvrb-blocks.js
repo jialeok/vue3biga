@@ -27,7 +27,9 @@ FAKE_BREACH_GRAY_TAG, FAKE_BREACH_GRAY_TONE,
 // ★ [PREV-LIMITDOWN 2026-12-08 用户口径] 第四十四条「前两日跌停 + 今天竞价 ≤ −8%」的不买标签
 PREV_LIMITDOWN_LOW_OPEN_NO_BUY_TAG, PREV_LIMITDOWN_LOW_OPEN_TONE,
 // ★ [PREV-REVERSAL 2026-12-09 用户口径] 第四十五条「抢购高潮 · 反包未封板不买」的不买标签
-PREV_REVERSAL_NO_BUY_TAG, PREV_REVERSAL_NO_BUY_TONE } from './tvrb-constants.js';
+PREV_REVERSAL_NO_BUY_TAG, PREV_REVERSAL_NO_BUY_TONE,
+// ★ [SINGLE-LIMITDOWN 2026-12-10 用户口径] 第四十六条「单日跌停 · 次日竞价低开不买」的不买标签
+SINGLE_LD_NO_BUY_TAG, SINGLE_LD_NO_BUY_TONE } from './tvrb-constants.js';
 // ★★ [PREV-LIMITDOWN 2026-12-08 用户口径] 第四十四条的唯一判定 + 说明文案（纯函数，§6 一份实现）
 import { judgePrevLimitDownLowOpen, prevLimitDownLowOpenNote,
   PREV_LIMITDOWN_LOW_OPEN_RULE_NO, PREV_LIMITDOWN_LOW_OPEN_MAX_TEXT,
@@ -36,6 +38,10 @@ import { judgePrevLimitDownLowOpen, prevLimitDownLowOpenNote,
 import { judgePrevReversalNoLimit, prevReversalNoLimitNote,
   PREV_REVERSAL_RULE_NO, PREV_REVERSAL_OPEN_MAX_TEXT,
   PREV_REV_STATUS_PREV_UNKNOWN, PREV_REV_STATUS_REV_UNKNOWN } from './prev-reversal-no-limit.js';
+// ★★ [SINGLE-LIMITDOWN 2026-12-10 用户口径] 第四十六条的唯一判定 + 说明文案（纯函数，§6 一份实现）
+import { judgeSingleLimitDownLowOpen, singleLimitDownLowOpenNote,
+  SINGLE_LD_RULE_NO, SINGLE_LD_D1_MAX_TEXT, SINGLE_LD_AUC_MAX_TEXT,
+  SINGLE_LD_STATUS_PREV_UNKNOWN, SINGLE_LD_STATUS_AUC_UNKNOWN } from './single-limitdown-low-open.js';
 // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条【首日破百 · 新周期】的唯一判定实现（纯函数）
 // ★★ [AFTER-FIRST100 2026-12-03 新增 · 2026-12-07 重修] 第四十一条【首日破百次日 · 持有/买入昨日龙】的判定（同一份文件）
 import { judgeNewCycleTrigger, judgeAfterFirst100 } from './new-cycle-first100.js';
@@ -1149,6 +1155,134 @@ export function _applyPrevReversalNoBuy(out, opts) {
   if (res.unknown.length > 0 && Array.isArray(out.notes)) {
     out.notes.push('⚠️【第' + PREV_REVERSAL_RULE_NO + '条 · ' + PREV_REVERSAL_NO_BUY_TAG + '】有 ' +
       res.unknown.length + ' 只票的【前两日收盘涨幅 / 三天竞价涨幅】读不到，' +
+      '本条对它们【判不出 ⇒ 没有施加限制】（§10：判不出 ≠ 已确认安全）：' + res.unknown.join('、') + '。');
+  }
+  return res;
+}
+
+/**
+ * ★★ [SINGLE-LIMITDOWN 2026-12-10 用户口径，逐字] 第四十六条 ★★
+ *   「情况 1：D-1 ≤ -9.5%（几乎跌停或跌停），并且 D 竞价 < -3%，
+ *     这个还要添加一个条件，D-2 不能是小于 -9.5% 或者跌停，因为相当于是 D 前面有两个跌停板了，
+ *     我只想找一个小于等于 -9.5% 的。」
+ *
+ * 动作（⛔ 只灰不删、⛔ 不替补、⛔ 不顺延；⛔ 不碰客观数据）：
+ *   · 命中行 ⇒ 标签【`SINGLE_LD_NO_BUY_TAG`】+ `noBuyRowGray` + 清仓位/持有；
+ *   · 剔出 `buyNames`；卖点侧的【走弱卖】由 plan 层写（铁律 4）。
+ *   · ★ 已经被别的规则灰化的行【不跳过】：照常判定，命中就并列追加一枚本规则标签（`extraActionTags`）
+ *     + 前置本条说明，⛔ 不覆盖原标签 / 原说明（铁律 5）。
+ *   · 幂等：`p.singleLimitDownNoBuy === true` 的行不再叠第二次（显示层叠加 + 规则层收口各跑一遍）。
+ *
+ * ⚠️ 顺序：紧跟第四十五条之后。两条同时成立（前两日跌停且今天 ≤ −8%）⇒ 44 先命中，本条并列叠加。
+ * §10：D-1 / D-2 收盘涨幅或今天竞价读不到 ⇒ 判不出 ⇒ 不施加限制，但把「判不出」写进 notes。
+ */
+export function _applySingleLimitDownNoBuy(out, opts) {
+  const res = { count: 0, names: [], stacked: [], unknown: [], facts: new Map() };
+  if (!out) return res;
+  const o = opts || {};
+  const prevDate = String(o.prevDate || '').trim();
+  const prev2Date = String(o.prev2Date || '').trim();
+  const closePctOf = (typeof o.closePctOf === 'function') ? o.closePctOf : null;
+  const auctionPctOf = (typeof o.auctionPctOf === 'function') ? o.auctionPctOf : null;
+  // §10：交易日链 / 收盘腿 / 竞价腿取值器缺一 ⇒ 本条判不出 ⇒ 零行为（⛔ 不猜）
+  if (!prevDate || !prev2Date || !closePctOf || !auctionPctOf) return res;
+
+  const _pctOf = function (d, n) {
+    if (!d) return null;
+    try {
+      const v = closePctOf(d, n);
+      return (v === null || v === undefined || v === '') ? null : v;
+    } catch (e) { return null; }
+  };
+
+  const seenRows = new Set();
+  const unknownRows = new Set();
+  const factsFor = function (p, nm) {
+    let auc = (p.aucPct === null || p.aucPct === undefined) ? null : p.aucPct;
+    if (auc === null && auctionPctOf) {
+      try { auc = auctionPctOf(nm); } catch (e) { auc = null; }
+    }
+    let code = String(p.code || '').trim();
+    if (!code && typeof o.codeOf === 'function') {
+      try { code = String(o.codeOf(nm) || '').trim(); } catch (e) { code = ''; }
+    }
+    return {
+      name: nm,
+      code: code,
+      aucPct: auc,
+      d1Date: prevDate, d1Pct: _pctOf(prevDate, nm),
+      d2Date: prev2Date, d2Pct: _pctOf(prev2Date, nm)
+    };
+  };
+
+  eachBuyBlock(out, function (b) {
+    if (!b || typeof b !== 'object') return;
+    const picks = Array.isArray(b.picks) ? b.picks : [];
+    let hit = 0;
+    picks.forEach(function (p) {
+      if (!p || !p.name) return;
+      if (seenRows.has(p)) return;
+      seenRows.add(p);
+      const nm = String(p.name).trim();
+      if (p.singleLimitDownNoBuy === true) return;   // 幂等
+      const alreadyNoBuy = !_isBuyablePick(p);
+      const facts = factsFor(p, nm);
+      const judged = judgeSingleLimitDownLowOpen(facts);
+      if (judged.status === SINGLE_LD_STATUS_PREV_UNKNOWN) { unknownRows.add(nm); return; }
+      if (judged.status === SINGLE_LD_STATUS_AUC_UNKNOWN) { unknownRows.add(nm); return; }
+      if (!judged.hit) return;
+      const note = singleLimitDownLowOpenNote(facts, judged);
+      p.singleLimitDownNoBuy = true;
+      res.facts.set(nm, { facts: facts, judged: judged });
+      if (out.buyNames && typeof out.buyNames.delete === 'function') out.buyNames.delete(nm);
+      if (alreadyNoBuy) {
+        const prevTag = String(p.buyActionTag || '').trim();
+        const prevNote = String(p.actionNote || '').trim();
+        const extra = Array.isArray(p.extraActionTags) ? p.extraActionTags.slice() : [];
+        extra.push({ tag: SINGLE_LD_NO_BUY_TAG, tone: SINGLE_LD_NO_BUY_TONE });
+        p.extraActionTags = extra;
+        p.actionNote = note +
+          (prevTag ? '⚠️ 这一行【同时】被另一条规则判为不买（标签【' + prevTag + '】）——两条规则各自成立、互相印证，' +
+            '⛔ 不是同一条规则的重复；那条标签与说明原样保留。' : '') +
+          (prevNote ? '｜原说明：' + prevNote : '');
+        res.stacked.push(nm);
+        hit++;
+        return;
+      }
+      p.position = '';
+      p.holdTag = '';
+      p.buyActionTag = SINGLE_LD_NO_BUY_TAG;
+      p.buyActionTone = SINGLE_LD_NO_BUY_TONE;
+      p.noBuyRowGray = true;
+      p.actionNote = note;
+      res.names.push(nm);
+      hit++;
+    });
+    if (hit > 0 && hit === picks.length) {
+      b.singleLimitDownGray = true;
+      if (!Array.isArray(b.notes)) b.notes = [];
+      b.notes.push('⚠️ 本题材的票昨天几乎跌停、今天竞价又 < ' + SINGLE_LD_AUC_MAX_TEXT +
+        '（且前面只有这一根跌停板）⇒ 今天【一律不买】（只灰化显示，其它题材不受影响）。');
+    }
+    res.count += hit;
+  });
+
+  res.unknown = Array.from(unknownRows);
+  if (res.count > 0 && Array.isArray(out.notes)) {
+    out.notes.push('⚠️【第' + SINGLE_LD_RULE_NO + '条 · ' + SINGLE_LD_NO_BUY_TAG + '】' +
+      res.count + ' 只票 D-1（' + prevDate + '）收盘 ≤ ' + SINGLE_LD_D1_MAX_TEXT +
+      '（D-2 ' + prev2Date + ' 不是跌停）、今天 9:25 竞价 < ' + SINGLE_LD_AUC_MAX_TEXT +
+      ' ⇒ 今天【不买】：' + (res.names.length ? res.names.join('、') : '（无新增灰化行）') + '。' +
+      (res.stacked.length
+        ? '其中 ' + res.stacked.length + ' 只本来就已被别的规则判为不买（' + res.stacked.join('、') +
+          '）⇒ 本条按【叠加】处理：并列多一枚【' + SINGLE_LD_NO_BUY_TAG + '】标签 + 前置本条说明，' +
+          '⛔ 不覆盖原标签，两条规则同时生效、互相印证。'
+        : '') +
+      '（只灰化这几行、⛔ 不替补、⛔ 不顺延；其它票照常。）');
+  }
+  if (res.unknown.length > 0 && Array.isArray(out.notes)) {
+    out.notes.push('⚠️【第' + SINGLE_LD_RULE_NO + '条 · ' + SINGLE_LD_NO_BUY_TAG + '】有 ' +
+      res.unknown.length + ' 只票的【D-1 / D-2 收盘涨幅 / 今天竞价涨幅】读不到，' +
       '本条对它们【判不出 ⇒ 没有施加限制】（§10：判不出 ≠ 已确认安全）：' + res.unknown.join('、') + '。');
   }
   return res;
