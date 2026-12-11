@@ -1,4 +1,4 @@
-name: 30日涨幅 · 宽池兜底（工作日 09:35 北京）
+name: 30日涨幅 · 宽池兜底（工作日 09:35 补缺 / 16:50 收盘覆盖 · 北京）
 
 # ════════════════════════════════════════════════════════════════════════════════════════
 # ★★ [R30-EDGE 2026-12-11 迁移] 宽池主路径已经不是这里了，⛔ 别再把本文件当主路径看。
@@ -7,23 +7,27 @@ name: 30日涨幅 · 宽池兜底（工作日 09:35 北京）
 #             → Edge Function `range30-precompute`（supabase/functions/range30-precompute/index.ts）
 #             · 北京 09:28 mode=open ：截至昨收口径，只填空
 #             · 北京 16:40 mode=close：当天收盘口径，覆盖
-#   本文件：**兜底**。用途只剩两个：
+#   本文件：**兜底**。用途只剩三个：
 #             · 万一 Edge 函数没部署 / 被限流 / pg_cron 被误删，09:35 这一趟把当天缺的行补上；
+#             · 16:50 这一趟负责「收盘口径」覆盖（与 Edge 16:40 同一个窗口、同一个值，幂等）；
 #             · 手动补历史：Actions → 本 workflow → Run workflow（可填 date / days）。
 #
-#   ⚠️ 为什么从「09:28 / 16:45 / 18:30 三趟」砍成「09:35 一趟且不覆盖」：
+#   ⚠️ 为什么从「09:28 / 16:45 / 18:30 三趟」砍成「09:35 补缺 + 16:50 收盘覆盖」两趟：
 #     · GitHub Actions 的 schedule 是尽力而为：2026-12-11 定的 09:28 实际 10:02 才跑，
 #       而且是**含当天实时价**的第三种口径（既不是竞价口径也不是收盘口径）⇒ 与 worker /
 #       Edge 写进同一张表的行口径不一致，看板上会出现「同一列两种含义」；
-#     · 兜底只在「主路径没写」时才有活干：脚本默认只填空（不带 --overwrite），
-#       主路径写满时这一趟只读日历+名单就返回 0 写入（≈3 个请求，不烧上游配额、不消耗猫抓额度）。
-#     ⇒ 口径已对齐：加 `--asOf=prev`（= 落库日之前最后一个交易日），与主路径 09:28 那趟同一个窗口。
-#        ⛔ 不要给本文件加回 `--overwrite`：收盘覆盖是主路径 16:40 的职责，两处都覆盖只会互相打架。
+#     · 开盘前那一趟只在「主路径没写」时才有活干：脚本默认只填空，主路径写满时这一趟
+#       只读日历+名单就返回 0 写入（≈3 个请求，不烧上游配额、不消耗猫抓额度）。
+#     ⇒ 开盘前口径已对齐：加 `--asOf=prev`（= 落库日之前最后一个交易日），与主路径 09:28 同窗口。
+#     ⇒ 收盘那一趟（16:50）用当天最终收盘价的窗口并 `--overwrite`：15:00 收盘价已定格，
+#        与主路径 16:40 算出**同一个值**，幂等（主路径已写满时只是重算一遍，⛔ 不会写出第二种口径）。
+#        等 Edge 路径连续几天验收通过后，可以把 16:50 那条 schedule 删掉，只留 09:35 补缺。
 # ════════════════════════════════════════════════════════════════════════════════════════
 
 on:
   schedule:
-    - cron: '35 1 * * 1-5'    # UTC 01:35 = 北京 09:35（主路径 09:28 跑完后再兜底）
+    - cron: '35 1 * * 1-5'    # UTC 01:35 = 北京 09:35（主路径 09:28 跑完后补缺：只填空，截至昨收）
+    - cron: '50 8 * * 1-5'    # UTC 08:50 = 北京 16:50（收盘口径覆盖：同花顺此时已有当天收盘价）
   workflow_dispatch:
     inputs:
       date:
@@ -53,7 +57,7 @@ jobs:
         with:
           node-version: 22
 
-      - name: 补缺（只填空，不覆盖）
+      - name: 补缺 / 收盘覆盖
         env:
           # anon public key 已公开在前端 bundle / SQL 文件里，属公开钥匙，不是机密；
           # 表 RLS 策略是 allow_all（见 db/create_stock_range30_pct.sql）。
@@ -61,6 +65,8 @@ jobs:
           SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRvbnFmZ2V5eG5ud2ljam9wc2huIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg2NjY3NzEsImV4cCI6MjA5NDI0Mjc3MX0.el-W10JIjr9iQXEKNxV7nLNdhZfOQp6waTY7ZSH27Jg
           TARGET_DATE: ${{ inputs.date }}
           TARGET_DAYS: ${{ inputs.days }}
+          # 16:50 那趟 = 收盘轮（覆盖）；09:35 与手动 = 补缺轮（只填空）。
+          CLOSE_RUN: ${{ github.event.schedule == '50 8 * * 1-5' && '1' || '0' }}
         run: |
           set -euo pipefail
           ARGS="--run"
@@ -68,8 +74,11 @@ jobs:
           if [ -n "${TARGET_DAYS}" ]; then
             # 回填多天：每天的窗口末日各不相同，--asOf 必须缺省（= 各自落库日）
             ARGS="${ARGS} --days=${TARGET_DAYS}"
+          elif [ "${CLOSE_RUN}" = "1" ]; then
+            # 收盘轮：窗口末日 = 当天（缺省），并覆盖已有行 —— 与主路径 16:40 同一个值
+            ARGS="${ARGS} --overwrite"
           else
-            # 单日兜底：窗口末日 = 上一个交易日（与主路径 09:28 那趟同口径 = 截至昨收）
+            # 开盘前轮：窗口末日 = 上一个交易日（与主路径 09:28 同口径 = 截至昨收），只填空
             ARGS="${ARGS} --asOf=prev"
           fi
           echo "node db/scripts/compute-range30-pct.mjs ${ARGS}"
