@@ -148,9 +148,11 @@ select cron.schedule(
 -- 函数真实的 HTTP 响应（ok / mode / asOf / written 都在这）：
 --   select created, status_code, content from net._http_response order by created desc limit 5;
 -- 当天行数（宽度 ≈ 680；12-10 实测 681、12-09 674）：
+--   ⚠️ stock_range30_pct.date / days 是 **text** 列（历史建表如此），⛔ 不能直接和 ::date 比
+--      （否则报 42883: operator does not exist: text = date），要先把日期转成 'YYYY-MM-DD' 文本。
 --   select date, count(*), min(days), max(days) from stock_range30_pct
---    where date >= (now() at time zone 'Asia/Shanghai')::date - 3
+--    where date >= to_char((now() at time zone 'Asia/Shanghai')::date - 3, 'YYYY-MM-DD')
 --    group by date order by date desc;
 -- 09:26 之前是否已经齐了（工作日 09:20 之后跑，应看到当天 ≈680 行）：
 --   select count(*) from stock_range30_pct
---    where date = (now() at time zone 'Asia/Shanghai')::date;
+--    where date = to_char((now() at time zone 'Asia/Shanghai')::date, 'YYYY-MM-DD');
