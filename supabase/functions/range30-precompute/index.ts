@@ -5,7 +5,7 @@
 // ── 一句话职责 ──────────────────────────────────────────────────────────────
 //   把「近 40 个交易日名单」这一整片池子的 30 日涨幅算出来、写进
 //   `stock_range30_pct`（**只写 leg='close'**）。定时由 pg_cron 触发，
-//   见 `db/create_range30_cron.sql`（北京 09:28 / 16:40）。
+//   见 `db/create_range30_cron.sql`（北京 09:05 / 09:20 / 16:40）。
 //
 // ── 为什么要有它（2026-12-11 用户口径）─────────────────────────────────────
 //   「把 30 日宽池加进同一个函数（或另起 range30-precompute + 一条 pg_cron）成本最低。
@@ -19,15 +19,22 @@
 // ── 谁写 stock_range30_pct（leg='close'）—— 三个写入方，职责不重叠 ────────────
 //   ① 本函数（**主路径 · 宽池**，≈680 只）
 //        · 候选池 = 当天名单 ∪ 近 40 个交易日名单（覆盖「30天补位 / 20天补位 / 龙头组」注入行）
-//        · 北京 09:28（mode=open）：窗口末日 = **上一个交易日** ⇒ 写「截至昨收」；只填空、不覆盖
-//        · 北京 16:40（mode=close）：窗口末日 = **今天** ⇒ 写当天真实收盘；覆盖当天所有行
+//        · 北京 **09:05**（mode=open）：窗口末日 = 上一个交易日 ⇒ 写「截至昨收」；只填空、不覆盖
+//          ⇒ 用户硬指标「9:26 全部拿到数据」靠这一趟（≈60s，09:06 前落库）
+//        · 北京 **09:20**（mode=open，补漏）：同一口径，只补 09:05 漏掉的；已齐就 3 次请求秒退
+//        · 北京 **16:40**（mode=close）：窗口末日 = 今天 ⇒ 写当天真实收盘；覆盖当天所有行
 //   ② Cloudflare Worker（`workers/bidding-auto-fetch/logic/range30-fill.js`，只算当天名单 ≈100 只）
 //        · 09:26 / 09:27 只填空（同为「截至昨收」口径，值与本函数相同）；16:03 收盘覆盖
-//        · 它的意义是「9:25 名单刚落库、宽池还没跑」那几分钟的即时兜底，是①的子集
+//        · 它的意义是「9:25 名单刚落库、宽池里还没有今天的新面孔」那几分钟的兜底，是①的子集
 //   ③ 前端 `src/logic/auction/range30.js`（浏览器现算，只是缓存加速层；仅在读表不可用时用）
 //   ⇒ 三者都按主键 (date,stock,leg) 幂等 upsert，重叠部分算出同一个值。
 //   ⛔ 不要新增第四个写入方；⛔ 本函数不写 leg='auc'（30 日不落竞价腿，竞价口径由前端
 //      `range30-auction-leg.js` 用 recoverAuctionLeg 实时反解）。
+//
+// ── 为什么不跟别人抢上游（2026-12-11 用户口径「不能和其它冲突」）────────────────
+//   09:05 / 09:20 这两趟刻意避开 09:25（20 日涨幅 auc 轮，数百次请求）与 09:25~09:27
+//   （Worker 抓名单/量比）。16:40 与 Worker 16:03 收盘轮隔 37 分钟。
+//   ⇒ 09:26 打开「30日涨幅」toggle 时，宽池的值已经在表里（本函数 09:05 就写完了）。
 //
 // ── 口径（⛔ 不许在这里另写第二套公式）──────────────────────────────────────
 //   公式与 `src/logic/auction/range30-math.js` **逐字一致**（下面是它的自包含副本，
@@ -80,7 +87,7 @@ const REQ_TIMEOUT_MS = 25000;
 const ATTEMPTS = 3;
 
 const TOTAL_BUDGET_MS = 120000; // 总预算：超时就停手，已写部分保留（§11）
-const WATCHLIST_WAIT_MS = 40000; // open 模式等 9:25 名单落库（cron 09:28，通常已经在了）
+const WATCHLIST_WAIT_MS = 40000; // 仅「09:25 之后」的 open 跑才等名单落库（09:05/09:20 那两趟不等）
 const WATCHLIST_POLL_MS = 5000;
 const PAGE = 1000; // PostgREST 单次响应上限（静默截断，必须分页）
 
@@ -496,7 +503,6 @@ async function runRange30Precompute(o: RunOpts): Promise<Record<string, unknown>
     }
     asOf = prev;
   }
-  const prevDate = cal.filter((d) => d < o.date).pop() ?? '';
   const win = windowFromTradingDays(cal, asOf, WINDOW_DAYS);
   if (!win || !win.baseDate) {
     stat.reason = '窗口构造失败（asOf=' + asOf + '）';
@@ -509,8 +515,10 @@ async function runRange30Precompute(o: RunOpts): Promise<Record<string, unknown>
       '（基准 ' + win.baseDate + '）' + (o.mode === 'open' ? ' ⇒ 截至昨收口径' : ' ⇒ 当天收盘口径'),
   );
 
-  // ③ 名单（open 模式且目标日=今天时，等 9:25 名单先落库）
-  if (o.mode === 'open' && o.date === todayYmd() && prevDate) {
+  // ③ 名单：09:05 / 09:20 这两趟**不等** today 名单 —— 那一刻 9:25 名单还没生成（物理上不存在），
+  //    宽池用「近 40 个交易日名单」就够；今天的新面孔由 Worker 09:26 / 09:27 补（4 次批量请求）。
+  //    只有「09:25 之后」才值得等几秒，避免拿到空名单（手动补跑 / 延迟的重试）。
+  if (o.mode === 'open' && o.date === todayYmd() && beijingHhmm() >= '09:25') {
     await waitForWatchlist(o.date, logs);
   }
 

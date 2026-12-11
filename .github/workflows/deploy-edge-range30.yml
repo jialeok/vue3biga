@@ -5,7 +5,8 @@ name: Deploy Edge Function（range30-precompute）
 # 背景：宽池预计算从 GitHub Actions 迁到 Supabase（pg_cron 定时 → Edge Function 计算 → 写表）。
 #   定时器在 db/create_range30_cron.sql；函数代码在 supabase/functions/range30-precompute/index.ts。
 #   ⇒ 两者必须配对：先部署函数（本 workflow），再执行那条 SQL（Actions → Apply Supabase SQL）。
-#     ⛔ 顺序反了会让 pg_cron 每天 09:28 打一个 404，日志里只有一行 404，很容易被当成「上游挂了」。
+#     ⛔ 顺序反了会让 pg_cron 每天 09:05 / 09:20 / 16:40 各打一个 404，日志里只有一行 404，
+#        很容易被当成「上游挂了」。
 #
 # ⚠️ 一次性准备（只做一次）：
 #   Supabase → Account → Access Tokens → 生成一个 token（sbp_ 开头）

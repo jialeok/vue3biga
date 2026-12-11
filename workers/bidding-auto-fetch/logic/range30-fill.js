@@ -17,7 +17,7 @@
 //   · 本模块 = **当天名单 ∪ 当天行情**里的票（实测 33 只 ⇒ 同花顺批量 4 次请求）；
 //     ⇒ 专治「今天新冒出来的票」。
 //   · Supabase Edge Function `range30-precompute`（supabase/functions/range30-precompute/index.ts，
-//     pg_cron 北京 09:28 / 16:40 触发，见 db/create_range30_cron.sql）= 近 40 个交易日宽池
+//     pg_cron 北京 09:05 / 09:20 / 16:40 触发，见 db/create_range30_cron.sql）= 近 40 个交易日宽池
 //     （约 680 只），⇒ 专治「30天/20天补位、龙头组」这些**不在当天名单**的注入行。
 //     ★ [R30-EDGE 2026-12-11] 宽池原来的写入方是 GitHub Actions（compute-range30-pct.mjs
 //       随 .github/workflows/range30-cloud.yml 定时），因 Actions schedule 漂移数小时 / 整趟丢失、
