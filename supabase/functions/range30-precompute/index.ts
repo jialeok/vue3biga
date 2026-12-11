@@ -555,14 +555,9 @@ async function runRange30Precompute(o: RunOpts): Promise<Record<string, unknown>
 
   // ⑥ 分批取价 + 逐只套同一份纯函数 + 逐批写库（§11 被打断也保住已算部分）
   const codes: string[] = [];
-  const codeByStock = new Map<string, string>();
   todo.forEach((t) => {
-    if (/^\d{6}$/.test(t.code)) {
-      codes.push(t.code);
-      codeByStock.set(t.stock, t.code);
-    } else {
-      stat.noCode++;
-    }
+    if (/^\d{6}$/.test(t.code)) codes.push(t.code);
+    else stat.noCode++;
   });
   const want = todo.filter((t) => /^\d{6}$/.test(t.code)).map((t) => t.stock);
   if (want.length === 0) {
