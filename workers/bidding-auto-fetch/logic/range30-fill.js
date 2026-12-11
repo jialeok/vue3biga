@@ -16,8 +16,13 @@
 // 分工（⛔ 别让两边重复算同一批票，也别把 Worker 的 50 次 subrequest 配额顶爆）：
 //   · 本模块 = **当天名单 ∪ 当天行情**里的票（实测 33 只 ⇒ 同花顺批量 4 次请求）；
 //     ⇒ 专治「今天新冒出来的票」。
-//   · Actions `compute-range30-pct.mjs` = 近 40 个交易日宽池（约 500 只），
-//     ⇒ 专治「30天/20天补位、龙头组」这些**不在当天名单**的注入行。
+//   · Supabase Edge Function `range30-precompute`（supabase/functions/range30-precompute/index.ts，
+//     pg_cron 北京 09:28 / 16:40 触发，见 db/create_range30_cron.sql）= 近 40 个交易日宽池
+//     （约 680 只），⇒ 专治「30天/20天补位、龙头组」这些**不在当天名单**的注入行。
+//     ★ [R30-EDGE 2026-12-11] 宽池原来的写入方是 GitHub Actions（compute-range30-pct.mjs
+//       随 .github/workflows/range30-cloud.yml 定时），因 Actions schedule 漂移数小时 / 整趟丢失、
+//       且算成「含当天实时价」的第三种口径，已迁到 pg_cron + Edge Function；
+//       那个 workflow 现在只留 09:35 一趟「只填空」的兜底，⛔ 别再当成宽池主路径。
 //   两边都是幂等 upsert（主键 date,stock,leg），重叠部分算出同一个值。
 //
 // 口径（⛔ 不在这里另写公式，import `src/logic/auction/range30-math.js`）：

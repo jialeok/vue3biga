@@ -1,0 +1,90 @@
+name: Deploy Edge Function（range30-precompute）
+
+# [R30-EDGE 2026-12-11] 把「30 日涨幅 · 宽池」Edge Function 自动部署到 Supabase 项目。
+#
+# 背景：宽池预计算从 GitHub Actions 迁到 Supabase（pg_cron 定时 → Edge Function 计算 → 写表）。
+#   定时器在 db/create_range30_cron.sql；函数代码在 supabase/functions/range30-precompute/index.ts。
+#   ⇒ 两者必须配对：先部署函数（本 workflow），再执行那条 SQL（Actions → Apply Supabase SQL）。
+#     ⛔ 顺序反了会让 pg_cron 每天 09:28 打一个 404，日志里只有一行 404，很容易被当成「上游挂了」。
+#
+# ⚠️ 一次性准备（只做一次）：
+#   Supabase → Account → Access Tokens → 生成一个 token（sbp_ 开头）
+#   GitHub 仓库 → Settings → Secrets and variables → Actions → New repository secret
+#     SUPABASE_ACCESS_TOKEN = 上面那个 token
+#   （⛔ 只放 Secret，不要写进仓库任何文件）
+#
+# 部署后本 workflow 会自动打一次 ?ping=1 连通性检查（不碰上游、不写库）。
+
+on:
+  workflow_dispatch:
+    inputs:
+      function:
+        description: '要部署的函数名（默认 range30-precompute）'
+        required: false
+        default: 'range30-precompute'
+
+concurrency:
+  group: deploy-edge
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  PROJECT_REF: tonqfgeyxnnwicjopshn
+
+jobs:
+  deploy:
+    name: supabase functions deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 检查 Secret
+        env:
+          TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::error::缺少仓库 Secret SUPABASE_ACCESS_TOKEN（Supabase → Account → Access Tokens 生成，sbp_ 开头）"
+            echo "手动兜底：Supabase Dashboard → Edge Functions → 新建 range30-precompute，"
+            echo "         把 supabase/functions/range30-precompute/index.ts 全文粘进去保存。"
+            exit 1
+          fi
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: 部署函数
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          FN: ${{ inputs.function }}
+        run: |
+          set -euo pipefail
+          FN="${FN:-range30-precompute}"
+          case "$FN" in
+            range30-precompute) ;;
+            *) echo "::error::本 workflow 只部署 range30-precompute（收到: $FN）"; exit 1 ;;
+          esac
+          # verify_jwt 由 supabase/config.toml 决定（默认 true：pg_cron 带 anon 的 Bearer token，能过）。
+          supabase functions deploy "$FN" --project-ref "$PROJECT_REF"
+
+      - name: 连通性自检（?ping=1，不打上游、不写库）
+        run: |
+          set -euo pipefail
+          URL="https://${PROJECT_REF}.supabase.co/functions/v1/range30-precompute?token=range30-cron-2026&ping=1"
+          BODY=$(curl -sS --max-time 30 "$URL" -w '\n%{http_code}')
+          CODE=$(printf '%s' "$BODY" | tail -n1)
+          JSON=$(printf '%s' "$BODY" | sed '$d')
+          echo "HTTP ${CODE}"
+          echo "${JSON}"
+          if [ "$CODE" != "200" ]; then
+            echo "::error::ping 返回 HTTP ${CODE} ⇒ 部署后仍不可用（看上面响应体：token / verify_jwt / 函数未建）"
+            exit 1
+          fi
+          printf '%s' "$JSON" | grep -q '"ok":true' || {
+            echo "::error::ping 未返回 ok:true"
+            exit 1
+          }
+          echo "✅ range30-precompute 已部署并可调用（下一步：Apply Supabase SQL → db/create_range30_cron.sql）"

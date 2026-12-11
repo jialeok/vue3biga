@@ -685,6 +685,9 @@ async function dispatch(point, env, logs, opts) {
     //       ⇒ 09:26 那趟没跑成 ⇒ 当天名单一只都没补；
     //     · 主源 GitHub Actions `range30-cloud.yml`（近 40 日宽池）同一天**一趟都没跑**
     //       （cron 配 09:28/16:45/18:30，实测漂移到凌晨甚至整趟丢）；
+    //       ★ [R30-EDGE 2026-12-11] 宽池主路径已换成 Supabase pg_cron → Edge Function
+    //         `range30-precompute`（北京 09:28 截至昨收 / 16:40 收盘覆盖）；那个 workflow
+    //         现在只剩 09:35 一趟「只填空」的兜底 ⇒ ⛔ 别再把它当宽池主源。
     //     · 前端兜底腾讯日线**双 host 全返回 HTTP 501 WAF 挑战页** ⇒ 浏览器也现算不出来。
     //     ⇒ 三层同时失守 ⇒ `stock_range30_pct(2026-11-30)` **0 行** ⇒ 用户看到的是一整列空白。
     //

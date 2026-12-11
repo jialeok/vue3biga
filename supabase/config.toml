@@ -53,6 +53,12 @@ verify_jwt = true
 [functions.numcat-proxy]
 verify_jwt = true
 
+# [R30-EDGE 2026-12-11] 30 日涨幅「宽池」预计算（pg_cron 北京 09:28 / 16:40 调用，
+# 见 db/create_range30_cron.sql）。cron 的 net.http_post 带了 anon 的 Bearer token
+# ⇒ 平台校验开着也能过；函数自己还有 ?token=range30-cron-2026 这道闸。
+[functions.range30-precompute]
+verify_jwt = true
+
 # ============================================================================
 # 部署后复测（不用登录控制台，curl / 浏览器 / 任意 HTTP 客户端都行）
 #

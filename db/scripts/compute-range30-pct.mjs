@@ -12,9 +12,13 @@
 //   于是：用户点开 toggle ⇒ 32 只并发打过去 ⇒ 被拦 ⇒ 全部判不出 ⇒ 行上空白、也不排序；
 //        而且关掉电脑/换设备都救不回来，因为库表里一条记录都没有。
 //
-// 修法：把「取价 + 算比值 + 落库」搬到云端定时任务（GitHub Actions，见
-//   `.github/workflows/range30-cloud.yml`），前端只读 `stock_range30_pct`。
+// 修法：把「取价 + 算比值 + 落库」搬到云端定时任务，前端只读 `stock_range30_pct`。
 //   ⇒ 手机不再需要连腾讯；与 20 日涨幅（stock_range20_pct）同一条「读表」路径。
+//   ★ [R30-EDGE 2026-12-11] 宽池主路径已迁到 Supabase pg_cron → Edge Function
+//     `range30-precompute`（supabase/functions/range30-precompute/index.ts，
+//      定时见 db/create_range30_cron.sql：北京 09:28 截至昨收 / 16:40 收盘覆盖）。
+//     本脚本现在有两个用途：① .github/workflows/range30-cloud.yml 的 09:35 **兜底**；
+//     ② 人工补历史（--date / --days / --asOf）。⛔ 别再把 Actions 当宽池主源。
 //
 // 口径（⛔ 与前端 range30.js 公用同一份纯函数，别在这里复制公式）：
 //   · 窗口 = 含 T 在内往前 30 个交易日；baseDate = 窗口首日的前一个交易日；
@@ -49,6 +53,21 @@
 //   node db/scripts/compute-range30-pct.mjs --run --date=2026-11-18
 //   node db/scripts/compute-range30-pct.mjs --run --date=2026-11-18 --overwrite   # 覆盖已有行
 //   node db/scripts/compute-range30-pct.mjs --run --days=10     # 回填最近 10 个交易日
+//   node db/scripts/compute-range30-pct.mjs --run --date=2026-12-11 --asOf=2026-12-10
+//   node db/scripts/compute-range30-pct.mjs --run --asOf=prev       # 今天这行写「截至上一个交易日」
+// ══════════════════════════════════════════════════════════════════════════════════════
+//
+// ──【两个日期别混】--date（落库日） vs --asOf（窗口末日）— 2026-12-11 新增 ──────────────
+//   · `--date`  = 落库日期 `stock_range30_pct.date`，同时是候选池/名单的取数日；
+//   · `--asOf`  = 30 日窗口的**末日**（期末收盘取到哪一天），省略时 = `--date`；
+//                也可以写 `--asOf=prev`（= `--date` 之前最后一个交易日，自动按交易日历算）。
+//   ⇒ 省略 `--asOf`（默认）= 「当天真实收盘口径」，收盘后跑这一种；
+//     显式给 `--asOf` 早于 `--date` = 「截至 asOf 收盘口径」，开盘前补当天跑这一种：
+//         --date=2026-12-11 --asOf=2026-12-10      （或直接 --asOf=prev）
+//     为什么开盘前补「截至昨收」是对的（不是凑数）：
+//       竞价口径是在收盘口径上把「今天那一根腿」换回 9:25 竞价涨幅（auction-leg-pct.js），
+//       而 15:00 前那一根腿本来就没有收盘价 ⇒ 反解为 no-op ⇒ 前端读「截至昨收」正是竞价口径要的值。
+//   窗口/取价一律按 `asOf` 构造；名单/候选池一律按 `date` 取（今天新冒出来的票也要算进去）。
 // ══════════════════════════════════════════════════════════════════════════════════════
 
 import { windowFromTradingDays, range30InWindow, RANGE30_WINDOW_DAYS, RANGE30_MIN_LEGS } from '../../src/logic/auction/range30-math.js';
@@ -71,6 +90,11 @@ const argOf = (name) => {
   const hit = ARGS.find((a) => a.startsWith('--' + name + '='));
   return hit ? hit.split('=').slice(1).join('=') : '';
 };
+/**
+ * 窗口末日（见文件头「两个日期别混」）。空 = 用 --date 当窗口末日（当天真实收盘口径）。
+ * ⛔ 别把它当成「落库日期」用：落库日期永远是 --date。
+ */
+const ASOF = argOf('asOf');
 
 const pad = (n) => String(n).padStart(2, '0');
 function beijingToday() {
@@ -380,19 +404,32 @@ async function buildUniverse(d, cal, logs) {
   return Array.from(names.entries()).map(([stock, code]) => ({ stock, code }));
 }
 
-async function computeOneDay(date) {
+async function computeOneDay(date, asOf) {
   const d = date;
   const logs = [];
 
-  // ① 交易日历（早于候选池：候选池要按「最近 N 个交易日」切）
+  // ① 交易日历（取到 d 为止：候选池切窗 与 「上一个交易日」解析 都要用它）
   const cal = await tradingCalendar(d, logs);
-  const win = windowFromTradingDays(cal, d, RANGE30_WINDOW_DAYS);
-  if (!win || !win.baseDate) return { ok: false, date: d, reason: '交易日历不足（同花顺/腾讯指数日线都拿不到）', logs };
+  // 窗口末日：'prev' = d 之前最后一个交易日；YYYY-MM-DD = 指定那天；空 = d 本身。
+  let winEnd = d;
+  if (asOf === 'prev') {
+    const prev = cal.filter((x) => x < d).pop();
+    if (!prev) return { ok: false, date: d, asOf: '', reason: '日历里找不到 ' + d + ' 之前的交易日', logs };
+    winEnd = prev;
+  } else if (asOf) {
+    winEnd = String(asOf).slice(0, 10);
+    if (winEnd > d) return { ok: false, date: d, asOf: winEnd, reason: '--asOf 不能晚于 --date（窗口末日应在落库日之前或当天）', logs };
+  }
+  const win = windowFromTradingDays(cal, winEnd, RANGE30_WINDOW_DAYS);
+  if (!win || !win.baseDate) return { ok: false, date: d, asOf: winEnd, reason: '交易日历不足（同花顺/腾讯指数日线都拿不到）', logs };
   logs.push('窗口 ' + win.start + '~' + win.end + '，基准日 ' + win.baseDate);
+  logs.push('口径：' + (winEnd === d
+    ? '收盘（窗口末日 = 落库日 ' + d + '）'
+    : '截至 ' + winEnd + ' 收盘（落库日 ' + d + '，开盘前用）'));
 
   // ② 候选池（今天名单 ∪ 近 N 个交易日名单 —— 覆盖 30天/20天 补位与龙头组这三类注入行）
   const targets = await buildUniverse(d, cal, logs);
-  if (targets.length === 0) return { ok: false, date: d, reason: '当天名单为空', logs };
+  if (targets.length === 0) return { ok: false, date: d, asOf: winEnd, reason: '当天名单为空', logs };
 
   // ③ 代码补全（缺 code 的才回退 stockcodemap；分块，避免 in.(...) URL 过长）
   const missingCode = targets.filter((t) => t.code.length !== 6).map((t) => t.stock);
@@ -422,11 +459,12 @@ async function computeOneDay(date) {
     existing = new Set(rows.map((r) => String(r.stock || '').trim()));
   }
   const todo = targets.filter((t) => !existing.has(t.stock));
-  if (todo.length === 0) return { ok: true, date: d, targets: targets.length, computed: 0, written: 0, skipped: targets.length, logs };
+  if (todo.length === 0) return { ok: true, date: d, asOf: winEnd, targets: targets.length, computed: 0, written: 0, skipped: targets.length, logs };
 
   // ⑤ 批量取价（同花顺 10 只/批优先，缺的兜底腾讯）→ 逐只套用同一个算式
+  //   ⚠️ 取价上界是 winEnd（窗口末日），⛔ 不是 d：asOf 早于 d 时不该把「当天还没收盘的那根」算进来。
   const codes = todo.filter((t) => t.code.length === 6).map((t) => t.code);
-  const barsInfo = await fetchBarsAll(codes, d, logs);
+  const barsInfo = await fetchBarsAll(codes, winEnd, logs);
   const writeRows = [];
   const failed = [];
   for (const t of todo) {
@@ -450,6 +488,7 @@ async function computeOneDay(date) {
   return {
     ok: true,
     date: d,
+    asOf: winEnd,
     window: win.start + '~' + win.end,
     baseDate: win.baseDate,
     targets: targets.length,
@@ -470,6 +509,16 @@ async function computeOneDay(date) {
   const today = beijingToday();
   const single = argOf('date');
   const days = Number(argOf('days') || 0) || 1;
+  const YMD = /^\d{4}-\d{2}-\d{2}$/;
+  // --asOf 只配「单日」使用：回填多天时每天的窗口末日各不相同，给一个全局值必然张冠李戴。
+  if (ASOF && ASOF !== 'prev' && !YMD.test(ASOF)) {
+    console.error('❌ --asOf 必须是 YYYY-MM-DD 或 prev，收到: ' + ASOF);
+    process.exit(1);
+  }
+  if (ASOF && argOf('days')) {
+    console.error('❌ --asOf 不能和 --days 一起用（回填多天时窗口末日应各自等于落库日；单日可用 --date 或默认今天）');
+    process.exit(1);
+  }
   const dates = [];
   if (single) dates.push(single);
   else {
@@ -477,10 +526,11 @@ async function computeOneDay(date) {
     for (let i = 0; i < days; i++) dates.push(shiftYmd(today, -i));
   }
   console.log((RUN ? '【真跑】' : '【干跑】') + ' 目标日: ' + dates.join(', ') +
+    (ASOF ? ' 窗口末日: ' + (ASOF === 'prev' ? '上一个交易日' : ASOF) + '（截至该日收盘口径）' : ' 窗口末日 = 落库日（收盘口径）') +
     '（30 日窗口 / 腿数门槛 ' + RANGE30_MIN_LEGS + '）');
   for (const d of dates) {
     try {
-      const r = await computeOneDay(d);
+      const r = await computeOneDay(d, ASOF || undefined);
       console.log(JSON.stringify(r, null, 1));
       if (!r.ok && r.reason === '当天名单为空') continue;
     } catch (e) {
