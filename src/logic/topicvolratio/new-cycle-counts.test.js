@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import {
   buildNewCycleCounts, scanNewCycleCountsBackward, countSourceOf, resolveCountFact,
-  COUNT_SOURCE_TOTAL, COUNT_SOURCE_SHULIANG
+  COUNT_SOURCE_TOTAL, COUNT_SOURCE_SHULIANG, NEW_CYCLE_SCAN_MAX_DAYS
 } from './new-cycle-counts.js';
-import { NEW_CYCLE_TODAY_MIN, NEW_CYCLE_PREV_BELOW } from './tvrb-constants.js';
+import { NEW_CYCLE_TODAY_MIN, NEW_CYCLE_PREV_BELOW, NEW_CYCLE_WINDOW_END_BELOW } from './tvrb-constants.js';
 import { resolveNewCyclePhase } from './new-cycle-continue.js';
 import { buildTvrbRulesLines } from './tvrb-rules-lines.js';
 
@@ -100,7 +100,8 @@ function _scan(chain, today, totalMap, opts) {
     shuliangOf: function (d) { return o.shuliang ? o.shuliang[d] : null; },
     isTradingDay: o.isTradingDay,
     todayMin: NEW_CYCLE_TODAY_MIN,
-    prevBelow: NEW_CYCLE_PREV_BELOW
+    prevBelow: NEW_CYCLE_PREV_BELOW,
+    endBelow: o.endBelow      // ★ 早停线；不传 ⇒ 不启用（旧语义用例照旧）
   });
 }
 
@@ -364,5 +365,110 @@ describe('★ 静态锁：口径不许再分散（防第 N 次回归）', functi
     expect(lines.indexOf('看板第一页「合计 N 行」')).toBeGreaterThan(0);
     // 旧口径必须写清楚「⛔ 不是同花顺条数」，避免下次又被当成同一件事
     expect(lines.indexOf('⛔ 不是同花顺「最近多板」源条数')).toBeGreaterThan(0);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ★★ [PERF-NC-SCAN 2026-12-12 用户报障「现在打开历史日期很卡，体验很差」
+//   根因：scanNewCycleCountsBackward 的停止条件只在【当前交易日】成立。
+//   历史日既没有破百日、「某日合计判不出」又把 newerVal 写成 null 让判定链作废
+//   ⇒ 一路回溯到 getPreviousTradingDay 的下限 2025-01-01。
+//   实测（239 个交易日）：2026-03-25 = 313 次、2026-11-13 = 58 次、全年 39413 次
+//   computeAuctionBoardTotal，而它内部每次都跑一遍 collectRowGroups（整块看板最贵的组装配）。
+//   修复：① null 不推进判定链；② 遇到第一个 < END_BELOW(80) 的交易日 B 后再补扫 2 天即停。
+//   等价性实证：239 天逐日 phase + firstDay【0 差异】，扫描次数 39413 → 829（降 97.9%）。
+// ─────────────────────────────────────────────────────────────────────────────
+describe('★★ 回溯早停：历史日不许扫穿全年（§26 日期切换 / §36 性能红线）', function () {
+  const END = NEW_CYCLE_WINDOW_END_BELOW;
+
+  function scanWith(chain, today, totalMap, useEnd) {
+    let calls = 0;
+    const r = scanNewCycleCountsBackward({
+      today: today,
+      prevOf: function (d) {
+        const i = chain.indexOf(d);
+        return i > 0 ? chain[i - 1] : null;
+      },
+      totalOf: function (d) { calls++; return Object.prototype.hasOwnProperty.call(totalMap, d) ? totalMap[d] : null; },
+      shuliangOf: function () { return null; },
+      todayMin: NEW_CYCLE_TODAY_MIN,
+      prevBelow: NEW_CYCLE_PREV_BELOW,
+      endBelow: useEnd ? END : undefined
+    });
+    return { r: r, calls: calls };
+  }
+
+  it('3-25（合计 31 < 80）⇒ 只扫 3 天，不再是 313 天；结论与「扫到底」完全一致', function () {
+    // 真实场景复现：3-25 合计 31（< 80 ⇒ 窗口必关），更早 3-20 才是破百日
+    const CHAIN = ['2026-03-19', '2026-03-20', '2026-03-23', '2026-03-24', '2026-03-25'];
+    const TOTAL = { '2026-03-19': 70, '2026-03-20': 120, '2026-03-23': 95, '2026-03-24': 90, '2026-03-25': 31 };
+    const fast = scanWith(CHAIN, '2026-03-25', TOTAL, true);
+    const full = scanWith(CHAIN, '2026-03-25', TOTAL, false);
+    expect(fast.r.scanned).toBe(3);                        // B(3-25) + B-1 + B-2
+    expect(fast.r.belowDay).toBe('2026-03-25');
+    expect(fast.r.counts.size).toBe(3);
+    expect(fast.r.stopReason).toBe('below-window');
+    expect(fast.r.truncated).toBe(false);
+    // 等价：两种扫法喂给 resolveNewCyclePhase 必须得到同一结论
+    expect(resolveNewCyclePhase(fast.r.counts, '2026-03-25').phase)
+      .toBe(resolveNewCyclePhase(full.r.counts, '2026-03-25').phase);
+    expect(resolveNewCyclePhase(fast.r.counts, '2026-03-25').phase).toBe('none');
+    expect(full.calls).toBeGreaterThan(fast.calls);
+  });
+
+  it('窗口还开着（12-07 合计 93）⇒ 早停不误杀，仍认 11-30 为 D', function () {
+    const CHAIN = ['2026-11-27', '2026-11-30', '2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-07'];
+    const TOTAL = { '2026-11-27': 60, '2026-11-30': 103, '2026-12-01': 184,
+      '2026-12-02': 180, '2026-12-03': 187, '2026-12-04': 193, '2026-12-07': 93 };
+    const fast = scanWith(CHAIN, '2026-12-07', TOTAL, true);
+    expect(fast.r.crossed).toBe(true);
+    expect(fast.r.firstDay).toBe('2026-11-30');
+    expect(fast.r.stopReason).toBe('crossed');
+    const ph = resolveNewCyclePhase(fast.r.counts, '2026-12-07');
+    expect(ph.phase).toBe('continue');
+    expect(ph.firstDay).toBe('2026-11-30');
+  });
+
+  it('★ 旧 bug 回归锁：中间某日「合计判不出（null）」不许把破百判定链废掉', function () {
+    // 3-02 / 3-01 行情没加载 ⇒ totalOf 返回 null。旧实现把 null 写进 newerVal ⇒ 永远认不出 11-30 破百
+    const CHAIN = ['2026-11-27', '2026-11-30', '2026-12-01', '2026-12-02'];
+    const TOTAL = { '2026-11-27': 60, '2026-11-30': 103 };
+    const fast = scanWith(CHAIN, '2026-12-02', TOTAL, true);
+    expect(fast.r.crossed).toBe(true);
+    expect(fast.r.firstDay).toBe('2026-11-30');
+    expect(fast.r.counts.get('2026-12-02')).toBeNull();   // 判不出仍是 null，⛔ 不写 0
+  });
+
+  it('硬上限兜底：一路都 ≥ END_BELOW 且无破百 ⇒ 撞到 `NEW_CYCLE_SCAN_MAX_DAYS` 就停并留痕 truncated', function () {
+    const CHAIN = [];
+    const TOTAL = {};
+    for (let i = 1; i <= 40; i++) {
+      const d = '2026-05-' + String(i).padStart(2, '0');
+      CHAIN.push(d);
+      TOTAL[d] = 120;                 // 全 120：不 < 80（不早停），也不构成破百（前一天 > 100）
+    }
+    const r = scanNewCycleCountsBackward({
+      today: CHAIN[CHAIN.length - 1],
+      prevOf: function (d) { const i = CHAIN.indexOf(d); return i > 0 ? CHAIN[i - 1] : null; },
+      totalOf: function (d) { return TOTAL[d]; },
+      shuliangOf: function () { return null; },
+      todayMin: NEW_CYCLE_TODAY_MIN,
+      prevBelow: NEW_CYCLE_PREV_BELOW,
+      endBelow: END
+    });
+    expect(r.scanned).toBe(NEW_CYCLE_SCAN_MAX_DAYS);
+    expect(r.truncated).toBe(true);
+    expect(r.stopReason).toBe('max-days');
+    expect(r.crossed).toBe(false);
+  });
+
+  it('静态锁：组合式必须传 endBelow（早停线），⛔ 漏传就退化成全量回溯', function () {
+    const fs2 = require('node:fs');
+    const raw = fs2.readFileSync('src/composables/useTopicVolRatioBoard.js', 'utf8').replace(/\r\n/g, '\n');
+    const src = raw.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '');
+    expect(src, '组合式必须把 endBelow 传给 scanNewCycleCountsBackward').toContain('endBelow: NEW_CYCLE_WINDOW_END_BELOW');
+    expect(src, '常量必须从 tvrb-constants.js 取（§6 不在别处写字面量 80）')
+      .toContain("NEW_CYCLE_WINDOW_END_BELOW } from '../logic/topicvolratio/tvrb-constants.js'");
+    expect(src, '扫描规模必须随阶段带出（便于核对有没有退化）').toContain('ph.scanSteps = scanned.scanned');
   });
 });

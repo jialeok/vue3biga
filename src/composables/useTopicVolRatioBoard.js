@@ -254,7 +254,7 @@ import { resolveNewCyclePhase } from '../logic/topicvolratio/new-cycle-continue.
 //   用户原话：「不能一下这，一下子那的，要改就要改彻底」⇒ 单日口径判断也只有一处（`resolveCountFact`）。
 import { scanNewCycleCountsBackward, resolveCountFact } from '../logic/topicvolratio/new-cycle-counts.js';
 // 阈值只读常量（§6，⛔ 不在这里写 100 / 80 字面量）
-import { NEW_CYCLE_TODAY_MIN, NEW_CYCLE_PREV_BELOW } from '../logic/topicvolratio/tvrb-constants.js';
+import { NEW_CYCLE_TODAY_MIN, NEW_CYCLE_PREV_BELOW, NEW_CYCLE_WINDOW_END_BELOW } from '../logic/topicvolratio/tvrb-constants.js';
 import {
   buildTopicVolRatioPlan,
   buildTvrbRulesLines,
@@ -2235,13 +2235,19 @@ export function useTopicVolRatioBoard() {
       shuliangOf: function(x) { const r = rm[x]; return r ? r.shuliang : null; },
       isTradingDay: isTradingDay,
       todayMin: NEW_CYCLE_TODAY_MIN,
-      prevBelow: NEW_CYCLE_PREV_BELOW
+      prevBelow: NEW_CYCLE_PREV_BELOW,
+      // ★ [PERF-NC-SCAN 2026-12-12] 早停线（窗口关闭阈值）：空白历史日不再一路回溯到 2025-01-01
+      endBelow: NEW_CYCLE_WINDOW_END_BELOW
     });
     const ph = resolveNewCyclePhase(scanned.counts, d);
     // 把口径来源一并带出去（说明区要写清「今天合计 N 行 ⇒ 窗口内 / 关闭」）
     ph.countSource = (scanned.sources instanceof Map) ? (scanned.sources.get(d) || null) : null;
     ph.todayCount = (scanned.counts instanceof Map && scanned.counts.has(d)) ? scanned.counts.get(d) : null;
     ph.fallbackDates = scanned.fallbackDates || [];
+    // ★ [PERF-NC-SCAN 2026-12-12] 扫描规模随阶段带出：说明区 / 日志可核对「有没有退化成全量回溯」
+    ph.scanSteps = scanned.scanned || 0;
+    ph.scanTruncated = scanned.truncated === true;
+    ph.scanStopReason = scanned.stopReason || '';
     return ph;
   });
 
@@ -2276,6 +2282,11 @@ export function useTopicVolRatioBoard() {
   };
 
   watch(_ncWindowPhase, function(ph) {
+    // ★ [PERF-NC-SCAN 2026-12-12] 回溯撞到硬上限 ⇒ 已按「窗口未开启」处理，必须留痕（§10 不许静默降级）
+    if (ph && ph.scanTruncated) {
+      _dbgLog('[PERF-NC-SCAN] ' + String(currentDate.value || '') + ' 回溯 ' + (ph.scanSteps || 0) +
+        ' 个交易日仍未判出破百日 ⇒ 已按「窗口未开启」处理；请核对这批日期的「合计」是否算得出来');
+    }
     const fd = (ph && ph.ok && ph.phase === 'continue') ? String(ph.firstDay || '').trim() : '';
     if (!fd) {
       _setWindowFirstFake({ firstDay: '', fake: null, status: 'none' });

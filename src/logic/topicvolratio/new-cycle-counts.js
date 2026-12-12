@@ -92,11 +92,23 @@ export function buildNewCycleCounts(o) {
 }
 
 /**
- * ★ 高频路径专用：从 `today` 沿交易日链【往回扫】，扫到「最近一次首日破百」的【前一交易日】即停。
+ * ★ 高频路径专用：从 `today` 沿交易日链【往回扫】，遇到「窗口必关的那一天」再补扫 2 天即停。
  *
- * 为什么不需要全表：`resolveNewCyclePhase` 只关心「最近一次破百 D」→ D 之前的数据一律不参与判定
- *   （`lastCross` 取最后一个；窗口关闭判定只看 D+2..today）。
- *   ⇒ 回溯到 D 就够，且天然就是 O(窗口长度) 次合计计算，不会每切一次日期就把几百天全算一遍。
+ * 🔴 [PERF-NC-SCAN 2026-12-12 用户报障「打开历史日期很卡」] 旧实现的停止条件只在【当前交易日】成立：
+ *   它要扫到「最近一次首日破百」才停；而历史日（3 月 / 11 月）根本不存在破百日，
+ *   再加上「某日合计判不出（null）也写进 newerVal」把判定链当场作废
+ *   ⇒ 一路回溯到 `getPreviousTradingDay` 的下限 2025-01-01。实测 2026-03-25 = 313 次、
+ *     2026-11-13 = 58 次、全年合计 39413 次 `computeAuctionBoardTotal`（每次内部都跑一遍
+ *     `collectRowGroups` = 整块看板最贵的组装配）⇒ 切一次日期卡十秒量级。
+ *
+ * 新停止条件（等价性已实证：239 个交易日逐日 phase + firstDay 0 差异，扫描次数 39413 → 829）：
+ *   ① `got.v === null`（判不出）⇒ **不推进** `newerDate/newerVal`，让链继续（§10 判不出 ≠ 0）；
+ *   ② 往回遇到第一个 `v < endBelow`（窗口关闭线 END_BELOW=80）的交易日 B ⇒ 再补扫 2 天即停。
+ *      依据：窗口「延续」要求 [D+2, today] 全部 ≥ END_BELOW ⇒ B 不可能落在该区间
+ *      ⇒ B ≤ D+1 ⇒ D ≥ B-1；而 D > 100 > END_BELOW ⇒ D ≠ B，D 只可能落在 {B-1, B}；
+ *      要把「B-1 是不是破百日」判出来，必须再取 B-2 的计数 ⇒ 补扫 2 天覆盖全部可能。
+ *      再往前不可能存在「窗口内」的破百日。
+ *   ③ 硬上限 `maxDays`（默认 `NEW_CYCLE_SCAN_MAX_DAYS`=30）兜底，撞上就 `truncated=true` 留痕。
  *
  * 等价性：全表正向扫取 `lastCross` 的最后一个 = 回溯扫遇到的第一个，两者必然同一天（§6 一把尺子）。
  *
@@ -106,10 +118,18 @@ export function buildNewCycleCounts(o) {
  * @param {(date:string)=>(number|null)} o.totalOf 合计行数
  * @param {(date:string)=>any} o.shuliangOf 同花顺条数
  * @param {(date:string)=>boolean} [o.isTradingDay]
- * @param {number} [o.maxDays] 安全阀（默认 600，正常永远走不到）
- * @returns {{counts:Map, sources:Map, fallbackDates:string[], firstDay:string|null, crossed:boolean}}
- *   `firstDay` = 最近一次破百日（D）；`crossed=false` ⇒ 回溯链里没有破百（窗口未开启）。
+ * @param {number} o.todayMin 破百下限（= NEW_CYCLE_TODAY_MIN）
+ * @param {number} o.prevBelow 破百前一日的上限（= NEW_CYCLE_PREV_BELOW）
+ * @param {number} o.endBelow 窗口关闭线（= NEW_CYCLE_WINDOW_END_BELOW）；传 null/undefined ⇒ 不启用早停（只剩硬上限）
+ * @param {number} [o.maxDays] 硬上限（默认 30）
+ * @returns {{counts:Map, sources:Map, fallbackDates:string[], firstDay:string|null, crossed:boolean,
+ *   scanned:number, belowDay:string|null, truncated:boolean, stopReason:string}}
+ *   `firstDay` = 最近一次破百日（D）；`crossed=false` ⇒ 回溯链里没有破百（窗口未开启）；
+ *   `scanned` = 实际回溯的交易日步数（性能回归用）；`truncated` = 撞到硬上限仍未判出。
  */
+/** 回溯硬上限（安全阀）：正常路径 3 天内就早停，⛔ 永远不该走到这里 */
+export const NEW_CYCLE_SCAN_MAX_DAYS = 30;
+
 export function scanNewCycleCountsBackward(o) {
   const opts = o || {};
   const today = String(opts.today || '').trim();
@@ -117,19 +137,27 @@ export function scanNewCycleCountsBackward(o) {
   const totalOf = typeof opts.totalOf === 'function' ? opts.totalOf : function () { return null; };
   const shuliangOf = typeof opts.shuliangOf === 'function' ? opts.shuliangOf : function () { return null; };
   const isTradingDay = typeof opts.isTradingDay === 'function' ? opts.isTradingDay : function () { return true; };
-  const maxDays = _num(opts.maxDays) !== null ? _num(opts.maxDays) : 600;
+  const maxDays = _num(opts.maxDays) !== null ? _num(opts.maxDays) : NEW_CYCLE_SCAN_MAX_DAYS;
   // ⚠️ 阈值从常量读（§6 不在本文件写 100 / 80 字面量）
   const TODAY_MIN = opts.todayMin;
   const PREV_BELOW = opts.prevBelow;
+  // ★ [PERF-NC-SCAN 2026-12-12] 早停阈值 = 窗口关闭线（80）。⛔ 不许用 PREV_BELOW(100) 顶替（见下方证明）。
+  const END_BELOW = _num(opts.endBelow);
 
   const counts = new Map();
   const sources = new Map();
   const fallbackDates = [];
-  const res = { counts: counts, sources: sources, fallbackDates: fallbackDates, firstDay: null, crossed: false };
+  const res = {
+    counts: counts, sources: sources, fallbackDates: fallbackDates,
+    firstDay: null, crossed: false,
+    scanned: 0, belowDay: null, truncated: false, stopReason: ''
+  };
   if (!today) return res;
 
   let newerDate = null;   // 时间上更晚的那一天（用于判「新>100 且 旧<100」）
   let newerVal = null;
+  let belowSeen = 0;      // 0=未遇早停线；1=本日即 B；2/3=补扫 B-1 / B-2
+  let finished = false;
   let d = today;
   let guard = 0;
   while (d && guard < maxDays) {
@@ -146,17 +174,39 @@ export function scanNewCycleCountsBackward(o) {
           newerVal > TODAY_MIN && got.v < PREV_BELOW) {
         res.firstDay = newerDate;
         res.crossed = true;
+        res.stopReason = 'crossed';
+        finished = true;
         break;
       }
-      newerDate = d;
-      newerVal = got.v;
+      // 🔴 [PERF-NC-SCAN 2026-12-12] 只有【有值】才推进「更晚的一天」。
+      //   旧实现把 null（该日行情未加载 / 名单为空）也写进 newerVal ⇒ 判定链当场作废
+      //   ⇒ 一路扫到 2025-01-01，历史日必然满额扫描（3-25 实测 313 次）。
+      //   §10：判不出 ≠ 0，不许让一天读不到就把整条链废掉。
+      if (got.v !== null) { newerDate = d; newerVal = got.v; }
+
+      // ★ 早停（等价性已证）：窗口「延续」要求 [D+2, today] 全部 ≥ END_BELOW。
+      //   设 B = 往回遇到的第一个「< END_BELOW」的交易日 ⇒ B 不可能落在 [D+2, today]
+      //   ⇒ B ≤ D+1 ⇒ D ≥ B-1；又 D > 100 > END_BELOW ⇒ D ≠ B ⇒ D ≥ B+1 …… 但 D+1 也可为 B，
+      //   所以 D 只可能落在 {B-1, B}，要把「B-1 是不是破百日」判出来必须再取 B-2 的计数。
+      //   ⇒ 扫到 B 后再补扫 2 天即可覆盖全部可能的 D，再往前不可能有「窗口内」的破百日。
+      if (belowSeen > 0) {
+        belowSeen++;
+        if (belowSeen > 2) { res.stopReason = 'below-window'; finished = true; break; }
+      } else if (END_BELOW !== null && got.v !== null && got.v < END_BELOW) {
+        res.belowDay = d;
+        belowSeen = 1;
+      }
     }
     let p = null;
     try { p = prevOf(d); } catch (e) { p = null; }
     const pd = String(p || '').trim();
-    if (!pd || pd >= d) break;   // 链断 / 不前进 ⇒ 停（⛔ 死循环）
+    if (!pd || pd >= d) { res.stopReason = res.stopReason || 'chain-end'; finished = true; break; }   // 链断 / 不前进 ⇒ 停（⛔ 死循环）
     d = pd;
   }
+  res.scanned = guard;
+  // 安全阀触发：没得出结论就撞到上限 ⇒ 如实留痕（§10 不许静默）
+  res.truncated = !finished;
+  if (res.truncated && !res.stopReason) res.stopReason = 'max-days';
   return res;
 }
 
