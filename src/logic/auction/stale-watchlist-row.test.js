@@ -4,6 +4,9 @@
 // （worker / numcat / manual / sql_migrate / main_migrate）。任何按日期 / 按单个 source 的
 // 修法都会留下另一批，用户换一天复盘就又看到一屏脏数据。
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   STALE_WATCHLIST_MAX_DAYS,
   OBS_CARRY_MAX_DAYS,
@@ -138,5 +141,63 @@ describe('filterStaleWatchlistRows — Data 层两个入口共用的批量过滤
   it('空 / null 输入返回空数组，不抛错（§10 空 ≠ 读失败，由调用方区分）', () => {
     expect(filterStaleWatchlistRows([])).toEqual([]);
     expect(filterStaleWatchlistRows(null)).toEqual([]);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// 【WIRING-LOCK 2026-12-12】接线静态锁 —— 「纯函数单测全绿」≠「产品真的在用它」
+//
+//   背景：12-12 复核确认读侧过滤**确实**拦住了 5330 行陈旧行（全表 19467 行按本判据过滤后，
+//   逐日「正式成员数」与 `recent_multi_data.shuliang` 239 天 0 差异 ⇒ 看板当时就是这么显示的）。
+//   但「它被谁调用」这件事**一条测试都没锁**：上面那些用例只测纯函数，任何人删掉一处调用，
+//   它们照样全绿 ⇒ 300+ 行静默复活，而且没人会发现（这正是用户说的「改不彻底」）。
+//
+//   ⛔ 只锁裸标识符（`src.includes('filterStaleWatchlistRows')`）不够：
+//      文件顶部的 import 行、以及大段解释性注释里都有这个词 ⇒ 删掉调用、留着 import
+//      或留着注释，照样假绿。11-25 就踩过「锁裸词把正当注释判成违规」的反向坑。
+//   ⛔ 也不许断言注释内容：esbuild 会删注释，且注释里提旧口径是正当留档。
+//   ✅ 做法：先剥注释，再同时锁【import 形态】+【调用形态】，三个入口各一条，缺一即红。
+//      · import 必须来自唯一实现文件 `stale-watchlist-row.js`（⛔ 不许在入口里就地重写一份判据）
+//      · 调用必须是那个真实形态（含建索引之前的赋值 / 按日 getDate 覆盖）
+// ═══════════════════════════════════════════════════════════════════════════════
+describe('接线静态锁 — 三个入口必须继续调 filterStaleWatchlistRows', () => {
+  const HERE = dirname(fileURLToPath(import.meta.url));
+  // 统一 CRLF→LF，避免 Windows 工作树把静态锁判红（仓库里有 40 个 CRLF blob）
+  const srcOf = (rel) => readFileSync(join(HERE, rel), 'utf8').replace(/\r\n/g, '\n');
+  // 剥注释：先块注释，再行注释（`(^|[^:])` 保护 `https://` 这类被啃掉）
+  const codeOf = (rel) => srcOf(rel)
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:])[ \t]*\/\/.*$/gm, '$1');
+
+  // 必须 import 自唯一实现文件（多名称 import 也认）
+  const IMPORTS_IMPL = /import\s*\{[^}]*\bfilterStaleWatchlistRows\b[^}]*\}\s*from\s*['"][^'"]*stale-watchlist-row\.js['"]/;
+
+  const CASES = [
+    {
+      file: '../../data/auction-data.js',
+      call: 'watchlistRows = filterStaleWatchlistRows(watchlistRows)',
+      why: '首屏 / 切日期的窗口拉取：过滤必须发生在「建行 + 建正式成员索引」之前，'
+        + '否则 300+ 只会被当成正式成员上屏'
+    },
+    {
+      file: '../../data/watchlist-and-metrics.js',
+      call: 'filterStaleWatchlistRows(data, function () { return date; })',
+      why: '单日补拉（按日期查询）：必须用 getDate 覆盖 row.date，'
+        + '且必须在建 cloudByStock / newWatchlistSet 之前'
+    },
+    {
+      file: '../../logic/auction/auction-helpers.js',
+      call: 'filterStaleWatchlistRows(cloudRows, function () { return date; })',
+      why: 'UI 手动「恢复」入口：不走同一判据，历史日一点恢复就把 300+ 迁移行重新灌回索引'
+    }
+  ];
+
+  CASES.forEach((c) => {
+    it(c.file + ' —— 必须 import 唯一实现 + 保留真实调用形态（' + c.why.slice(0, 24) + '…）', () => {
+      const code = codeOf(c.file);
+      expect(IMPORTS_IMPL.test(code), '该项目文件必须从 stale-watchlist-row.js 导入 filterStaleWatchlistRows'
+        + '（⛔ 不许就地重写一份判据）').toBe(true);
+      expect(code, '调用形态不能被删 / 不能被改写成另一套：' + c.call).toContain(c.call);
+    });
   });
 });
