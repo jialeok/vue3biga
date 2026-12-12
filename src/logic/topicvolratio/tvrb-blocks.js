@@ -49,6 +49,9 @@ import { judgeSingleLimitDownLowOpen, singleLimitDownLowOpenNote,
 import { judgeNewCycleTrigger, judgeAfterFirst100 } from './new-cycle-first100.js';
 // ★★ [NEW-CYCLE-CONTINUE 2026-12-03 用户口径] 第四十二/四十三条：新周期延续（总龙 + 连板最高）
 import { pickNewCycleContinue } from './new-cycle-continue.js';
+// ★★ [NEW-CYCLE-TOTAL-COUNT 2026-12-12 用户口径] 第40~43条的计数口径【唯一措辞来源】：
+//   合计 N 行 / 同花顺最近多板 N 只（降级）。⛔ 不在本文件各写一套「N 只」。
+import { countSourceText } from './new-cycle-counts.js';
 // ★★ [RULE-35 2026-11-18 用户口径] 第三十五条【30日涨幅抱团】的判定纯函数（§6 唯一实现：
 //   「30日涨幅前三里与本灰色题材块同大类的、名次最靠前的那 1 只」只在这里算一次）。
 import { pickTop30Huddle } from './top30-huddle.js';
@@ -1850,6 +1853,9 @@ export function _applyNewCycleFirst100(out, opts, list, fOpts) {
     prevCount: (_c.prevCount !== undefined) ? _c.prevCount : _c.prev,
     prev2Count: (_c.prev2Count !== undefined) ? _c.prev2Count : _c.prev2
   };
+  // 🔴 [NEW-CYCLE-TOTAL-COUNT 2026-12-12] 各数的【口径来源】（total / shuliang / null）：
+  //   本函数内多处文案要按来源分别措辞，统一在这里取一次（⛔ 不许各处自己猜「是不是合计」）。
+  const _ncSrc = (o.counts && o.counts.sources) ? o.counts.sources : {};
   const trig = judgeNewCycleTrigger(_counts);
   if (!trig.ok) {
     // ★★ [NEW-CYCLE-PENDING 2026-12-02 用户报障「11-30 还是老结果」]
@@ -1903,8 +1909,9 @@ export function _applyNewCycleFirst100(out, opts, list, fOpts) {
   //   ⚠️ 判不出（yiziCount 缺失）⇒ 不当伪破百（§10 判不出 ≠ 空仓），照常走下面的正常选票。
   if (res.yiziCount !== null && res.yiziCount < FAKE_BREACH_MIN_YIZI) {
     const _skip = '【第' + NEW_CYCLE_RULE_NO + '条 · 伪破百日】';
-    const _detail = '第' + NEW_CYCLE_RULE_NO + '条：今天虽然「首日破百」（前一交易日 ' + trig.prev +
-      ' 只 ＜ ' + NEW_CYCLE_PREV_BELOW + ' → 今天 ' + trig.today + ' 只 ＞ ' + NEW_CYCLE_TODAY_MIN + '），' +
+    const _detail = '第' + NEW_CYCLE_RULE_NO + '条：今天虽然「首日破百」（前一交易日 ' +
+      countSourceText(_ncSrc.prev, trig.prev) + ' ＜ ' + NEW_CYCLE_PREV_BELOW +
+      ' → 今天 ' + countSourceText(_ncSrc.today, trig.today) + ' ＞ ' + NEW_CYCLE_TODAY_MIN + '），' +
       '但【一字最多的题材】是【' + res.topic + '】（成员 ' + (res.count === null ? '—' : res.count) +
       ' 只），9:25 竞价一字只有 ' + res.yiziCount + ' 只（＜ ' + FAKE_BREACH_MIN_YIZI + '）' +
       '⇒ 判为【伪破百日】：破百了却凑不出 ' + FAKE_BREACH_MIN_YIZI + ' 只一字，说明是虚火、太弱，' +
@@ -2226,8 +2233,12 @@ export function _applyNewCycleFirst100(out, opts, list, fOpts) {
     note: res.note,
     calc: calcLines.slice()
   };
-  const factText = '前一交易日 ' + trig.prev + ' 只（< ' + NEW_CYCLE_PREV_BELOW + '），今天 ' +
-    trig.today + ' 只（> ' + NEW_CYCLE_TODAY_MIN + '）⇒ 最近多板首次破百 = 新周期节点。';
+  // 🔴 [NEW-CYCLE-TOTAL-COUNT 2026-12-12] 事实行按【各自口径来源】写：合计就写「合计 N 行」，
+  //   兜底条数就写「同花顺最近多板 N 只（已降级）」——⛔ 旧版一律写「N 只」，用户对不上看板上的 93。
+  const factText = '前一交易日 ' + countSourceText(_ncSrc.prev, trig.prev) +
+    '（＜ ' + NEW_CYCLE_PREV_BELOW + '），今天 ' +
+    countSourceText(_ncSrc.today, trig.today) +
+    '（＞ ' + NEW_CYCLE_TODAY_MIN + '）⇒ 首次破百 = 新周期节点。';
   out.notes.push('⚠️【第' + NEW_CYCLE_RULE_NO + '条 · 首日破百 · 新周期】' + factText +
     '【一字最多】的题材【' + res.topic + '】' + (res.count === null ? '' : '（' + res.count + ' 只') +
       (res.yiziCount === null ? '' : '，一字 ' + res.yiziCount + ' 只') + '）' +
@@ -2280,6 +2291,11 @@ export function _applyNewCycleContinue(out, opts, list, fOpts) {
     dayIndex: (ph.dayIndex === undefined) ? null : ph.dayIndex,
     firstDay: ph.firstDay || null,
     todayCount: (ph.todayCount === undefined) ? null : ph.todayCount,
+    // 🔴 [NEW-CYCLE-TOTAL-COUNT 2026-12-12] 计数的【口径来源】与「窗口是哪天关的」：
+    //   说明区必须能写「今天合计 93 行 ≥ 80 ⇒ 窗口内」/「12-07 合计 77 行 ＜ 80 ⇒ 关闭」，⛔ 不许只说「N 只」。
+    countSource: ph.countSource || null,
+    closedAt: ph.closedAt || null,
+    closedCount: (ph.closedCount === undefined) ? null : ph.closedCount,
     ruleNo: null,
     topic: '',
     count: null,
@@ -2298,7 +2314,20 @@ export function _applyNewCycleContinue(out, opts, list, fOpts) {
     if (ph.note) out.notes.push('⚠️【第' + NEW_CYCLE_CONTINUE_RULE_NO + '/' + NEW_CYCLE_WINDOW_RULE_NO + '条】' + ph.note);
     return res;
   }
-  if (ph.phase !== 'continue') return res;
+  if (ph.phase !== 'continue') {
+    // 🔴 [NEW-CYCLE-TOTAL-COUNT 2026-12-12 用户报障「结果总会漂移，没有一套稳定的计算机制」]
+    //   窗口关闭必须把【原因 + 具体哪一天 + 当时的数】写出来。
+    //   旧实现这里什么都不写 ⇒ 12-07 用户看到「突然回到规则①」却没有任何解释，只好像盲猜。
+    if (ph.closedAt) {
+      res.note = '新周期窗口【关闭】：最近一次首日破百 D=' + (ph.firstDay || '—') +
+        '；' + String(ph.closedAt) + ' ' + countSourceText(res.countSource, res.closedCount) +
+        ' ＜ ' + NEW_CYCLE_WINDOW_END_BELOW +
+        ' ⇒ 从该日起恢复旧规则（第' + NEW_CYCLE_CONTINUE_RULE_NO + '/' + NEW_CYCLE_WINDOW_RULE_NO + '条不再接管）。' +
+        (res.todayCount === null ? '' : '今天 ' + countSourceText(res.countSource, res.todayCount) + '。');
+      out.notes.push('⚠️【第' + NEW_CYCLE_CONTINUE_RULE_NO + '/' + NEW_CYCLE_WINDOW_RULE_NO + '条】' + res.note);
+    }
+    return res;
+  }
 
   // ★★ [FAKE-BREACH 2026-12-07 用户口径] 窗口起点 D 是【伪破百日】⇒ 第42/43条不启动、彻底回旧规则。
   //   用户原话：「D+1 空仓后，从 D+2 起彻底回到旧规则（第 42/43 条的新周期窗口不启动）；
@@ -2323,6 +2352,12 @@ export function _applyNewCycleContinue(out, opts, list, fOpts) {
   res.topic = String(topicBlock.topic || '');
   res.count = _num(topicBlock.count);
   res.ruleNo = (ph.dayIndex === 2) ? NEW_CYCLE_CONTINUE_RULE_NO : NEW_CYCLE_WINDOW_RULE_NO;
+
+  // 🔴 [NEW-CYCLE-TOTAL-COUNT 2026-12-12] 窗口【在窗口内】也要把口径写清楚：
+  //   「今天合计 93 行 ≥ 80 ⇒ 继续」才是用户能对上账的说法（旧版只说「N 只」，用户对不上 77 / 93）。
+  out.notes.push('ℹ️【第' + res.ruleNo + '条 · 新周期窗口】最近一次首日破百 D=' + (res.firstDay || '—') +
+    '（今天 = D+' + res.dayIndex + '）；今天 ' + countSourceText(res.countSource, res.todayCount) +
+    ' ≥ ' + NEW_CYCLE_WINDOW_END_BELOW + ' ⇒ 窗口内，继续按新周期方法选股。');
 
   // ② 选票（纯函数）
   const streakMap = (o.streakByName instanceof Map) ? o.streakByName : null;
@@ -2530,8 +2565,8 @@ function _buildNewCycleContinueBlock(rows, list, fOpts, meta) {
     picks: facts,
     notes: [
       '⚠️ 本行【不是】常规题材选股的结果：它按【首日破百后 D+2 起的新周期窗口】单独选出。',
-      '【窗口】D=首日破百（第40条）→ D+1 空仓（第41条）→ D+2 起用本方法（第42条 / D+3 以后第43条）⇒ ' +
-        '某天早盘竞价看板数量 < ' + NEW_CYCLE_WINDOW_END_BELOW + ' ⇒ 恢复原规则。',
+      '【窗口】D=首日破百（第40条）→ D+1 持有/买入昨日龙（第41条）→ D+2 起用本方法（第42条 / D+3 以后第43条）⇒ ' +
+        '某天【看板合计行数】＜ ' + NEW_CYCLE_WINDOW_END_BELOW + ' ⇒ 恢复原规则（⛔ 不是同花顺条数）。',
       '【选票】数量最多的题材里：① 20日涨幅（9:26 竞价口径）名次最靠前的那只 = 题材总龙；' +
         '② 连板最高（昨天收盘连板数）的那只；③ 两只相同 ⇒ 只买 1 只。',
       '【资格】只主板；竞价一字【照常选进、只挂「' + AUCTION_YIZI_WAIT_TAG + '」标签】（⛔ 不排除、不顺延）；' +

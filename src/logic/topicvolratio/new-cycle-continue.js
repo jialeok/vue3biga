@@ -29,16 +29,21 @@ function _num(v) {
 }
 
 /**
- * @param {Map<string, any>|object} countsByDate 交易日 → 数量（`recent_multi_data.shuliang`，缺交易日自动跳过）
+ * @param {Map<string, any>|object} countsByDate 交易日 → 数量
+ *   ⚠️ [NEW-CYCLE-TOTAL-COUNT 2026-12-12] 值是【看板合计行数】优先（`new-cycle-counts.js` 已归一），
+ *      ⛔ 不再直接吃 `recent_multi_data.shuliang`（那是同花顺条数，12-07 会差 16 行、把窗口误判关闭）。
  * @param {string} today 展示日 YYYY-MM-DD
  * @returns {{ok:boolean, phase:'none'|'trigger'|'cash'|'continue', dayIndex:number|null,
- *            firstDay:string|null, todayCount:number|null, note:string}}
+ *            firstDay:string|null, todayCount:number|null, note:string,
+ *            closedAt:string|null, closedCount:number|null}}
+ *   `closedAt` = 窗口内第一个「＜ END_BELOW」的交易日（phase 因此变 none）；没关闭 ⇒ null。
  */
 export function resolveNewCyclePhase(countsByDate, today) {
   const d = String(today || '').trim();
   const map = countsByDate instanceof Map ? countsByDate : null;
   if (!d || !map || !map.size) {
-    return { ok: false, phase: 'none', dayIndex: null, firstDay: null, todayCount: null, note: '「最近多板」计数未就绪 ⇒ 新周期窗口判不出。' };
+    return { ok: false, phase: 'none', dayIndex: null, firstDay: null, todayCount: null,
+      closedAt: null, closedCount: null, note: '「最近多板」计数未就绪 ⇒ 新周期窗口判不出。' };
   }
   const rows = [];
   map.forEach(function(v, k) {
@@ -50,7 +55,8 @@ export function resolveNewCyclePhase(countsByDate, today) {
   rows.sort(function(a, b) { return a.d < b.d ? -1 : (a.d > b.d ? 1 : 0); });
   const t = rows.length - 1;
   if (t < 0 || rows[t].d !== d) {
-    return { ok: false, phase: 'none', dayIndex: null, firstDay: null, todayCount: null, note: '今天的「最近多板」计数未到 ⇒ 新周期窗口判不出。' };
+    return { ok: false, phase: 'none', dayIndex: null, firstDay: null, todayCount: null,
+      closedAt: null, closedCount: null, note: '今天的「最近多板」计数未到 ⇒ 新周期窗口判不出。' };
   }
   const todayCount = rows[t].v;
 
@@ -60,23 +66,28 @@ export function resolveNewCyclePhase(countsByDate, today) {
     if (rows[i].v > NEW_CYCLE_TODAY_MIN && rows[i - 1].v < NEW_CYCLE_PREV_BELOW) lastCross = i;
   }
   if (lastCross < 0) {
-    return { ok: true, phase: 'none', dayIndex: null, firstDay: null, todayCount: todayCount, note: '' };
+    return { ok: true, phase: 'none', dayIndex: null, firstDay: null, todayCount: todayCount,
+      closedAt: null, closedCount: null, note: '' };
   }
   const firstDay = rows[lastCross].d;
   const dayIndex = t - lastCross;
   if (dayIndex === 0) {
-    return { ok: true, phase: 'trigger', dayIndex: 0, firstDay: firstDay, todayCount: todayCount, note: '' };
+    return { ok: true, phase: 'trigger', dayIndex: 0, firstDay: firstDay, todayCount: todayCount,
+      closedAt: null, closedCount: null, note: '' };
   }
   if (dayIndex === 1) {
-    return { ok: true, phase: 'cash', dayIndex: 1, firstDay: firstDay, todayCount: todayCount, note: '' };
+    return { ok: true, phase: 'cash', dayIndex: 1, firstDay: firstDay, todayCount: todayCount,
+      closedAt: null, closedCount: null, note: '' };
   }
   // D+2 起：只要窗口内（D+2..今天）有一天 < 80 ⇒ 窗口结束、恢复旧规则
   for (let i = lastCross + 2; i <= t; i++) {
     if (rows[i].v < END_BELOW) {
-      return { ok: true, phase: 'none', dayIndex: null, firstDay: firstDay, todayCount: todayCount, note: '' };
+      return { ok: true, phase: 'none', dayIndex: null, firstDay: firstDay, todayCount: todayCount,
+        closedAt: rows[i].d, closedCount: rows[i].v, note: '' };
     }
   }
-  return { ok: true, phase: 'continue', dayIndex: dayIndex, firstDay: firstDay, todayCount: todayCount, note: '' };
+  return { ok: true, phase: 'continue', dayIndex: dayIndex, firstDay: firstDay, todayCount: todayCount,
+    closedAt: null, closedCount: null, note: '' };
 }
 
 /**

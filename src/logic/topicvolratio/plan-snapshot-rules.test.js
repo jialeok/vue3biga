@@ -401,7 +401,8 @@ describe('tvrb · [RULES-BUMP-ALL] 规则升级后历史日也重算', () => {
     // ★★ [LIFE-ONE-DAY 2026-12-11] 第三十七条「续命只续一天」⇒ 84 → 85
     // ★★ [GRAY-NO-INHERIT 2026-12-12] 灰行（没买）次日不续命 ⇒ 85 → 86
     // ★★ [SINGLE-LD-TOPIC 2026-12-12] 第47条：题材龙一因46灰 ⇒ 同题材连带灰 ⇒ 86 → 87
-    expect(TVRB_RULES_VERSION).toBe(87);
+    // 🔴 [NEW-CYCLE-TOTAL-COUNT 2026-12-12] 第40~43条计数口径改为看板「合计 N 行」（12-07 77→93）⇒ 87 → 88
+    expect(TVRB_RULES_VERSION).toBe(88);
   });
 
   // ★★ [ABN-MAINBOARD-GUARD 2026-11-14] 第三十四条「全场十日涨幅最高票」只认主板。
@@ -572,7 +573,8 @@ describe('tvrb · [RULES-BUMP-ALL] 规则升级后历史日也重算', () => {
     // ★★ [LIFE-ONE-DAY 2026-12-11] 第三十七条「续命只续一天」⇒ 84 → 85
     // ★★ [GRAY-NO-INHERIT 2026-12-12] 灰行（没买）次日不续命 ⇒ 85 → 86
     // ★★ [SINGLE-LD-TOPIC 2026-12-12] 第47条：题材龙一因46灰 ⇒ 同题材连带灰 ⇒ 86 → 87
-    expect(TVRB_RULES_VERSION).toBe(87);
+    // 🔴 [NEW-CYCLE-TOTAL-COUNT 2026-12-12] 第40~43条计数口径改为看板「合计 N 行」（12-07 77→93）⇒ 87 → 88
+    expect(TVRB_RULES_VERSION).toBe(88);
     expect(_swCacheNo(readFileSync('public/sw.js', 'utf8'))).toBeGreaterThanOrEqual(67);
   });
 

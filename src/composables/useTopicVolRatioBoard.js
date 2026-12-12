@@ -196,8 +196,9 @@ import { getRange20WindowDates, RANGE20_PROBE_DAYS, isAfterCloseOf } from '../lo
 import { fetchDailyPctRange } from '../data/daily-pct-range.js';
 // ★★ [ROUNDABOUT 2026-11-29 用户口径] 第三十九条「绕异动成功」的三天竞价口径偏离事实
 import { readRoundaboutAbnormalFact } from '../data/roundabout-abnormal-fact.js';
-// ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条「首日破百 · 新周期」的三日「最近多板」计数
-//   = recent_multi_data.shuliang（看板顶部那个合计行数，与用户看到的完全同源）。
+// ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条「首日破百 · 新周期」的三日计数
+//   = 看板第一页【合计 N 行】（正式成员 + 自动补），与用户看到的统计条完全同源。
+//   🔴 [NEW-CYCLE-TOTAL-COUNT 2026-12-12] 旧注释写的 `recent_multi_data.shuliang` 是错的（那是同花顺条数）。
 import { getRecentMultiData, isRecentMultiHydrated } from '../data/jiwang-data.js';
 // ★ 买点侧专用龙位（= 同一把尺子 computeDragonRankMap，只把十日涨幅换成 9:26 口径那份）
 import { rankDragonsWithPctMap } from '../logic/decision/decision-rules.js';
@@ -246,8 +247,13 @@ import { _dbgLog } from '../data/debug-log.js';
 import { _getLocalTodayStr } from '../logic/tagTitles/rules.js';
 // §6：题材组序口径的常量只有一处定义（decision-mode.js），⛔ 别在本文件写字面量 'volRatio'。
 import { MODE_VOL_RATIO } from '../logic/decision/decision-mode.js';
-// ★★ [NEW-CYCLE-CONTINUE 2026-12-03] 第四十二/四十三条的窗口阶段（纯函数，扫全表计数）
+// ★★ [NEW-CYCLE-CONTINUE 2026-12-03] 第四十二/四十三条的窗口阶段（纯函数，扫计数表）
 import { resolveNewCyclePhase } from '../logic/topicvolratio/new-cycle-continue.js';
+// ★★ [NEW-CYCLE-TOTAL-COUNT 2026-12-12 用户口径] 第40~43条的「数量」唯一口径 = 看板第一页【合计 N 行】
+//   （正式成员 + 自动补），⛔ 不是同花顺「最近多板」条数。12-07 实测 条数 77 vs 合计 93。
+import { scanNewCycleCountsBackward } from '../logic/topicvolratio/new-cycle-counts.js';
+// 阈值只读常量（§6，⛔ 不在这里写 100 / 80 字面量）
+import { NEW_CYCLE_TODAY_MIN, NEW_CYCLE_PREV_BELOW } from '../logic/topicvolratio/tvrb-constants.js';
 import {
   buildTopicVolRatioPlan,
   buildTvrbRulesLines,
@@ -2191,24 +2197,51 @@ export function useTopicVolRatioBoard() {
   }
 
   /**
+   * 某交易日「合计 N 行」（= 正式成员 + 自动补）。§6 单一实现 = `board-total-count.js`，⛔ 不在这里重算。
+   * §10：判不出（行情未加载 / 名单为空）⇒ null，⛔ 不返回 0 冒充「真的没有」。
+   */
+  const _ncTotalOf = function(x) {
+    const dd = String(x || '').trim();
+    if (!dd) return null;
+    try {
+      const b = computeAuctionBoardTotal(dd);
+      return (b && typeof b.total === 'number') ? b.total : null;
+    } catch (e) {
+      return null;
+    }
+  };
+
+  /**
    * ★★ [FAKE-BREACH 2026-12-07 用户口径] 新周期窗口的【阶段 + 起点 D】—— 提前算一次：
    *   ① `data` 里的第40/41/42/43条共用这一份（§6 不在两处各算一遍）；
    *   ② D+2 起要判「窗口起点是不是伪破百日」，那是【跨日存档事实】，需要一个按 D 日期的读取触发点。
-   *   口径与 `data` 原来那段逐字一致（`recent_multi_data` 全表 + 只纳入真实交易日）。
+   *
+   * 🔴 [NEW-CYCLE-TOTAL-COUNT 2026-12-12 用户口径] 计数口径 = 看板第一页【合计 N 行】，⛔ 不是同花顺条数。
+   *   用户原话：「我都是按照合计的来计算了，12月7日，最近多板源确实是77，但是合计的是93条啊……
+   *     要用合计的，不是同花顺最近多板源数量。」
+   *   ⇒ 计算全部走 `new-cycle-counts.js`（合计优先、判不出回落条数），⛔ 本处不再自己读 `shuliang`。
+   *   ⚠️ 成本：从今天沿交易日链【回溯到最近一次破百】即停（不是全表 239 天逐日算合计），
+   *      正常窗口只有 2~10 天 ⇒ 切日期不会因此变卡（[PERF 2026-12-08] 的约束照旧）。
    */
   const _ncWindowPhase = computed(function() {
     const d = String(currentDate.value || '').trim();
     if (!d) return null;
     const rm = getRecentMultiData() || {};
-    const counts = new Map();
-    Object.keys(rm).forEach(function(k) {
-      if (!isTradingDay(k)) return;
-      const r = rm[k];
-      const n = (r && r.shuliang !== null && r.shuliang !== undefined && r.shuliang !== '')
-        ? Number(r.shuliang) : NaN;
-      counts.set(k, isFinite(n) ? n : null);
+    const scanned = scanNewCycleCountsBackward({
+      today: d,
+      prevOf: function(x) { try { return getPreviousTradingDay(x) || null; } catch (e) { return null; } },
+      totalOf: function(x) { return _ncTotalOf(x); },
+      shuliangOf: function(x) { const r = rm[x]; return r ? r.shuliang : null; },
+      isTradingDay: isTradingDay,
+      todayMin: NEW_CYCLE_TODAY_MIN,
+      prevBelow: NEW_CYCLE_PREV_BELOW
     });
-    return resolveNewCyclePhase(counts, d);
+    const ph = resolveNewCyclePhase(scanned.counts, d);
+    // 把口径来源一并带出去（说明区要写清「今天合计 N 行 ⇒ 窗口内 / 关闭」）
+    ph.countSource = (scanned.sources instanceof Map) ? (scanned.sources.get(d) || null) : null;
+    ph.todayCount = (scanned.counts instanceof Map && scanned.counts.has(d)) ? scanned.counts.get(d) : null;
+    ph.fallbackDates = scanned.fallbackDates || [];
+    return ph;
   });
 
   /**
@@ -2657,23 +2690,39 @@ export function useTopicVolRatioBoard() {
       })();
 
       // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条「首日破百 · 新周期」的三日计数。
-      //   口径 = recent_multi_data.shuliang（看板顶部「最近多板」合计行数），
+      //   🔴 [NEW-CYCLE-TOTAL-COUNT 2026-12-12 用户口径] 口径 = 看板第一页【合计 N 行】（正式成员 + 自动补），
+      //      ⛔ 不是 `recent_multi_data.shuliang`。12-07 实测 条数 77 vs 合计 93 ——
+      //      旧注释把两者当成同一件事，是这次错判的文字根源，已改正。
       //   「前两个交易日」按交易日链（getPreviousTradingDay，跳过周末 / 节假日）。
       //   ⚠️ 计数未 hydrate（首帧）⇒ null ⇒ 规则层判不出、不施加限制；hydrate 完成后
       //      reactive 缓存会让本 computed 自动重算（与其它跨日输入同一条 §10 红线）。
       const _ncPrevPrev = pd ? (getPreviousTradingDay(pd) || '') : '';
       // ★★ [AFTER-FIRST100 2026-12-03 用户口径] 第四十一条要判「昨天是不是【首日】破百」：
-      //   需要 T-3（前一交易日的前二日）也 < 80 ⇒ 多取一天计数（同一份 recent_multi_data，⛔ 不新开请求口径）。
+      //   需要 T-3（前一交易日的前二日）也 < 100 ⇒ 多取一天计数（同一把尺子，⛔ 不新开请求口径）。
       const _ncPrevPrev2 = _ncPrevPrev ? (getPreviousTradingDay(_ncPrevPrev) || '') : '';
       const _ncRm = getRecentMultiData() || {};
-      const _ncCountOf = function (dd) {
-        const r = dd ? _ncRm[dd] : null;
+      // 合计优先、判不出回落条数（与 `_ncWindowPhase` 同一把尺子 ⇒ 破百日与窗口关闭口径不会打架）
+      // ⚠️ 本次 computed 内做一次性 memo：合计 + 来源要各取一次，避免同一天重复装配 row-groups。
+      const _ncTotalMemo = new Map();
+      const _ncTotalCached = function (x) {
+        if (_ncTotalMemo.has(x)) return _ncTotalMemo.get(x);
+        const v = _ncTotalOf(x);
+        _ncTotalMemo.set(x, v);
+        return v;
+      };
+      const _ncCountFactOf = function (dd) {
+        const x = String(dd || '').trim();
+        if (!x) return { v: null, source: null };
+        const t = _ncTotalCached(x);
+        if (t !== null && t > 0) return { v: t, source: 'total' };
+        const r = x ? _ncRm[x] : null;
         const n = (r && r.shuliang !== null && r.shuliang !== undefined && r.shuliang !== '')
           ? Number(r.shuliang) : NaN;
-        return isFinite(n) ? n : null;
+        return isFinite(n) ? { v: n, source: 'shuliang' } : { v: null, source: null };
       };
+      const _ncCountOf = function (dd) { return _ncCountFactOf(dd).v; };
       // ★★ [NEW-CYCLE-CONTINUE 2026-12-03 用户口径] 第四十二/四十三条的窗口阶段：
-      //   用【全表 recent_multi_data】按交易日链扫「最近一次首日破百 → D+2 起 → 某天 <80 结束」，
+      //   沿交易日链扫「最近一次首日破百 → D+2 起 → 某天 <80 结束」，
       //   ⛔ 不用「今天往前数 3 天」硬猜（跨多次破百会算错）。今天计数没到 ⇒ ok:false（不定稿）。
       //   🔴 [TDZ-FIX 2026-12-03 用户报障「Cannot access 'gk' before initialization」]
       //      本段必须放在 `_ncRm` / `_ncCountOf` 的 const 声明【之后】——之前插在前面触发暂时性死区。
@@ -2682,7 +2731,10 @@ export function useTopicVolRatioBoard() {
       //   ⇒ 建窗口用 map 时只纳入【真实交易日】（看板顶部的交易日链同一判据），
       //     ⛔ 不物理删除数据库行（避免误杀正常数据），只过滤计算输入。
       // ★ [FAKE-BREACH 2026-12-07] 阶段改为读提前算好的 `_ncWindowPhase`（与「窗口起点存档」同一份输入，
-      //   §6 不在两处各算一遍；口径完全一致：`recent_multi_data` 全表 + 只纳入真实交易日）。
+      //   §6 不在两处各算一遍）。
+      // 🔴 [NEW-CYCLE-TOTAL-COUNT 2026-12-12 用户口径] 该 computed 已改成「合计优先 + 从今天回溯到最近一次破百」，
+      //   口径 = 看板第一页「合计 N 行」（正式成员 + 自动补），⛔ 不是同花顺条数；
+      //   `_ncCountOf` 与它同一把尺子（合计优先、判不出回落条数），⛔ 不许一处合计一处条数。
       const _ncPhase = _ncWindowPhase.value || resolveNewCyclePhase(new Map(), d);
       // ★★ [TOPIC-SOURCE 2026-12-03 用户报障「题材数量你计算不对吧」] ★★
       //   第42/43条按「数量最多题材」、第40条按「竞价一字最多题材」，都必须和
@@ -2956,8 +3008,16 @@ export function useTopicVolRatioBoard() {
           today: _ncCountOf(d),
           prev: _ncCountOf(pd),
           prev2: _ncCountOf(_ncPrevPrev),
-          // ★ 第四十一条「首日破百次日」判定用（T-3 < 80 才能证明 T-1 是【首次】过百）
-          prev3: _ncCountOf(_ncPrevPrev2)
+          // ★ 第四十一条「首日破百次日」判定用（T-3 < 100 才能证明 T-1 是【首次】过百）
+          prev3: _ncCountOf(_ncPrevPrev2),
+          // 🔴 [NEW-CYCLE-TOTAL-COUNT 2026-12-12] 每个数各自的【口径来源】（total = 看板合计行数 /
+          //   shuliang = 同花顺条数兜底），说明区据此写「合计 N 行」而不是含糊的「N 只」（§10 不许猜）。
+          sources: {
+            today: _ncCountFactOf(d).source,
+            prev: _ncCountFactOf(pd).source,
+            prev2: _ncCountFactOf(_ncPrevPrev).source,
+            prev3: _ncCountFactOf(_ncPrevPrev2).source
+          }
         },
         streakByName: rec.streakMap || null,
         // ★★ [NEW-CYCLE-CONTINUE 2026-12-03 用户口径] 第四十二/四十三条：

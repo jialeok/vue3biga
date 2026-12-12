@@ -111,7 +111,8 @@ export function judgeAfterFirst100(counts) {
   return {
     ok: true, hit: hit, today: today, prev: prev, prev2: prev2, prev3: prev3,
     note: hit
-      ? ('前一交易日 ' + prev + ' 只（首次 > 100；前二交易日 ' + prev2 + ' < 100）⇒ 今天是首日破百次日。')
+      ? ('前一交易日 ' + prev + '（首次 ＞ ' + NEW_CYCLE_TODAY_MIN + '；前二交易日 ' + prev2 + ' ＜ ' +
+        NEW_CYCLE_PREV_BELOW + '）⇒ 今天是首日破百次日。')
       : ''
   };
 }
