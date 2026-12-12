@@ -31,7 +31,7 @@ function _num(v) {
 /**
  * @param {Map<string, any>|object} countsByDate 交易日 → 数量
  *   ⚠️ [NEW-CYCLE-TOTAL-COUNT 2026-12-12] 值是【看板合计行数】优先（`new-cycle-counts.js` 已归一），
- *      ⛔ 不再直接吃 `recent_multi_data.shuliang`（那是同花顺条数，12-07 会差 16 行、把窗口误判关闭）。
+ *      ⛔ 不再直接吃「同花顺最近多板条数」（12-07 会差 16 行、把窗口误判关闭）。
  * @param {string} today 展示日 YYYY-MM-DD
  * @returns {{ok:boolean, phase:'none'|'trigger'|'cash'|'continue', dayIndex:number|null,
  *            firstDay:string|null, todayCount:number|null, note:string,

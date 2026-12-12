@@ -251,7 +251,8 @@ import { MODE_VOL_RATIO } from '../logic/decision/decision-mode.js';
 import { resolveNewCyclePhase } from '../logic/topicvolratio/new-cycle-continue.js';
 // ★★ [NEW-CYCLE-TOTAL-COUNT 2026-12-12 用户口径] 第40~43条的「数量」唯一口径 = 看板第一页【合计 N 行】
 //   （正式成员 + 自动补），⛔ 不是同花顺「最近多板」条数。12-07 实测 条数 77 vs 合计 93。
-import { scanNewCycleCountsBackward } from '../logic/topicvolratio/new-cycle-counts.js';
+//   用户原话：「不能一下这，一下子那的，要改就要改彻底」⇒ 单日口径判断也只有一处（`resolveCountFact`）。
+import { scanNewCycleCountsBackward, resolveCountFact } from '../logic/topicvolratio/new-cycle-counts.js';
 // 阈值只读常量（§6，⛔ 不在这里写 100 / 80 字面量）
 import { NEW_CYCLE_TODAY_MIN, NEW_CYCLE_PREV_BELOW } from '../logic/topicvolratio/tvrb-constants.js';
 import {
@@ -2712,13 +2713,12 @@ export function useTopicVolRatioBoard() {
       };
       const _ncCountFactOf = function (dd) {
         const x = String(dd || '').trim();
-        if (!x) return { v: null, source: null };
-        const t = _ncTotalCached(x);
-        if (t !== null && t > 0) return { v: t, source: 'total' };
-        const r = x ? _ncRm[x] : null;
-        const n = (r && r.shuliang !== null && r.shuliang !== undefined && r.shuliang !== '')
-          ? Number(r.shuliang) : NaN;
-        return isFinite(n) ? { v: n, source: 'shuliang' } : { v: null, source: null };
+        if (!x) return { v: null, source: null, degraded: false };
+        // ⛔ 这里不再自己写「合计 or 条数」的判断：一律走 logic 层唯一实现（§6 一处兜底）
+        return resolveCountFact(x, {
+          totalOf: _ncTotalCached,
+          shuliangOf: function (d) { const r = _ncRm[d]; return r ? r.shuliang : null; }
+        });
       };
       const _ncCountOf = function (dd) { return _ncCountFactOf(dd).v; };
       // ★★ [NEW-CYCLE-CONTINUE 2026-12-03 用户口径] 第四十二/四十三条的窗口阶段：

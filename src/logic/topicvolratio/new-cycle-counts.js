@@ -27,15 +27,24 @@ function _num(v) {
 }
 
 /**
- * 单日计数（合计优先，判不出回落条数）。
- * total > 0 才算「算出来了」：0 行既可能是真的空、也可能是行情没加载，§10 按判不出处理。
+ * 单日计数口径（**唯一实现**，全链共用）：合计优先，判不出才回落条数。
+ *   · total > 0 才算「算出来了」——0 行既可能是真的空、也可能是行情没加载，§10 按判不出处理；
+ *   · 🔴 回落是【降级】，不是换口径：来源会带 `source='shuliang'`，上层必须标注「已降级」（⛔ 不许静默）。
+ *   · ⛔ 组合式 / 规则层一律调本函数，⛔ 不许各自再写一遍「合计 or 条数」的判断（那正是遗留问题的来源）。
+ *
+ * @param {string} date YYYY-MM-DD
+ * @param {{totalOf:Function, shuliangOf:Function}} api
+ * @returns {{v:number|null, source:string|null, degraded:boolean}}
  */
-function _countAt(date, totalOf, shuliangOf) {
+export function resolveCountFact(date, api) {
+  const a = api || {};
+  const totalOf = typeof a.totalOf === 'function' ? a.totalOf : function () { return null; };
+  const shuliangOf = typeof a.shuliangOf === 'function' ? a.shuliangOf : function () { return null; };
   let total = null;
   try { total = _num(totalOf(date)); } catch (e) { total = null; }
-  if (total !== null && total > 0) return { v: total, source: COUNT_SOURCE_TOTAL };
+  if (total !== null && total > 0) return { v: total, source: COUNT_SOURCE_TOTAL, degraded: false };
   const s = _num(shuliangOf(date));
-  return { v: s, source: s === null ? null : COUNT_SOURCE_SHULIANG };
+  return { v: s, source: s === null ? null : COUNT_SOURCE_SHULIANG, degraded: s !== null };
 }
 
 /**
@@ -73,7 +82,7 @@ export function buildNewCycleCounts(o) {
     const date = String((r && r.date) || '').trim();
     if (!date) return;
     try { if (!isTradingDay(date)) return; } catch (e) { return; }
-    const got = _countAt(date, totalOf, shuliangOf);
+    const got = resolveCountFact(date, { totalOf: totalOf, shuliangOf: shuliangOf });
     counts.set(date, got.v);
     sources.set(date, got.source);
     if (got.source === COUNT_SOURCE_SHULIANG) fallbackDates.push(date);
@@ -128,7 +137,7 @@ export function scanNewCycleCountsBackward(o) {
     let trading = true;
     try { trading = !!isTradingDay(d); } catch (e) { trading = true; }
     if (trading) {
-      const got = _countAt(d, totalOf, shuliangOf);
+      const got = resolveCountFact(d, { totalOf: totalOf, shuliangOf: shuliangOf });
       counts.set(d, got.v);
       sources.set(d, got.source);
       if (got.source === COUNT_SOURCE_SHULIANG) fallbackDates.push(d);
