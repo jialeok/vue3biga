@@ -20,7 +20,9 @@ import { _applyPrevEbbSecondNoBuy, _applyLeaderLimitDownNoBuy, _applySecondTopic
   // ★★ [PREV-REVERSAL 2026-12-09 用户口径] 第四十五条：前两日跌停 + 水下反包却没封板 ⇒ 抢购高潮、这一行不买
   _applyPrevReversalNoBuy,
   // ★★ [SINGLE-LIMITDOWN 2026-12-10 用户口径] 第四十六条：D-1 几乎跌停 + D 竞价 < −3%（D-2 不是跌停）⇒ 这一行不买
-  _applySingleLimitDownNoBuy } from './tvrb-blocks.js';
+  _applySingleLimitDownNoBuy,
+  // ★★ [SINGLE-LD-TOPIC 2026-12-12 用户口径] 第四十七条：题材龙一因46灰 ⇒ 同题材其它票连带灰
+  _applySingleLimitDownTopicBan } from './tvrb-blocks.js';
 // ★★ [PREV-LIMITDOWN 2026-12-08 用户口径 · 铁律 4] 第四十四条的卖点侧说明（与买点侧同源同措辞）
 import { prevLimitDownLowOpenSellNote } from './prev-limitdown-low-open.js';
 // ★★ [PREV-REVERSAL 2026-12-09 用户口径 · 铁律 4] 第四十五条：判定 + 买卖两侧说明。
@@ -31,7 +33,9 @@ import { prevLimitDownLowOpenSellNote } from './prev-limitdown-low-open.js';
 import { judgePrevReversalNoLimit, prevReversalSellNote } from './prev-reversal-no-limit.js';
 // ★★ [SINGLE-LIMITDOWN 2026-12-10 用户口径 · 铁律 4] 第四十六条：判定 + 卖点侧说明（与买点侧同源）
 import { judgeSingleLimitDownLowOpen, singleLimitDownLowOpenSellNote } from './single-limitdown-low-open.js';
-import { PREV_REVERSAL_SELL_TAG, SINGLE_LD_SELL_TAG } from './tvrb-constants.js';
+// ★★ [SINGLE-LD-TOPIC 2026-12-12 用户口径 · 铁律 4] 第四十七条：卖点侧说明（与买点侧同源）
+import { singleLdTopicBanSellNote } from './single-ld-topic-ban.js';
+import { PREV_REVERSAL_SELL_TAG, SINGLE_LD_SELL_TAG, SINGLE_LD_TOPIC_SELL_TAG } from './tvrb-constants.js';
 // ★★ [PREV-LIMITDOWN 2026-12-08 用户口径] 第四十四条的事实取数：D-1 / D-2 收盘涨幅 + 今日竞价涨幅。
 //   · `getPreviousTradingDay` = 交易日链唯一实现（跳过周末 / 节假日），用 D-1 反推 D-2；
 //   · `getStockHistoryValue` = 逐日行内存缓存（首屏整段拉入）⇒ 同步、0 请求、0 抓取额度；
@@ -2930,6 +2934,13 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
     }
   });
 
+  // ★★ [SINGLE-LD-TOPIC 2026-12-12 用户口径] 第四十七条【题材龙一单日跌停 ⇒ 同题材连带灰】：
+  //   ⚠️ 必须紧跟在第46条之后：46 先把【20日题材龙一】灰化（`singleLimitDownNoBuy=true`），
+  //      47 才认得出触发源；⛔ 放在 46 之前 = 判不出 ⇒ 整条规则静默失效。
+  //   ⚠️ 必须在卖点段之前：剔出 buyNames 要赶在卖点判「今天又进买点 ⇒ 持有」之前（铁律 4）。
+  //   结果留在 `out.singleLdTopicBan` 供卖点侧同步（names / leaders）。
+  out.singleLdTopicBan = _applySingleLimitDownTopicBan(out);
+
   // ★★ [ROUNDABOUT 2026-11-29 用户口径] 第三十九条【绕异动成功（假死回生）】：
   //   前两个交易日（同一窗口）连续两天逼近红线、当天脱离且 9:25 竞价高开 ⇒ 命中股是今天【唯一可买】。
   //   · 只覆盖 `out.blocks`（常规题材块）：其它票灰化 + 标签【绕异动 · 其它不买】、剔出 buyNames；
@@ -3273,6 +3284,29 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
           it.holdTag = '';
           it.actionNote = singleLimitDownLowOpenSellNote(judged) + (_oldNote ? ' ' + _oldNote : '');
           it.singleLimitDownNoBuy = true;
+        });
+      });
+    })();
+
+    // ★★ [SINGLE-LD-TOPIC 2026-12-12 用户口径 · 铁律 4] 第四十七条卖点侧同步：
+    //   买点侧把同题材其它票连带灰化 ⇒ 卖点侧原来标【持有】的那一行必须改成【走弱卖】，
+    //   并写同一句原因（用户「两侧文案要同步，不然根本不清楚为什么选它/为什么这个动作」）。
+    (function () {
+      const _sldt = out.singleLdTopicBan || {};
+      const _names = Array.isArray(_sldt.names) ? _sldt.names : [];
+      if (!_names.length) return;
+      const _set = new Set(_names.map(function (n) { return String(n || '').trim(); }).filter(Boolean));
+      const _leader = Array.isArray(_sldt.leaders) ? _sldt.leaders.join('、') : '';
+      (out.sell || []).forEach(function (g) {
+        (g && Array.isArray(g.items) ? g.items : []).forEach(function (it) {
+          if (!it || !it.name || !_set.has(String(it.name).trim())) return;
+          if (it.singleLimitDownNoBuy === true) return;   // 46 自己更具体，保留原标签（铁律 5）
+          const _old = String(it.actionNote || '').trim();
+          it.sellActionTag = SINGLE_LD_TOPIC_SELL_TAG;
+          it.sellActionTone = 'sell';
+          it.holdTag = '';
+          it.singleLdTopicBlocked = true;
+          it.actionNote = singleLdTopicBanSellNote(_leader, '') + (_old ? ' ' + _old : '');
         });
       });
     })();

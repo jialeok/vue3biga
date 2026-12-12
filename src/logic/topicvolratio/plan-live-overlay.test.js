@@ -238,6 +238,19 @@ describe('collectBuyNames — 昨日买点侧的股票名（次日卖点侧自�
     expect(collectBuyNames({ blocks: [{ picks: [{ name: '某只票', abnormalTopicBlocked: true }] }] })).toEqual([]);
   });
 
+  it('★★ [GRAY-NO-INHERIT] 昨日灰行（标签已随规则改名）⇒ 不算「昨天买了」，不继承、不续命', () => {
+    // 12-01 九阳股份：第41条灰行，旧标签「首日破百次日 · 空仓不买」在 12-07 改名后
+    // 不再命中 NO_BUY_ACTION_TAGS，导致 12-02 被错误当作「昨天真买了」而续命。
+    const staleGrayPlan = { blocks: [{ picks: [{
+      name: '九阳股份', buyActionTag: '首日破百次日 · 空仓不买', noBuyRowGray: true
+    }] }] };
+    expect(collectBuyNames(staleGrayPlan)).toEqual([]);
+    // 没灰的正常行仍照常继承（防回归：不能把「有名字的都剔掉」）
+    expect(collectBuyNames({ blocks: [{ picks: [{
+      name: '九阳股份', buyActionTag: '竞价买', noBuyRowGray: false
+    }] }] })).toEqual(['九阳股份']);
+  });
+
   it('★ 能买的标签（30日涨幅抱团 / 补涨 / 弱势切抱团 / 竞价一字等下杀买）照常继承', () => {
     ['30日涨幅抱团', '补涨题材', '弱势切抱团', '竞价一字涨停·等下杀买'].forEach((tag) => {
       expect(collectBuyNames({ blocks: [{ picks: [{ name: '某只票', buyActionTag: tag }] }] })).toEqual(['某只票']);

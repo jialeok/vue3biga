@@ -659,12 +659,20 @@ export function _oldTopicBasisOf(switchDay) {
 // 为什么单独成一个纯函数：`_countUnique`（tvrb-plan.js）只该问「能下单吗」，
 //   ⛔ 不该在计数循环里再抄一遍标签比对（那会变成第二份口径）。
 //
-// 判据（三条，缺一即不可下单）：
+// 判据（四条，缺一即不可下单）：
 //   ① 行上没有名字 ⇒ 不是一行（历史行为，保持不变）；
 //   ② `abnormalTopicBlocked`（第三十四条延伸：异动第三天同题材禁入）⇒ 不买；
-//   ③ `buyActionTag` 命中 `NO_BUY_ACTION_TAGS`（七枚「不买 / 不开新仓」标签）⇒ 不买。
+//   ③ `noBuyRowGray === true`（这一行被规则灰化 = 今天【没买】）⇒ 不买；
+//   ④ `buyActionTag` 命中 `NO_BUY_ACTION_TAGS`（「不买 / 不开新仓」标签）⇒ 不买。
 //
-// ⚠️ ③ 只看【标签】不看块：块级灰化由 `_countUnique` 的调用方（blocks 循环里那几个
+// ★★ [GRAY-NO-INHERIT 2026-12-12 用户口径] ③ 是【整类根因】补丁：
+//   12-01 九阳股份因第41条灰化（noBuyRowGray=true、旧标签「首日破百次日 · 空仓不买」），
+//   12-07 该标签改名为「让路不买」后，旧存档里的旧标签不再命中 ④ ⇒ 12-02 被 `collectBuyNames`
+//   误判成「昨天真买了」⇒ 错误续命（同类：8-20 金健米业 → 8-21）。
+//   标签会随规则改名，灰化标记位不会 ⇒ 判「昨天买没买」以 ③ 为准。
+//   `collectBuyNames` 也走本函数 ⇒ 昨日灰行不继承到卖点侧 / 不触发第三十七条续命。
+//
+// ⚠️ ④ 只看【标签】不看块：块级灰化由 `_countUnique` 的调用方（blocks 循环里那几个
 //   `xxxGray` 判断）负责，两处各管一层，⛔ 不合并（合并后漏一个标记位就又数错）。
 // §10：标签判不出（undefined / 空串）⇒ 按【能买】处理 —— 那是「正常买点行」的既定形态，
 //   若反过来按「不能买」处理，任何一条新通道忘了打标签都会让计数静默变 0（更糟）。
@@ -674,6 +682,8 @@ export function _oldTopicBasisOf(switchDay) {
 export function _isBuyablePick(p) {
   if (!p || !String(p.name || '').trim()) return false;
   if (p.abnormalTopicBlocked) return false;
+  // ★ [GRAY-NO-INHERIT] 灰行 = 今天没买；标签改名后旧存档仍靠这枚标记位兜底（§6 唯一判据）
+  if (p.noBuyRowGray === true) return false;
   const tag = String(p.buyActionTag || '').trim();
   if (tag && NO_BUY_ACTION_TAGS.indexOf(tag) >= 0) return false;
   return true;

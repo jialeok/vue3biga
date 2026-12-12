@@ -48,6 +48,8 @@ import {
   PREV_REVERSAL_NO_BUY_TAG,
   // ★ [SINGLE-LIMITDOWN 2026-12-10 用户口径] 第四十六条：D-1 几乎跌停 + D 竞价 < −3% ⇒ 不买
   SINGLE_LD_NO_BUY_TAG,
+  // ★ [SINGLE-LD-TOPIC 2026-12-12] 第四十七条：题材龙一因46灰 ⇒ 同题材连带不买
+  SINGLE_LD_TOPIC_NO_BUY_TAG,
   TOP30_HUDDLE_TAG,
   CATCH_UP_TAG,
   WEAK_HUDDLE_TAG,
@@ -98,7 +100,9 @@ describe('[BUYABLE-COUNT] 「不买」标签总表', () => {
       // ★★ [PREV-REVERSAL 2026-12-09 用户口径] 第四十五条：前两日收盘跌停过 + 水下反包却没封板 ⇒ 抢购高潮、不买
       PREV_REVERSAL_NO_BUY_TAG,
       // ★★ [SINGLE-LIMITDOWN 2026-12-10 用户口径] 第四十六条：D-1 几乎跌停 + D 竞价 < −3%（D-2 不是跌停）⇒ 不买
-      SINGLE_LD_NO_BUY_TAG
+      SINGLE_LD_NO_BUY_TAG,
+      // ★★ [SINGLE-LD-TOPIC 2026-12-12 用户口径] 第四十七条：题材龙一因46灰 ⇒ 同题材其它票连带不买
+      SINGLE_LD_TOPIC_NO_BUY_TAG
     ]);
     expect(new Set(NO_BUY_ACTION_TAGS).size).toBe(NO_BUY_ACTION_TAGS.length);   // 不许重复
   });
@@ -132,6 +136,16 @@ describe('[BUYABLE-COUNT] _isBuyablePick 判据', () => {
   it('第三十四条延伸的标记位（abnormalTopicBlocked）⇒ 不能下单', () => {
     expect(_isBuyablePick({ name: '日出东方', buyActionTag: ABNORMAL_TOPIC_BAN_TAG, abnormalTopicBlocked: true })).toBe(false);
     expect(_isBuyablePick({ name: '日出东方', abnormalTopicBlocked: true })).toBe(false);
+  });
+
+  it('★ [GRAY-NO-INHERIT] 灰行（noBuyRowGray=true）⇒ 不算昨天买入，即使标签已随规则改名', () => {
+    // 12-01 九阳股份：旧第41条灰行，旧标签「首日破百次日 · 空仓不买」在 12-07 改名后不再命中 NO_BUY_ACTION_TAGS，
+    // 12-02 因此被 collectBuyNames 当成「昨天真买了」而错误续命（同类：8-20 金健米业 → 8-21）。
+    expect(_isBuyablePick({ name: '九阳股份', buyActionTag: '首日破百次日 · 空仓不买', noBuyRowGray: true })).toBe(false);
+    expect(_isBuyablePick({ name: '九阳股份', buyActionTag: AFTER_FIRST100_GRAY_TAG, noBuyRowGray: true })).toBe(false);
+    // 没灰的正常买点行仍可买（§10：noBuyRowGray 判不出 ⇒ 照旧按能买处理）
+    expect(_isBuyablePick({ name: '九阳股份', buyActionTag: '竞价买', noBuyRowGray: false })).toBe(true);
+    expect(_isBuyablePick({ name: '九阳股份', buyActionTag: '竞价买' })).toBe(true);
   });
 
   it('没有名字 ⇒ 不是一行，不计入', () => {

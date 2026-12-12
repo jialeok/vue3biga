@@ -1187,6 +1187,19 @@ export const SINGLE_LD_NO_BUY_TONE = EBB_NO_BUY_TONE;
 /** 卖点侧命中行的动作标签（铁律 4：买点侧不买 ⇒ 卖点侧必须给「走」的动作） */
 export const SINGLE_LD_SELL_TAG = '单日跌停 · 走弱卖';
 
+// ★★ [SINGLE-LD-TOPIC 2026-12-12 用户口径] 第四十七条【题材龙一单日跌停 ⇒ 同题材连带灰】
+//   用户原话：「法尔胜作为20日竞价口径题材龙一……影响到同题材的选中的奥瑞德，所以奥瑞德也应该变灰色，
+//     就是连带关系，后者被连累」。⚠️ 与第四十六条【并列·延伸】：46 灰龙一自己、47 灰同题材其它票。
+//   触发源必须是【20日竞价口径题材龙一】（该块 top20Hits 里 rank20 最小），⛔ 不是第38条的30日市龙一。
+/** 规则编号（与手册第四十七条逐字一致） */
+export const SINGLE_LD_TOPIC_RULE_NO = '四十七';
+/** 买点侧同题材连带行的动作标签（「不买」档：必须并入 `NO_BUY_ACTION_TAGS`） */
+export const SINGLE_LD_TOPIC_NO_BUY_TAG = '同题材不买 · 题材龙一单日跌停';
+/** 配色档：与第四十六条【单日跌停】同一档深墨 */
+export const SINGLE_LD_TOPIC_NO_BUY_TONE = EBB_NO_BUY_TONE;
+/** 卖点侧连带行的动作标签（铁律 4：买点侧灰 ⇒ 卖点侧不能标【持有】） */
+export const SINGLE_LD_TOPIC_SELL_TAG = '同题材连带 · 走弱卖';
+
 // ══════════════════════════════════════════════════════════════════════════════════════
 // ★★ [BUYABLE-COUNT 2026-11-19 用户口径] 「今天不能下单」的行尾标签总表（§6 唯一清单）
 //
@@ -1245,5 +1258,7 @@ export const NO_BUY_ACTION_TAGS = [
     // ★ [PREV-REVERSAL 2026-12-09 用户口径] 第四十五条：前两日收盘跌停过 + 水下反包却没封板 ⇒ 抢购高潮、不买
     PREV_REVERSAL_NO_BUY_TAG,
     // ★ [SINGLE-LIMITDOWN 2026-12-10 用户口径] 第四十六条：D-1 几乎跌停 + D 竞价 < −3%（且 D-2 不是跌停）⇒ 不买
-    SINGLE_LD_NO_BUY_TAG
+    SINGLE_LD_NO_BUY_TAG,
+    // ★ [SINGLE-LD-TOPIC 2026-12-12 用户口径] 第四十七条：题材龙一因46灰化 ⇒ 同题材其它票连带不买
+    SINGLE_LD_TOPIC_NO_BUY_TAG
 ];

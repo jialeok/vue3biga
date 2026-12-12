@@ -29,7 +29,9 @@ PREV_LIMITDOWN_LOW_OPEN_NO_BUY_TAG, PREV_LIMITDOWN_LOW_OPEN_TONE,
 // ★ [PREV-REVERSAL 2026-12-09 用户口径] 第四十五条「抢购高潮 · 反包未封板不买」的不买标签
 PREV_REVERSAL_NO_BUY_TAG, PREV_REVERSAL_NO_BUY_TONE,
 // ★ [SINGLE-LIMITDOWN 2026-12-10 用户口径] 第四十六条「单日跌停 · 次日竞价低开不买」的不买标签
-SINGLE_LD_NO_BUY_TAG, SINGLE_LD_NO_BUY_TONE } from './tvrb-constants.js';
+SINGLE_LD_NO_BUY_TAG, SINGLE_LD_NO_BUY_TONE,
+// ★ [SINGLE-LD-TOPIC 2026-12-12 用户口径] 第四十七条「题材龙一单日跌停 ⇒ 同题材连带灰」标签
+SINGLE_LD_TOPIC_NO_BUY_TAG, SINGLE_LD_TOPIC_NO_BUY_TONE, SINGLE_LD_TOPIC_RULE_NO } from './tvrb-constants.js';
 // ★★ [PREV-LIMITDOWN 2026-12-08 用户口径] 第四十四条的唯一判定 + 说明文案（纯函数，§6 一份实现）
 import { judgePrevLimitDownLowOpen, prevLimitDownLowOpenNote,
   PREV_LIMITDOWN_LOW_OPEN_RULE_NO, PREV_LIMITDOWN_LOW_OPEN_MAX_TEXT,
@@ -88,6 +90,9 @@ import { PRESENCE_TOP_N } from '../auction/presence-label.js';
 //   ⇒ 它所在细分题材的票一律不进买点侧（临时题材也算）。判据只有一处实现（§6）：
 //   `abnormal-topic-ban.js#abnormalTopicBanHit`（整段相等认亲，⛔ 不做子串模糊）。
 import { abnormalTopicBanHit } from './abnormal-topic-ban.js';
+// ★★ [SINGLE-LD-TOPIC 2026-12-12 用户口径] 第四十七条的判定 + 两侧文案（纯函数，§6 一份实现）
+import { judgeSingleLdTopicBan, singleLdTopicBanNote,
+  SLD_TOPIC_STATUS_HIT, SLD_TOPIC_STATUS_LEADER_UNKNOWN } from './single-ld-topic-ban.js';
 // ★ [ABN-TB] 题材串切段（与核心词归一同一套分隔符，§6 不另写 split）
 import { splitTopicSegments } from '../topic/core-category.js';
 // ★ [ABN-TB] 「买点块清单」的唯一遍历（plan.blocks + buy 八槽 + 六个独立通道）——
@@ -1284,6 +1289,84 @@ export function _applySingleLimitDownNoBuy(out, opts) {
     out.notes.push('⚠️【第' + SINGLE_LD_RULE_NO + '条 · ' + SINGLE_LD_NO_BUY_TAG + '】有 ' +
       res.unknown.length + ' 只票的【D-1 / D-2 收盘涨幅 / 今天竞价涨幅】读不到，' +
       '本条对它们【判不出 ⇒ 没有施加限制】（§10：判不出 ≠ 已确认安全）：' + res.unknown.join('、') + '。');
+  }
+  return res;
+}
+
+/**
+ * ★★ [SINGLE-LD-TOPIC 2026-12-12 用户口径] 第四十七条【题材龙一单日跌停 ⇒ 同题材连带灰化】
+ *
+ *   用户原话：「法尔胜作为20日竞价口径题材龙一，当天它根据46条因为单日跌停不买，作为题材龙不买
+ *     变灰色，会影响到同题材的选中的奥瑞德，所以奥瑞德也应该变灰色，就是连带关系，后者被连累」。
+ *
+ *   触发（三条同时）：① 块内有 `singleLimitDownNoBuy === true`（46 已灰）；
+ *     ② 那只是本块【20日竞价口径题材龙一】（top20Hits 里 rank20 最小）；
+ *     ③ 块内还有其它【原本可买】的行 ⇒ 这些行连带灰化。
+ *   ⚠️ 只改【买点行】（⛔ 不动 46 自己、⛔ 不删票、⛔ 不替补、⛔ 不顺延）；
+ *      卖点侧同步由 `tvrb-plan.js` 读 `out.singleLdTopicBan.names` 完成（铁律 4）。
+ *   ⚠️ 顺序：必须在 `_applySingleLimitDownNoBuy` 之后、卖点段之前。
+ *
+ * @param {object} out buildTopicVolRatioPlan 正在组装的计划（原地改）
+ * @returns {{count:number, names:string[], leaders:string[], unknown:string[]}}
+ */
+export function _applySingleLimitDownTopicBan(out) {
+  const res = { count: 0, names: [], leaders: [], unknown: [] };
+  if (!out || out.abnormal && out.abnormal.show) return res;  // 34 全场空仓 ⇒ 让位（更严）
+
+  const countedNames = new Set();   // 同一只票在 `blocks[]` 与 `buy.<slot>` 里各有一份对象 ⇒ 两处都要灰，但计数 / 说明只算一次
+  eachBuyBlock(out, function (b) {
+    if (!b || typeof b !== 'object') return;
+    const topic = String(b.topic || '').trim();
+    const picks = Array.isArray(b.picks) ? b.picks : [];
+    const j = judgeSingleLdTopicBan({
+      topic: topic,
+      top20Hits: b.top20Hits,
+      picks: picks,
+      isBuyable: _isBuyablePick          // §6 唯一判据（GRAY-NO-INHERIT 已包含灰行）
+    });
+    if (j.status === SLD_TOPIC_STATUS_LEADER_UNKNOWN) {
+      res.unknown.push(topic || '（无名题材）');
+      return;
+    }
+    if (!j.hit) return;
+    const note = singleLdTopicBanNote(j.leader, topic, j.rank20);
+    let hit = 0;
+    picks.forEach(function (p) {
+      if (!p || j.others.indexOf(String(p.name || '').trim()) < 0) return;
+      p.position = '';
+      p.holdTag = '';
+      p.buyActionTag = SINGLE_LD_TOPIC_NO_BUY_TAG;
+      p.buyActionTone = SINGLE_LD_TOPIC_NO_BUY_TONE;
+      p.noBuyRowGray = true;
+      p.singleLdTopicBlocked = true;
+      p.actionNote = note;
+      if (out.buyNames && typeof out.buyNames.delete === 'function') out.buyNames.delete(String(p.name).trim());
+      hit++;
+      if (!countedNames.has(String(p.name).trim())) {
+        countedNames.add(String(p.name).trim());
+        res.names.push(String(p.name).trim());
+      }
+    });
+    if (res.leaders.indexOf(j.leader) < 0) res.leaders.push(j.leader);
+    if (hit > 0 && hit === picks.length) {
+      if (!Array.isArray(b.notes)) b.notes = [];
+      b.notes.push('⚠️ 本题材题材龙一【' + j.leader + '】因第46条灰化，同题材其它票连带不买（第' +
+        SINGLE_LD_TOPIC_RULE_NO + '条）；⛔ 不替补、不顺延。');
+    }
+    // ★ 计数按【股票名】去重：同一只票在 blocks[] 与 buy.<slot> 各有一份视图对象，两处都要灰（UI 一致），
+    //   但「连带 N 只」说明只能算一只（§6 与 collectBuyNames 同名去重同口径）。
+  });
+  res.count = countedNames.size;
+
+  if (res.count > 0 && Array.isArray(out.notes)) {
+    out.notes.push('⚠️【第' + SINGLE_LD_TOPIC_RULE_NO + '条 · 题材龙一连带】题材龙一【' +
+      res.leaders.join('、') + '】因第46条（单日跌停 + 次日低开）灰化 ⇒ 同题材其它 ' + res.count +
+      ' 只票今天【连带不买】：' + res.names.join('、') + '。只灰化显示、⛔ 不替补 / 不顺延；其它题材照常。');
+  }
+  if (res.unknown.length > 0 && Array.isArray(out.notes)) {
+    out.notes.push('⚠️【第' + SINGLE_LD_TOPIC_RULE_NO + '条 · 题材龙一连带】题材【' +
+      res.unknown.join('、') + '】虽有第46条灰化行，但读不到【20日涨幅前十】留痕（top20Hits / rank20）' +
+      ' ⇒ 判不出谁是本题材的20日题材龙一，本条【没有执行连带灰化】（§10：判不出 ≠ 没有龙头）。');
   }
   return res;
 }
