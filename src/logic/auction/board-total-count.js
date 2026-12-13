@@ -39,6 +39,21 @@ export function computeAuctionBoardTotal(date) {
   } catch (e) { /* 影子行读不到 ⇒ 壳行仍可注入，只是没有真实数据可复用（§10 不阻断计数） */ }
 
   let injected = [];
+  // ★★★ [OFF-BOARD-PICK-2 2026-12-13 用户口径 · 就绪信号] 「这一天的看板行**盖全了没有**」。
+  //
+  //   🔴 事故（6-12 沃格光电的第二次翻车，取证是浏览器实拍 + 存档）：
+  //     · 计划构建那一刻 `computeAuctionBoardTotal('2026-06-12').rows` 只有【正式名单 77 只】，
+  //       四组注入行一条都没有 ⇒ 名字集合里没有【红星发展】；
+  //     · 而浏览器上看板明明有【20日强势补位 2 只】，红星发展就在里面（实拍：groupsWithHit =
+  //       「20日强势补位 => 红星发展」）；
+  //     · 商品出口过滤拿这 77 只去比对 ⇒ 把 XD红星发 / XD火炬电 / 沃格光电**全剔了** ⇒
+  //       买点侧被清空（「当日没有满足条件的题材」），而且这份残缺结论被写进存档冻死。
+  //   ⇒ 根因不是判据写错，是**时机**：20日/30日补位名册来自 `getRange20LeadersForAuctionBoard(d)`，
+  //     它要等「竞价口径 20 日榜」算完才有值（`_boardCache`），而计划构建远早于它。
+  //   ⇒ 所以本函数必须如实报告「各来源到货了没有」，调用方（出口过滤 / 定稿门控 / 落库守卫）
+  //     据此判断：判不出 ⇒ **不砍票、不定稿、不入库**（§10 铁律）。
+  let ready = { obs: false, dragon: false, range20: false, range30: false };
+  let groupsError = '';
   try {
     const g = collectRowGroups({
       date: d,
@@ -51,16 +66,28 @@ export function computeAuctionBoardTotal(date) {
       }
     });
     injected = (g && Array.isArray(g.injectedRows)) ? g.injectedRows : [];
+    // ⚠️ `null` = 名册还没到；`[]` = 到了但当天没有可补的票（两者语义不同，§10）
+    ready = {
+      obs: !!(g && g.obs),
+      dragon: !!(g && g.dragon),
+      range20: !!(g && g.range20 !== null && g.range20 !== undefined),
+      range30: !!(g && g.range30 !== null && g.range30 !== undefined)
+    };
   } catch (e) {
     // 组装配失败 ⇒ 退化为「只看正式成员」（与旧口径一致），但绝不抛错拖垮统计
     injected = [];
+    groupsError = String((e && e.message) || e || 'groups-error');
   }
 
   return {
     formal: list.length,
     injected: injected.length,
     total: list.length + injected.length,
-    rows: injected.length ? list.concat(injected) : list
+    rows: injected.length ? list.concat(injected) : list,
+    // ★ [OFF-BOARD-PICK-2] 各注入来源到货情况（`rowsComplete` = 两条窗口补位名册都到了）
+    ready: ready,
+    rowsComplete: !!(ready.range20 && ready.range30),
+    groupsError: groupsError
   };
 }
 

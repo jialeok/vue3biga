@@ -48,6 +48,20 @@ describe('resolveBuySettle · 买点侧选股输入门控', function() {
     expect(r2.missing).toContain('规则词表');
   });
 
+  // ★★★ [OFF-BOARD-PICK-2 2026-12-13 用户口径] ㉒ 看板行没盖全 ⇒ 不许定稿。
+  //   6-12 现场：20日/30日补位名册还没到就放行 ⇒ 出口过滤拿「只有 77 只正式名单」的行集砍票
+  //   ⇒ 靠 20日补位上屏的 XD红星发 / XD火炬电 被剔、买点侧被清空。买点侧宁可显示
+  //   「还差：看板行装载完成」，也⛔ 绝不先给一份没筛完的名单再换（用户最反感的换票）。
+  it('①·c [OFF-BOARD-PICK-2 2026-12-13] 看板行（20日/30日补位）没到货 ⇒ 不许定稿', function() {
+    const r = resolveBuySettle(full({ boardRowsReady: false }));
+    expect(r.settled).toBe(false);
+    expect(r.missing.join('')).toContain('看板行');
+    // §11：缺省（老调用方 / 单测不传）⇒ 就绪，零行为变化
+    expect(resolveBuySettle(full()).settled).toBe(true);
+    expect(resolveBuySettle(full({ boardRowsReady: undefined })).settled).toBe(true);
+    expect(resolveBuySettle(full({ boardRowsReady: true })).settled).toBe(true);
+  });
+
   it('② 缺任何一项都不放行，且 missing 点名（用户要看「还差什么」）', function() {
     const cases = [
       ['coreTopicsLoaded', false, '核心题材大类'],

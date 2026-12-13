@@ -6439,9 +6439,41 @@ describe('tvrb · [OFF-BOARD-PICK 2026-12-13 四修] 买点出口只认当天看
 
   it('★ 静态锁：判据必须在【买点出口】上，且组合式必须把当天看板行传进来', function() {
     const plan = readFileSync(new URL('./tvrb-plan.js', import.meta.url), 'utf8');
-    // 调用点：紧跟数据闸门之后（那时所有买点通道都算完了）
-    expect(plan).toContain('if (o.boardRowNames) _applyOffBoardPickFilter(out, o.boardRowNames);');
+    // 调用点：紧跟数据闸门之后（那时所有买点通道都算完了），且【必须先问行集盖全了没有】
+    expect(plan).toContain('out.boardRowsReady = (o.boardRowsReady !== false);');
+    expect(plan).toContain('if (o.boardRowNames && out.boardRowsReady) {');
+    expect(plan).toContain('_applyOffBoardPickFilter(out, o.boardRowNames);');
     const vue = readFileSync(new URL('../../composables/useTopicVolRatioBoard.js', import.meta.url), 'utf8');
-    expect(vue).toContain('boardRowNames: _boardRowNames,');
+    expect(vue).toContain('boardRowNames: _boardRowNamesForGate,');
+    expect(vue).toContain('boardRowsReady: _boardRowsReady,');
+    // 看板行就绪 = 20/30 日补位名册都到货（`[]` 算到货，`null` 不算）—— 唯一实现
+    const btc = readFileSync(new URL('../auction/board-total-count.js', import.meta.url), 'utf8');
+    expect(btc).toContain('rowsComplete: !!(ready.range20 && ready.range30)');
+  });
+
+  // ══ ★★★ [OFF-BOARD-PICK-2 2026-12-13] 就绪门：行集没盖全 ⇒ 不砍票、不定稿、不入库 ══════════
+  // 6-12 第二次翻车（浏览器实拍 + 存档取证）：
+  //   · 计划构建那一刻 `boardRowNames` 只有正式名单 77 只，20日/30日补位名册还没到货；
+  //   · 红星发展 在浏览器上是【20日强势补位】那一行（实拍 groupsWithHit 命中它）⇒ 被误剔；
+  //   · 结果：XD红星发 / XD火炬电 / 沃格光电 全被剔、买点侧被清空，且按 v90 冻进存档。
+  it('★★ 空集合 = 判不出（不是「一只都不在屏上」）⇒ 一只都不动', function() {
+    const out = mkOut([mkBlock('半导体', ['沃格光电'])]);
+    expect(_applyOffBoardPickFilter(out, new Set())).toEqual([]);
+    expect(out.blocks).toHaveLength(1);
+    expect(out.blocks[0].picks).toHaveLength(1);
+    expect(out.notes.join('\n')).not.toContain('看板外排除');
+  });
+
+  it('★★ 行集没盖全（boardRowsReady=false）⇒ 计划如实标注「判不出」且不过滤', function() {
+    const plan = buildTopicVolRatioPlan([], new Map(), {
+      date: '2026-06-12',
+      boardRowNames: null,          // 组合式在未就绪时传的就是 null
+      boardRowsReady: false
+    });
+    expect(plan.boardRowsReady).toBe(false);
+    expect((plan.notes || []).join('\n')).not.toContain('看板外排除');
+    // 就绪（缺省 / true）⇒ 标记为 true，不影响老调用方（§11）
+    expect(buildTopicVolRatioPlan([], new Map(), { date: '2026-06-12' }).boardRowsReady).toBe(true);
+    expect(buildTopicVolRatioPlan([], new Map(), { date: '2026-06-12', boardRowsReady: true }).boardRowsReady).toBe(true);
   });
 });

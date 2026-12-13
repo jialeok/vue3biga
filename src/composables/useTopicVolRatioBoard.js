@@ -124,7 +124,7 @@ import { readAuctionLegRange20Rank } from '../logic/auction/range20-auction-leg.
 //   ⛔ 不要再用全市场名次（会把当天没显示的票算进去），也⛔ 不要只用名单（会漏掉显示的补位票）。
 import { buildRange20DisplayTop } from '../logic/auction/range20-display-top.js';
 // 30日补位名册（同步读会话缓存）：它的行同样显示在「20日涨幅」toggle 里 ⇒ 也参与名次。
-import { getRange30Leaders } from '../logic/auction/range30-leaders.js';
+import { getRange30Leaders, getRange30LeadersFingerprintToken } from '../logic/auction/range30-leaders.js';
 import {
   ensureTvrbAuctionBoard,
   getTvrbAuctionBoard,
@@ -2362,6 +2362,10 @@ export function useTopicVolRatioBoard() {
     void getTvrbAuctionBoard30Token();
     // ★ [EBB-R20] 20日涨幅前五（总龙一~五）：响应式指纹令牌 —— ensureRange20Leaders 发布后自动重算
     void getRange20LeadersFingerprintToken();
+    // ★★★ [OFF-BOARD-PICK-2 2026-12-13] 看板「30日强势补位」名册到货令牌：
+    //   出口过滤的就绪门（boardRowsReady）要等它；不显式声明依赖 ⇒ 名册到货后这一帧不会重算，
+    //   买点侧会一直挂着「还差：看板行装载完成」，只能靠 45s 硬兜底放行（那样就又不过滤了）。
+    void getRange30LeadersFingerprintToken();
     // ★★ [CORE-CAT 2026-10-22] 核心词表（大类）变更信号：云端加载完成 / 用户改完核心词 ⇒ 本帧重算，
     //   否则「文化传媒 ⇒ AI应用」的归一结果会停在首帧那份默认核心词上（§10 不能静默用旧口径）。
     void getCoreTopicsVersion();
@@ -2475,6 +2479,16 @@ export function useTopicVolRatioBoard() {
       //   §10：该日名单为空 / 装配失败 ⇒ null（判不出）⇒ 采集层 onBoard=null ⇒ 规则层【不闸】。
       const _boardTotal = computeAuctionBoardTotal(d);
       const _boardRowNames = boardRowNamesOfTotal(_boardTotal);
+      // ★★★ [OFF-BOARD-PICK-2 2026-12-13 · 就绪门] 这份行集**盖全了没有**。
+      //
+      //   🔴 6-12 第二次翻车就是没问这一句：计划构建那一刻只有正式名单 77 只，
+      //     【20日强势补位 2 只】还没注入（`getRange20LeadersForAuctionBoard` 要等竞价口径 20 日榜算完），
+      //     而红星发展正是靠 20日补位上屏的 ⇒ 出口过滤把他和火炬电一起当成「不在屏上」剔了，
+      //     买点侧被清空，还被冻进 `tvrb_plan_snapshot`（打开就是「当日没有满足条件的题材」）。
+      //   ⇒ `rowsComplete` = 20日/30日两条补位名册都到货（`[]` 也算到货；`null` = 还没到）。
+      //   §10：判不出 ⇒ 出口过滤不生效 + 不定稿 + 不入库（三处同一把尺子，⛔ 别只改一处）。
+      const _boardRowsReady = !!(_boardTotal && _boardTotal.rowsComplete);
+      const _boardRowNamesForGate = _boardRowsReady ? _boardRowNames : null;
       // ★★ [RULE-35 2026-11-18 用户口径] 第三十五条【30日涨幅抱团】的候选池 =
       //   30日涨幅 **9:26 竞价口径** 榜（只主板 + 腿数达标 + 当日 9:25 名单内，降序）。
       //   ⚠️ 与 20 日榜【不共用 ready 判定】：两条规则尺子不同，20 日榜判不出不该把 35 一起拖死。
@@ -2556,7 +2570,9 @@ export function useTopicVolRatioBoard() {
         // ★★ [PICK-GATE 2026-12-13 三修 用户口径] 当天看板行（正式 + 观察组 / 龙头组 / 20日补 / 30日补）：
         //   补涨（6~10 名）与挑新龙（前八）两条通道的取票闸门 —— 「今天不在屏上的票，不选成买点」。
         //   null = 判不出 ⇒ 采集层 onBoard=null ⇒ 不闸（§10 ⛔ 不砍票）。
-        boardRowNames: _boardRowNames,
+        //   ★ [OFF-BOARD-PICK-2 2026-12-13] 同样只在【行集盖全】时交下去（否则 20日补位票
+        //     会被误判成 onBoard=false ⇒ 补涨 / 新龙两条通道被整批剔掉，与出口过滤同一个坑）。
+        boardRowNames: _boardRowNamesForGate,
         // ★★ [NEW-DRAGON-08 2026-10-22 用户口径] 20日涨幅【前八】—— 第二十八条挑新龙候选池。
         range20Wide: _r20Wide,
         // ★★ [EBB-MAIN-TOPIC 2026-10-25 用户口径] 20日涨幅【前十】—— 退潮判定
@@ -2874,7 +2890,13 @@ export function useTopicVolRatioBoard() {
         //      （同名同日存档：catchUp=null、newDragon=null，但 buy.light=[沃格光电]）
         //      ⇒ 判据必须收口在出口（`_applyOffBoardPickFilter`），⛔ 不再按通道打补丁。
         //   §10：null（判不出）⇒ 规则层不生效，⛔ 绝不因「没取到」砍票。
-        boardRowNames: _boardRowNames,
+        //
+        // ★★★ [OFF-BOARD-PICK-2 2026-12-13 · 就绪门] 只有【行集盖全】时才把名字集交下去。
+        //   判不出（20/30 日补位名册还没到）⇒ 传 null ⇒ 规则层不过滤，并在说明区写明
+        //   「判不出 ⇒ 本次未做看板外过滤」；同时 `boardRowsReady:false` 会让定稿门控挂住、
+        //   落库守卫拒绝入库 ⇒ 这份「还没筛」的结论既不上屏定稿、也不冻结（§10 / §11）。
+        boardRowNames: _boardRowNamesForGate,
+        boardRowsReady: _boardRowsReady,
         // ★★ [NEXT-DAY-BUY-4 2026-11-28 用户报障「加载比之前慢很多」] ⛔ 这里【不再】把上一日的
         //   nextDayBuy 注入规则层。原因（性能红线 §17 / §26）：
         //   它是【异步】读档结果，一旦成为 plan 的依赖 ⇒ 每次切换日期都会「先算一遍（无承接）
@@ -3339,7 +3361,15 @@ export function useTopicVolRatioBoard() {
         // ㉑ 规则指纹就绪（核心词 + 临时词都读过）：`currentRulesSig` 为空时
         //   `_persistPlanSnapshot` 同样拒绝写库（§10 不拿默认词表覆盖），而且题材归类会变。
         //   ⇒ 与 ⑳ 同一个病：首屏那份不入库 ⇒ 再看就变。必须等。
-        rulesReady: !!currentRulesSig.value
+        rulesReady: !!currentRulesSig.value,
+        // ㉒ ★★★ [OFF-BOARD-PICK-2 2026-12-13 用户口径] 当日【看板行】盖全了没有
+        //   （= 20日 / 30日补位名册都到货）。
+        //   🔴 6-12 事故：出口过滤只拿到 77 只正式名单就砍票 ⇒ 靠 20日补位上屏的
+        //      XD红星发 / XD火炬电 被当成「不在屏上」剔掉，买点侧被清空并冻进存档。
+        //   ⇒ 名册没到就**先不放行**（买点侧继续显示「确认中：还差 看板行装载完成」），
+        //     到货后重算一次、一次给出正确结果；⛔ 绝不先给一份没筛完的名单再换。
+        //   §10：判不出不砍票；本项只是「等」，网络侧硬兜底仍能穿透（不会永久挂死）。
+        boardRowsReady: _boardRowsReady
       });
       if (!_settle.settled) {
         plan.buyPending = true;
@@ -4033,6 +4063,18 @@ export function useTopicVolRatioBoard() {
     // §10 禁止静默：三条准入拦下都要留痕 —— 这次排查绕远路，正是因为库里看不出「为什么没写」。
     if (plan.buyPending) {
       _dbgLog('[TVRB-SNAPSHOT] ' + key + ' 买点侧输入未齐（buyPending）⇒ 本次不存档');
+      return;
+    }
+    // ★★★ [OFF-BOARD-PICK-2 2026-12-13 用户口径] 【看板行未盖全 ⇒ 不入库】。
+    //
+    //   🔴 12-13 的现场：6-12 计划构建时 20日/30日补位名册还没到 ⇒ 出口过滤拿「只有 77 只正式名单」
+    //     的行集去比对 ⇒ 把 XD红星发 / XD火炬电 / 沃格光电全剔了，买点侧被清空；
+    //     更要命的是这份残缺结论按 v90 写进了 `tvrb_plan_snapshot` ⇒ 之后每次打开 6-12 都直接命中
+    //     存档、显示「当日没有满足条件的题材」，**再也不会重算**。
+    //   ⇒ 判不出（`boardRowsReady === false`）时只展示、不落库（与第四十条/四十一条 ok!==true 同一套路），
+    //     下次数据到齐后自动重算。§11：绝不拿一份「还没筛完」的结果覆盖好存档。
+    if (plan.boardRowsReady === false) {
+      _dbgLog('[TVRB-SNAPSHOT] ' + key + ' 看板行未盖全（20日/30日补位名册未到）⇒ 本次不入库，等名册到货后重算');
       return;
     }
     // ★ [DIVERGE-FREEZE 2026-11-20 写读对称补齐] 读侧把 `divergePending` 判 corrupt，

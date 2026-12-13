@@ -3385,7 +3385,21 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
   //   6-12 沃格光电是从【常规题材选股】进来的（buy.light，inMembers=false，半导体题材内第 4 名），
   //   补涨 / 新龙当天压根没触发 ⇒ 按通道打补丁必然漏，因为通道会继续加。
   //   §10：`o.boardRowNames` 判不出（旧调用方 / 单测不传 / 当天名单为空）⇒ 本函数不生效（⛔ 不砍票）。
-  if (o.boardRowNames) _applyOffBoardPickFilter(out, o.boardRowNames);
+  //
+  // ★★★ [OFF-BOARD-PICK-2 2026-12-13 · 就绪门] 光有名字集不够，还要问「这份行集盖全了没有」。
+  //   事故：构建那一刻 20日/30日补位名册还没到货 ⇒ 行集只有正式名单 ⇒ 把靠补位上屏的
+  //   XD红星发（20日强势补位）也一起剔了，买点侧被清空、还被冻进存档。
+  //   ⇒ `o.boardRowsReady === false`（= 补位名册没到）时：**不做过滤**，并在说明区如实写明
+  //     「本次判不出 ⇒ 未做看板外过滤」；同时 `out.boardRowsReady=false` 会让
+  //     定稿门控挂住 + `_persistPlanSnapshot` 拒绝入库（⛔ 绝不冻结一份判不出的结论）。
+  out.boardRowsReady = (o.boardRowsReady !== false);
+  if (o.boardRowNames && out.boardRowsReady) {
+    _applyOffBoardPickFilter(out, o.boardRowNames);
+  } else if (o.boardRowNames && !out.boardRowsReady) {
+    out.notes.push('⚠️【看板外过滤 · 判不出】当天看板行的【20日/30日补位】名册还没到货 ⇒ ' +
+      '本次【不按看板外剔除任何票】（§10：判不出 ≠ 今天没有，⛔ 不拿残缺行集砍票）。' +
+      '等补位名册到货后本页会自动重判，届时不在屏上的票才会被剔出。');
+  }
 
   // ★★ [TVRB-AUC-YIZI 2026-11-10 用户口径] 竞价一字涨停的票【照常选进】，但要统一标注
   //   「竞价一字涨停 · 等下杀买」（标签唯一来源 = auction-yizi-tag.js）。
@@ -3785,6 +3799,10 @@ export function _applyDeviationSellOverlay(out, opts) {
  */
 export function _applyOffBoardPickFilter(out, boardRowNames) {
   if (!out || !boardRowNames || typeof boardRowNames.has !== 'function') return [];
+  // ★★★ [OFF-BOARD-PICK-2 2026-12-13] 空集合 = 【判不出】，不是「一只都不在屏上」。
+  //   事故（6-12）：看板行集合只有正式名单 77 只、注入行还没到货时，这个函数把整块买点侧
+  //   全剔了（XD红星发 / XD火炬电 都在 20日强势补位里）。§10：判不出 ⇒ 一只都不动。
+  if (boardRowNames.size === 0) return [];
   const seen = new Set();      // 块对象去重（out.blocks[0] 与 out.buy.heavy 是同一对象的两个引用）
   const dropped = new Set();   // 被剔掉的股票名
   const emptied = new Set();   // 被剔空的块（要整块摘掉，⛔ 不给屏幕留空壳题材块）

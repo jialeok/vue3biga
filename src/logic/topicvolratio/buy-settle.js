@@ -281,6 +281,15 @@ export function resolveBuySettle(ctx) {
   if (o.rulesReady === false) {
     missing.push('规则词表');
   }
+  // ㉒ ★★★ [OFF-BOARD-PICK-2 2026-12-13 用户口径] 当日【看板行】盖全了没有。
+  //   题材量比的买点侧只认「当天在看板上那一批行」（用户口径：从当天的早盘竞价看板列表里选）。
+  //   看板行 = 正式名单 + 观察组 / 龙头组 / 20日补 / 30日补；后两类名册要等「竞价口径 20/30 日榜」
+  //   算完才到货。没到就放行 ⇒ 出口过滤拿着不完整行集砍票 ⇒ 把靠补位上屏的票整批剔掉
+  //   （6-12 XD红星发 就在「20日强势补位」里，被误剔，买点侧被清空）。⇒ 必须等。
+  //   ⚠️ 缺省 undefined ⇒ 就绪（老调用方 / 既有单测零行为变化，§11）。
+  if (o.boardRowsReady === false) {
+    missing.push('看板行装载完成（20日/30日补位）');
+  }
 
   if (missing.length === 0) return { settled: true, missing: [], text: '' };
   return {
