@@ -6385,8 +6385,9 @@ describe('tvrb · [OFF-BOARD-PICK 2026-12-13 四修] 买点出口只认当天看
     },
     notes: []
   });
-  // 6-12 真实看板行（正式名单里确实有 XD红星发 / XD火炬电 / 泰坦股份；沃格光电当天【不在任何看板行】）
-  const BOARD = new Set(['XD红星发', 'XD火炬电', '泰坦股份']);
+  // 6-12 真实看板行（浏览器实拍：红星发展在【20日强势补位】里 ⇒ 必须在屏；
+  //   XD火炬电 / 沃格光电 当天【都不在任何看板行】⇒ 两只都要被剔）。
+  const BOARD = new Set(['XD红星发', '泰坦股份', 'XD宿迁联']);
 
   it('★ 6-12 现场复现：常规块里那只【不在看板】的票被整只剔出买点侧', function() {
     const out = mkOut([mkBlock('半导体', ['沃格光电'])]);
@@ -6401,11 +6402,21 @@ describe('tvrb · [OFF-BOARD-PICK 2026-12-13 四修] 买点出口只认当天看
   });
 
   it('★ 块里还有看板内的票 ⇒ 保留那一只、块不摘、块上的只数跟着改', function() {
-    const out = mkOut([mkBlock('半导体', ['XD火炬电', '沃格光电'])]);
-    _applyOffBoardPickFilter(out, BOARD);
+    // 6-12 真实组合：半导体块里【XD红星发（20日补位·在屏）+ 沃格光电（不在屏）】
+    const out = mkOut([mkBlock('半导体', ['XD红星发', '沃格光电'])]);
+    const dropped = _applyOffBoardPickFilter(out, BOARD);
+    expect(dropped).toEqual(['沃格光电']);
     expect(out.blocks).toHaveLength(1);
-    expect(out.blocks[0].picks.map((p) => p.name)).toEqual(['XD火炬电']);
+    expect(out.blocks[0].picks.map((p) => p.name)).toEqual(['XD红星发']);
     expect(out.blocks[0].pickCount).toBe(1);   // ⛔ 不留「写 2 只、实际 1 行」
+  });
+
+  it('★ 6-12 真实全量：火炬电 / 沃格光电 都被剔、红星发 留下（买点侧不会被清空）', function() {
+    const out = mkOut([mkBlock('半导体', ['XD红星发', 'XD火炬电', '沃格光电'])]);
+    const dropped = _applyOffBoardPickFilter(out, BOARD);
+    expect(dropped).toEqual(['XD火炬电', '沃格光电']);
+    expect(out.blocks[0].picks.map((p) => p.name)).toEqual(['XD红星发']);
+    expect(out.blocks).toHaveLength(1);        // ⛔ 绝不能因为剔票把整块题材也摘掉
   });
 
   it('★ 槽位重建：摘掉第 1 块后 heavy 不能还挂着幽灵块（四个装饰器会遍历到它）', function() {
