@@ -48,16 +48,17 @@ describe('resolveBuySettle · 买点侧选股输入门控', function() {
     expect(r2.missing).toContain('规则词表');
   });
 
-  // ★★★ [OFF-BOARD-PICK-2 2026-12-13 用户口径] ㉒ 看板行没盖全 ⇒ 不许定稿。
-  //   6-12 现场：20日/30日补位名册还没到就放行 ⇒ 出口过滤拿「只有 77 只正式名单」的行集砍票
-  //   ⇒ 靠 20日补位上屏的 XD红星发 / XD火炬电 被剔、买点侧被清空。买点侧宁可显示
-  //   「还差：看板行装载完成」，也⛔ 绝不先给一份没筛完的名单再换（用户最反感的换票）。
-  it('①·c [OFF-BOARD-PICK-2 2026-12-13] 看板行（20日/30日补位）没到货 ⇒ 不许定稿', function() {
-    const r = resolveBuySettle(full({ boardRowsReady: false }));
-    expect(r.settled).toBe(false);
-    expect(r.missing.join('')).toContain('看板行');
-    // §11：缺省（老调用方 / 单测不传）⇒ 就绪，零行为变化
-    expect(resolveBuySettle(full()).settled).toBe(true);
+  // ★★★ [OFF-BOARD-VIEW 2026-12-13 第三次重做] ㉒「看板行装载完成」这条定稿门控已被删除。
+  //   🔴 删的理由（4-10 真机取证）：行集要到 60 秒才齐（74 → 82 → 88）⇒ 买点侧被挂死、首屏空仓；
+  //     而且行集是【屏幕的状态】，判据放在计划层就必然和到货时机耦合（6-12 是 20 日补位没到）。
+  //   ✅ 现在剔除只在展示派生做（`tvrb-buy-view.js`），它自己用 `settled` 决定本帧剔不剔。
+  //   ⛔ 本用例锁的是「这条门控不许加回来」——把 `boardRowsReady` 当输入传进去必须【毫无影响】。
+  it('①·c [OFF-BOARD-VIEW 2026-12-13] 定稿门控只认数据到货，⛔ 不再等「看板行装载」', function() {
+    const base = resolveBuySettle(full());
+    expect(base.settled).toBe(true);
+    expect(base.missing.join('')).not.toContain('看板行');
+    // 就算有老调用方还在传这个键，也必须零影响（§11：删输入不能把别人的行为改坏）
+    expect(resolveBuySettle(full({ boardRowsReady: false })).settled).toBe(true);
     expect(resolveBuySettle(full({ boardRowsReady: undefined })).settled).toBe(true);
     expect(resolveBuySettle(full({ boardRowsReady: true })).settled).toBe(true);
   });

@@ -3374,32 +3374,17 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
   //   否则「数据缺失日」新槽位会把票漏出去。`buy-data-gate.test.js` 有锁。
   if (o.dataGateBlocked) _clearBuySideForDataGate(out);
 
-  // ★★ [OFF-BOARD-PICK 2026-12-13 四修 用户口径 · 【唯一出口】] 买点侧只认【当天在看板行内】的票。
+  // ★★★ [OFF-BOARD-VIEW 2026-12-13 用户口径 · 第三次重做] 这里【不再】做「看板外剔除」。
   //
-  // 🔴 位置不能挪：必须排在【所有买点通道都算完】之后（含常规题材选股、补涨、抱团、新龙、候补…），
-  //   又必须排在【数据闸门清空】之后（数据缺失日已经清空，没什么可过滤的）。
-  //   排在 `annotateAuctionYizi` / `finalizeNextDayBuy` 之前 ⇒ 被剔的票不会拿到一字徽标、
-  //   也不会被算进「次日承接」（否则明天会把一只今天根本不在屏上的票接过来）。
-  //
-  // 🔴 为什么放在出口而不是各通道（前两次的教训，写在 `_applyOffBoardPickFilter` 的注释里）：
-  //   6-12 沃格光电是从【常规题材选股】进来的（buy.light，inMembers=false，半导体题材内第 4 名），
-  //   补涨 / 新龙当天压根没触发 ⇒ 按通道打补丁必然漏，因为通道会继续加。
-  //   §10：`o.boardRowNames` 判不出（旧调用方 / 单测不传 / 当天名单为空）⇒ 本函数不生效（⛔ 不砍票）。
-  //
-  // ★★★ [OFF-BOARD-PICK-2 2026-12-13 · 就绪门] 光有名字集不够，还要问「这份行集盖全了没有」。
-  //   事故：构建那一刻 20日/30日补位名册还没到货 ⇒ 行集只有正式名单 ⇒ 把靠补位上屏的
-  //   XD红星发（20日强势补位）也一起剔了，买点侧被清空、还被冻进存档。
-  //   ⇒ `o.boardRowsReady === false`（= 补位名册没到）时：**不做过滤**，并在说明区如实写明
-  //     「本次判不出 ⇒ 未做看板外过滤」；同时 `out.boardRowsReady=false` 会让
-  //     定稿门控挂住 + `_persistPlanSnapshot` 拒绝入库（⛔ 绝不冻结一份判不出的结论）。
-  out.boardRowsReady = (o.boardRowsReady !== false);
-  if (o.boardRowNames && out.boardRowsReady) {
-    _applyOffBoardPickFilter(out, o.boardRowNames);
-  } else if (o.boardRowNames && !out.boardRowsReady) {
-    out.notes.push('⚠️【看板外过滤 · 判不出】当天看板行的【20日/30日补位】名册还没到货 ⇒ ' +
-      '本次【不按看板外剔除任何票】（§10：判不出 ≠ 今天没有，⛔ 不拿残缺行集砍票）。' +
-      '等补位名册到货后本页会自动重判，届时不在屏上的票才会被剔出。');
-  }
+  // 🔴 为什么从「计划构建」搬到「展示派生」（真机取证，⛔ 别再搬回来）：
+  //   · 4-10：看板行数在首屏之后还在长（74 → 82 → 60s 后才 88），而买点侧在 30s 硬兜底那刻
+  //     就按「已到数据」定稿 ⇒ 过滤拿到的行集比屏幕少 14 行 ⇒ 不在榜的【长飞光纤】留在了买点侧。
+  //   · 6-12：过滤时 20 日补位名册还没注入（行集只有正式名单 77 只）⇒ 靠「20日强势补位」上屏的
+  //     【XD红星发】被判成「不在屏上」剔掉 ⇒ 整块买点被清空，还被冻进存档、再也改不回来。
+  //   ⇒ 「在不在屏上」是**屏幕的状态**，不是计划的状态。把这条判据塞进本函数，就必然和
+  //     「计划何时算 / 何时冻结」耦合 —— 这是一整类问题（任意日期、任意通道都会复现）。
+  //   ⇒ 现在：本函数只产出【规则层结论】（与行集无关，存档稳定、可复算、不会被污染）；
+  //     过滤统一在 `tvrb-buy-view.js#buildTvrbBuyView` 里按【当前】行集派生（组合式 `displayPlan`）。
 
   // ★★ [TVRB-AUC-YIZI 2026-11-10 用户口径] 竞价一字涨停的票【照常选进】，但要统一标注
   //   「竞价一字涨停 · 等下杀买」（标签唯一来源 = auction-yizi-tag.js）。
@@ -3413,65 +3398,11 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
   //   ⚠️ 本轮 plan 的日期 `o.date` 是【选票日】，它会写进 `nextDayBuy.date`，供次日组合式核对。
   finalizeNextDayBuy(out, String(o.date || ''));
 
-  // ★★ [R10-NOEXCLUDE 2026-10-24] 「选股 N 只」按【去重后的股票数】算：
-  //   同一只票可能同时出现在「灰化题材块 + 十日涨幅候补」或「题材买点 + 十日涨幅候补」里
-  //   （用户口径：两条通道叠加是确定性，两处都展示）⇒ 数行数会把它算成两只，与实际能下单的只数不符。
-  const _pickSeen = new Set();
-  // ★★ [BUYABLE-COUNT 2026-11-19 用户口径] 只数【今天真能下单】的票 —— 判据收口在
-  //   `tvrb-utils.js#_isBuyablePick`（§6 唯一实现）：行上挂着「退潮不买 / 分歧日不买 /
-  //   龙一跌停不买 / 题材量比不达标·不开新仓 / 总龙分歧不买 / 异动不买 / 异动同题材不买」
-  //   任意一枚 ⇒ 今天没有买点 ⇒ ⛔ 不计入。
-  //   ⚠️ 与「数行数」彻底分开：票仍【照常列出】给用户核对（用户「不用去掉」），只是不计数。
-  //   🔴 11-17 的现场：第三十五条已选出九阳股份，灰块里广百/日出挂着「分歧日不买」
-  //     以前照样被数 ⇒ 屏幕写「选股 3 只」，实际只能买 1 只（用户报障「改下计数那里」）。
-  const _countUnique = function(arr) {
-    (arr || []).forEach(function(p) {
-      if (_isBuyablePick(p)) _pickSeen.add(String(p.name).trim());
-    });
-  };
-  // ★★ [LEADER-LIMITDOWN 2026-11-02] 第三十二条：龙一竞价跌停那个题材【今天不买】⇒ 它的票不计入
-  //   「实际选出几只」（用户口径「数只数」数的是【今天能下单的】；那一块的票只作展示）。
-  // ★★ [TOPIC-INNER-SELECT 2026-11-17] 第二十九条的【灰块】同理：整块灰化、今天不买 ⇒ 不计入。
-  // ★★ [ABN-TB 2026-11-17] 第三十四条延伸的【同题材块】同理：整块灰化 ⇒ 不计入。
-  out.blocks.forEach(function(blk) {
-    if (blk && (blk.leaderLimitDownGray || blk.topicVolWeakGray || blk.abnormalTopicGray ||
-        // ★★ [ROW-GRAY 2026-11-27 用户口径·七修] 退潮命中的灰化已下移到【那一行】（p.noBuyRowGray +
-        blk.ebbTopicGray)) return;
-    _countUnique(blk.picks);
-  });
-  // ★ [SWITCH 2026-10-22] 新龙那一只也要计入「实际选出几只」（summary 文案读它）
-  if (out.newDragon) _countUnique(out.newDragon.picks);
-  // ★★ [NEXT-DAY-BUY 2026-11-27 用户口径·八修] 新龙今天【不下单】（标签 = 次日买）但它仍然是
-  //   「今天选出来的票」⇒ 照旧计入（用户口径：「第二十八条选票是对的」）。
-  // ★★ [NEXT-DAY-BUY-4 2026-11-28] 承接块不在这里计数：它不在 plan 里（展示层补算），
-  //   它的「1 只」由组件自己显示，⛔ 不许混进今日「选股 N 只」。
-  // ★★ [R10-BACKUP 2026-10-24] 十日涨幅候补那一只同理（它就是今天能不能下单的那一只）
-  if (out.range10Backup) _countUnique(out.range10Backup.picks);
-  // ★★ [WEAK-HUDDLE 2026-10-27] 弱势切抱团那一只同理（今天唯一还能买的就是它）。
-  //   ⚠️ 它通常【同时】在下面那个灰化题材块的 picks 里（同一只票、两条通道）—— _pickSeen 是
-  //   【按名字去重】的 Set，所以这里再数一遍不会把「实际能下单的只数」数多（用户口径「数只数不数行数」）。
-  if (out.weakHuddle) _countUnique(out.weakHuddle.picks);
-  // ★★ [CATCH-UP 2026-10-27] 补涨题材那几只同理（与弱抱团同一个理由：按名字去重，不数多）。
-  if (out.catchUp) _countUnique(out.catchUp.picks);
-  // ★★ [RULE-35 2026-11-18] 30日涨幅抱团那一只同理（今天唯一还能买的就是它）。
-  //   与第三十/三十一条同一条口径：_pickSeen 按名字去重，不会把「实际能下单的只数」数多。
-  if (out.top30Huddle) _countUnique(out.top30Huddle.picks);
-  // ★★ [NEW-DRAGON-LIFE 2026-11-28 用户口径] 第三十七条续命票也是【今天真要持有 / 买入】的票 ⇒ 计数。
-  //   同一只票通常也在下面的灰化块里（挂着【分歧日不买】）—— _pickSeen 按名字去重，
-  //   且灰块那行 `_isBuyablePick` 为 false，所以这里数的是「真正能下单的只数」，不会重复。
-  if (out.newDragonLife) _countUnique(out.newDragonLife.picks);
-  // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条：不在题材块里的那 1~2 只同样计入「能下单的只数」。
-  if (out.newCycleBuy) _countUnique(out.newCycleBuy.picks);
-  out.pickCount = _pickSeen.size;
-  // ★★ [ABNORMAL-10D 2026-11-13 用户口径] 第三十四条：监管异动日「不再选票」⇒ 一律按 0 只计。
-  //   ⚠️ 票【仍然列在屏幕上】（用户「不用去掉」），只是不计入「选出 N 只」——
-  //     数的是【今天能下单的只数】，异动日一只都不能下单，所以必须是 0（与第三十二条同一条口径）。
-  if (out.abnormal && out.abnormal.show) out.pickCount = 0;
-  // ★★ [AFTER-FIRST100-HOLD 2026-12-07] 首日破百次日不再一律 0 只：
-  //   有昨日龙 ⇒ 计「昨日龙」只数（持有/买入都算今天能下单的票）；没有 ⇒ 0 只空仓。
-  if (out.afterFirst100 && out.afterFirst100.hit) {
-    out.pickCount = Array.isArray(out.afterFirst100.holdNames) ? out.afterFirst100.holdNames.length : 0;
-  }
+  // ★★★ [PICK-COUNT-ONE-IMPL 2026-12-13 第三次重做] 计数口径已抽成 `_countBuyablePicks`（本文件导出）
+  //   唯一实现，原因：买点侧的「看板外剔除」已搬到**展示层**（`tvrb-buy-view.js`）——
+  //   计划里的 `pickCount` 是「过滤前」的只数，展示时剔掉几只就会「屏幕只剩 2 只、摘要还写 3 只」。
+  //   ⇒ 展示层只能用【同一个函数】在过滤后重算，⛔ 不许另写一份（§6，两处口径必然漂）。
+  _countBuyablePicks(out);
 
   if (out.excludedTopics.length > 0) {
     const names = out.excludedTopics.map(function(t) {
@@ -3873,6 +3804,68 @@ export function _rebuildBlockSlots(out) {
     else if (i === 1) out.buy.light = b;
     else out.buy.candidates.push(b);
   });
+}
+
+/**
+ * ★★★ [PICK-COUNT-ONE-IMPL 2026-12-13] 「选股 N 只」的**唯一实现**（§6）。
+ *
+ * 用两个地方，⛔ 不许再写第三份：
+ *   ① `buildTopicVolRatioPlan` 收口处 —— 规则层结论的只数（与看板行集无关，存档稳定）；
+ *   ② `tvrb-buy-view.js#buildTvrbBuyView` 剔除之后 —— 按**过滤后的结构**重算，
+ *      否则展示层剔掉几只，屏幕上只剩 2 只、摘要还写 3 只（用户对不上 = 报障）。
+ *
+ * 口径（⛔ 改这里就是改所有地方的「选股 N 只」）：
+ *   · 按【去重后的股票名】数，⛔ 不数行数 —— 同一只票可以同时出现在「题材买点 + 十日涨幅候补」；
+ *   · 只数【今天真能下单】的票：判据 = `tvrb-utils.js#_isBuyablePick`。挂着「退潮不买 / 分歧日不买 /
+ *     龙一跌停不买 / 题材量比不达标·不开新仓 / 总龙分歧不买 / 异动不买 / 异动同题材不买」任意一枚
+ *     ⇒ 今天没有买点 ⇒ 不计入（票仍【照常列出】给用户核对，用户「不用去掉」）；
+ *   · 整块灰化的四个标记（`leaderLimitDownGray` / `topicVolWeakGray` / `abnormalTopicGray` /
+ *     `ebbTopicGray`）⇒ 那个块一只都不数（票只作展示）；
+ *   · 七个独立槽位各自数一遍（按名去重，不会把只数数多）：新龙 / 十日候补 / 弱势抱团 / 补涨 /
+ *     30日抱团 / 续命 / 新周期；
+ *   · ⛔ 次日承接块不数：它不在 plan 里（展示层补算），由组件自己显示，不许混进「今日选出 N 只」；
+ *   · `abnormal.show` ⇒ 一律 0；`afterFirst100.hit` ⇒ 改数「昨日龙」只数。
+ *
+ * @param {object} out 计划对象（原地写 `out.pickCount`，§11）
+ * @returns {number} 写进去的只数
+ */
+export function _countBuyablePicks(out) {
+  if (!out || typeof out !== 'object') return 0;
+  const pickSeen = new Set();
+  const countUnique = function(arr) {
+    (arr || []).forEach(function(p) {
+      if (_isBuyablePick(p)) pickSeen.add(String(p.name).trim());
+    });
+  };
+  // ★ [R10-NOEXCLUDE 2026-10-24] 上面四个灰块标记必须跳过（整块今天不买）。
+  (out.blocks || []).forEach(function(blk) {
+    if (blk && (blk.leaderLimitDownGray || blk.topicVolWeakGray || blk.abnormalTopicGray ||
+        // ★★ [ROW-GRAY 2026-11-27] 退潮命中的灰化下移到【那一行】（p.noBuyRowGray），块标记仍在
+        blk.ebbTopicGray)) return;
+    countUnique(blk.picks);
+  });
+  // ★ [SWITCH 2026-10-22] 新龙那一只同样计入（summary 文案读它；标签 = 次日买，但仍是「今天选出来的」）
+  if (out.newDragon) countUnique(out.newDragon.picks);
+  // ★★ [R10-BACKUP 2026-10-24] 十日涨幅候补那一只（它就是今天能不能下单的那一只）
+  if (out.range10Backup) countUnique(out.range10Backup.picks);
+  // ★★ [WEAK-HUDDLE 2026-10-27] 弱势切抱团（今天唯一还能买的就是它；按名去重，不数多）
+  if (out.weakHuddle) countUnique(out.weakHuddle.picks);
+  // ★★ [CATCH-UP 2026-10-27] 补涨题材那几只（同理由）
+  if (out.catchUp) countUnique(out.catchUp.picks);
+  // ★★ [RULE-35 2026-11-18] 30日涨幅抱团那一只（同理由）
+  if (out.top30Huddle) countUnique(out.top30Huddle.picks);
+  // ★★ [NEW-DRAGON-LIFE 2026-11-28] 第三十七条续命票也是今天真要持有 / 买入的票 ⇒ 计数
+  if (out.newDragonLife) countUnique(out.newDragonLife.picks);
+  // ★★ [NEW-CYCLE 2026-12-02] 第四十条：不在题材块里的那 1~2 只同样计入
+  if (out.newCycleBuy) countUnique(out.newCycleBuy.picks);
+  out.pickCount = pickSeen.size;
+  // ★★ [ABNORMAL-10D 2026-11-13] 监管异动日「不再选票」⇒ 一律按 0 只计（票仍列在屏幕上）
+  if (out.abnormal && out.abnormal.show) out.pickCount = 0;
+  // ★★ [AFTER-FIRST100-HOLD 2026-12-07] 首日破百次日：有昨日龙 ⇒ 数昨日龙，没有 ⇒ 0 只空仓
+  if (out.afterFirst100 && out.afterFirst100.hit) {
+    out.pickCount = Array.isArray(out.afterFirst100.holdNames) ? out.afterFirst100.holdNames.length : 0;
+  }
+  return out.pickCount;
 }
 
 /**

@@ -156,13 +156,21 @@ describe('[BUYABLE-COUNT] _isBuyablePick 判据', () => {
 });
 
 describe('[BUYABLE-COUNT] 接线锁：计数只能走这一处判据', () => {
-  it('tvrb-plan.js 的 _countUnique 用 _isBuyablePick（⛔ 不许再抄一遍 if）', () => {
+  // ★★★ [PICK-COUNT-ONE-IMPL 2026-12-13] 计数已抽成 `_countBuyablePicks`（导出，唯一实现）：
+  //   计划收口处调它；展示派生（`tvrb-buy-view.js`）在「看板外剔除」之后也调它 ——
+  //   两处必须同一份判据，否则屏幕剔掉一只、摘要还写原来的只数（用户对不上 = 报障）。
+  it('tvrb-plan.js 的 _countBuyablePicks 用 _isBuyablePick（⛔ 不许再抄一遍 if）', () => {
     const plan = read('src/logic/topicvolratio/tvrb-plan.js');
-    const i = plan.indexOf('const _countUnique = function(arr) {');
+    const i = plan.indexOf('export function _countBuyablePicks(out) {');
     expect(i).toBeGreaterThan(-1);
-    const seg = plan.slice(i, plan.indexOf('};', i));
+    const seg = plan.slice(i, plan.indexOf('return out.pickCount;', i));
     expect(seg).toContain('_isBuyablePick(p)');
-    expect(seg).toContain('_pickSeen.add');
+    expect(seg).toContain('pickSeen.add');
+    // 计划收口处必须调它（⛔ 不许再内联一份循环）
+    expect(plan).toContain('_countBuyablePicks(out);');
+    // 展示派生必须调它（剔除后重算）
+    const view = read('src/logic/topicvolratio/tvrb-buy-view.js');
+    expect(view).toContain('_countBuyablePicks(copy)');
   });
 
   it('源码里所有「不买 / 禁入」标签赋值都已被 NO_BUY_ACTION_TAGS 覆盖（新增标签忘登记 ⇒ 红）', () => {

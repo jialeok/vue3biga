@@ -124,7 +124,12 @@ import { readAuctionLegRange20Rank } from '../logic/auction/range20-auction-leg.
 //   ⛔ 不要再用全市场名次（会把当天没显示的票算进去），也⛔ 不要只用名单（会漏掉显示的补位票）。
 import { buildRange20DisplayTop } from '../logic/auction/range20-display-top.js';
 // 30日补位名册（同步读会话缓存）：它的行同样显示在「20日涨幅」toggle 里 ⇒ 也参与名次。
+// ★ [OFF-BOARD-VIEW 2026-12-13] `hasRange30LeadersVerdict` 已移除：行集定稿判据改读
+//   `computeAuctionBoardTotal(d).rowsComplete`（「发布过结论」≠ 「行真的注进去了」，见 boardRowSet 注释）。
 import { getRange30Leaders, getRange30LeadersFingerprintToken } from '../logic/auction/range30-leaders.js';
+
+// ★★★ [OFF-BOARD-VIEW 2026-12-13] 买点侧「看板外剔除」的唯一实现（展示派生，纯函数）
+import { buildTvrbBuyView, offBoardPendingNote } from '../logic/topicvolratio/tvrb-buy-view.js';
 import {
   ensureTvrbAuctionBoard,
   getTvrbAuctionBoard,
@@ -2323,6 +2328,51 @@ export function useTopicVolRatioBoard() {
     });
   }, { immediate: true });
 
+  // ══ ★★★ [OFF-BOARD-VIEW 2026-12-13 第三次重做] 当天【看板行】的唯一来源（按日期记忆化）═══
+  //
+  // 用户口径：「题材量比……是从当天的早盘竞价看板里面的列表里面选」。
+  // ⇒ 「在不在屏上」必须和**屏幕**同一份行集，而且必须**只算一次**。
+  //
+  // 🔴 为什么单独抽成 computed（而不是留在 data computed 里原地算）：
+  //   ① 正确性：原来每次数据到货都重算一遍行集，计划会在「行集还小」的那一帧定稿
+  //      （4-10 实测 74 → 82 → 60s 才 88 行；6-12 更极端，20日补位一条都没有）⇒ 整类事故。
+  //   ② 性能（用户「打开历史日期非常卡」）：`computeAuctionBoardTotal` 要做四组名册装配 + 逐行 codeOf，
+  //      放在最大的 data computed 里 ⇒ 数据每来一帧就全量重跑。抽出来后 Vue 按依赖缓存，
+  //      同一个 (日期 + 名册令牌) 只算一次。
+  //
+  // 返回值：
+  //   · raw      = 行名字集合（`boardRowNamesOfTotal`，与看板顶部「合计 N 行」同一个函数，§6）
+  //   · total    = `computeAuctionBoardTotal` 原对象（新周期「合计 N 行」等复用，⛔ 不重复算）
+  //   · settled  = 这一天的 20日/30日两个补位名册**都给出了结论**（`[]` 也算结论，⛔ null 不算）
+  //                ⇒ 只有 settled 为真时，展示派生才敢据此剔除（否则「先剔后补」会让票消失又回来）
+  const boardRowSet = computed(function() {
+    const d = currentDate.value;
+    if (!d) return null;
+    // 行集的三个到货令牌：缺一个，行集就可能少一批注入行
+    void getTvrbAuctionBoardToken();          // 竞价口径 20 日榜（20日补位名册的来源）
+    void getRange20LeadersFingerprintToken();
+    void getRange30LeadersFingerprintToken(); // 30日补位名册
+    let total = null;
+    try { total = computeAuctionBoardTotal(d); } catch (e) { total = null; }
+    if (!total) return null;
+    const raw = boardRowNamesOfTotal(total);
+    if (!raw) return null;
+    // ★★★ [OFF-BOARD-VIEW 2026-12-13] 「行集定稿了没有」= `rowsComplete`
+    //   （= 20日 / 30日两条补位名册**都给出结论**；`[]` 算结论，`null` = 还没到）。
+    //
+    //   🔴 为什么不拿两个 `hasXxxVerdict` 判：`_verdictDates` 只表示「发布过」，
+    //     而注进行集的是 `resolveRange20Group / resolveRange30Group`（读 `_boardCache`）。
+    //     两者**不是同一件事**（发布在写缓存之后，但顺序一变就会「说定稿了、行却还缺」）⇒
+    //     一旦「判据说定稿、行集却没盖全」，就会**过度剔除**（6-12 买点侧被清空正是这个形状）。
+    //     `rowsComplete` 由 `computeAuctionBoardTotal` 从**实际注入用的那两份名册**直接得出
+    //     （`ready.range20 && ready.range30`，§6 同一份数据）⇒ 它说齐了，行就真的齐了。
+    //
+    //   ⚠️ `ready.obs / ready.dragon` 不能当就绪信号：`resolveObsGroup` 恒返回对象（可能内含 null 集合）
+    //      ⇒ `!!g.obs` 永远为真，拿它判会「永远说齐了」。
+    const settled = !!total.rowsComplete;
+    return { raw: raw, total: total, settled: settled, count: raw.size };
+  });
+
   const data = computed(function() {
     void version.value;                 // 显式声明对刷新信号的依赖
     // ★★ [DEV-RULE 2026-11-25] 官方偏离值事实（异步算好）⇒ 读到之后主计划必须重算一次，
@@ -2362,10 +2412,9 @@ export function useTopicVolRatioBoard() {
     void getTvrbAuctionBoard30Token();
     // ★ [EBB-R20] 20日涨幅前五（总龙一~五）：响应式指纹令牌 —— ensureRange20Leaders 发布后自动重算
     void getRange20LeadersFingerprintToken();
-    // ★★★ [OFF-BOARD-PICK-2 2026-12-13] 看板「30日强势补位」名册到货令牌：
-    //   出口过滤的就绪门（boardRowsReady）要等它；不显式声明依赖 ⇒ 名册到货后这一帧不会重算，
-    //   买点侧会一直挂着「还差：看板行装载完成」，只能靠 45s 硬兜底放行（那样就又不过滤了）。
-    void getRange30LeadersFingerprintToken();
+    // ★★★ [OFF-BOARD-VIEW 2026-12-13] 30 日补位名册的到货令牌**已移到 `boardRowSet` computed**：
+    //   那个令牌只影响「看板行集」和买点侧展示派生，不该让这份巨大的 data computed 跟着重算
+    //   （用户「打开历史日期非常卡」的成因之一：多一个令牌 = 多一轮全量重建）。
     // ★★ [CORE-CAT 2026-10-22] 核心词表（大类）变更信号：云端加载完成 / 用户改完核心词 ⇒ 本帧重算，
     //   否则「文化传媒 ⇒ AI应用」的归一结果会停在首帧那份默认核心词上（§10 不能静默用旧口径）。
     void getCoreTopicsVersion();
@@ -2477,18 +2526,18 @@ export function useTopicVolRatioBoard() {
       //      是异步注入的，早一帧的看板会缺它们；一旦缓存就等于永久判错。这里跟同一帧的看板数据走。
       //   ⚠️ 与下面新周期那段「合计 N 行」复用同一次结果（`_boardTotal`），⛔ 不重复算两遍。
       //   §10：该日名单为空 / 装配失败 ⇒ null（判不出）⇒ 采集层 onBoard=null ⇒ 规则层【不闸】。
-      const _boardTotal = computeAuctionBoardTotal(d);
-      const _boardRowNames = boardRowNamesOfTotal(_boardTotal);
-      // ★★★ [OFF-BOARD-PICK-2 2026-12-13 · 就绪门] 这份行集**盖全了没有**。
       //
-      //   🔴 6-12 第二次翻车就是没问这一句：计划构建那一刻只有正式名单 77 只，
-      //     【20日强势补位 2 只】还没注入（`getRange20LeadersForAuctionBoard` 要等竞价口径 20 日榜算完），
-      //     而红星发展正是靠 20日补位上屏的 ⇒ 出口过滤把他和火炬电一起当成「不在屏上」剔了，
-      //     买点侧被清空，还被冻进 `tvrb_plan_snapshot`（打开就是「当日没有满足条件的题材」）。
-      //   ⇒ `rowsComplete` = 20日/30日两条补位名册都到货（`[]` 也算到货；`null` = 还没到）。
-      //   §10：判不出 ⇒ 出口过滤不生效 + 不定稿 + 不入库（三处同一把尺子，⛔ 别只改一处）。
-      const _boardRowsReady = !!(_boardTotal && _boardTotal.rowsComplete);
-      const _boardRowNamesForGate = _boardRowsReady ? _boardRowNames : null;
+      // ★★★ [OFF-BOARD-VIEW 2026-12-13 第三次重做 · 性能] 看板行集**不再在这里算**。
+      //   原来这里每次都跑一遍 `computeAuctionBoardTotal(d)`（四组名册 + 逐行 codeOf），
+      //   而它位于本组合式最大的 data computed 里 ⇒ 数据每来一帧就重算一次，历史日期首屏尤其卡。
+      //   现在统一走下面那个**按日期记忆化的 computed**（`boardRowSet`），本帧只读结果：
+      //   同一个 (日期 + 名册令牌) 只算一次 ⇒ 打开历史日期不再反复重建行集。
+      const _boardTotal = boardRowSet.value ? boardRowSet.value.total : null;
+      // ★ [OFF-BOARD-VIEW 2026-12-13 第三次重做] 行集**只供展示派生**用（`displayPlan` 里的
+      //   `buildTvrbBuyView`），⛔ 不再传给 `buildTopicVolRatioPlan`，也⛔ 不再当定稿门控。
+      //   🔴 曾经在这里算 `_boardRowsReady` 并顺着计划入参 / `resolveBuySettle` 传下去：
+      //     那会让买点侧挂死到「行数 88 行齐」（4-10 实测 60 秒）⇒ 首屏三十秒空仓，
+      //     而根因（行集 = 屏幕的状态）一点没治。删除详情见 `buy-settle.js` ㉒ 的留档。
       // ★★ [RULE-35 2026-11-18 用户口径] 第三十五条【30日涨幅抱团】的候选池 =
       //   30日涨幅 **9:26 竞价口径** 榜（只主板 + 腿数达标 + 当日 9:25 名单内，降序）。
       //   ⚠️ 与 20 日榜【不共用 ready 判定】：两条规则尺子不同，20 日榜判不出不该把 35 一起拖死。
@@ -2572,7 +2621,9 @@ export function useTopicVolRatioBoard() {
         //   null = 判不出 ⇒ 采集层 onBoard=null ⇒ 不闸（§10 ⛔ 不砍票）。
         //   ★ [OFF-BOARD-PICK-2 2026-12-13] 同样只在【行集盖全】时交下去（否则 20日补位票
         //     会被误判成 onBoard=false ⇒ 补涨 / 新龙两条通道被整批剔掉，与出口过滤同一个坑）。
-        boardRowNames: _boardRowNamesForGate,
+        // ★★★ [OFF-BOARD-VIEW 2026-12-13] 计划层不再吃「看板行」：
+        //   「在不在屏上」改为展示派生（`tvrb-buy-view.js#buildTvrbBuyView`），
+        //   ⛔ 不再让计划构建与行集到货时机耦合（那是整类事故的根）。
         // ★★ [NEW-DRAGON-08 2026-10-22 用户口径] 20日涨幅【前八】—— 第二十八条挑新龙候选池。
         range20Wide: _r20Wide,
         // ★★ [EBB-MAIN-TOPIC 2026-10-25 用户口径] 20日涨幅【前十】—— 退潮判定
@@ -2884,19 +2935,10 @@ export function useTopicVolRatioBoard() {
         date: d,
         // ★★ [TVRB-DATA-GATE] 数据缺失 ⇒ 规则层直接清空买点侧（见 _clearBuySideForDataGate）
         dataGateBlocked: _dataGate.blocked,
-        // ★★ [OFF-BOARD-PICK 2026-12-13 四修 用户口径 · 【唯一出口】] 当天看板行名字集 ——
-        //   买点侧【所有通道】的最终出口都按它过一遍：不在里面的票整只剔出买点侧。
-        //   🔴 前两次只改「补涨 / 挑新龙」，而 6-12 沃格光电其实是从【常规题材选股】进来的
-        //      （同名同日存档：catchUp=null、newDragon=null，但 buy.light=[沃格光电]）
-        //      ⇒ 判据必须收口在出口（`_applyOffBoardPickFilter`），⛔ 不再按通道打补丁。
-        //   §10：null（判不出）⇒ 规则层不生效，⛔ 绝不因「没取到」砍票。
-        //
-        // ★★★ [OFF-BOARD-PICK-2 2026-12-13 · 就绪门] 只有【行集盖全】时才把名字集交下去。
-        //   判不出（20/30 日补位名册还没到）⇒ 传 null ⇒ 规则层不过滤，并在说明区写明
-        //   「判不出 ⇒ 本次未做看板外过滤」；同时 `boardRowsReady:false` 会让定稿门控挂住、
-        //   落库守卫拒绝入库 ⇒ 这份「还没筛」的结论既不上屏定稿、也不冻结（§10 / §11）。
-        boardRowNames: _boardRowNamesForGate,
-        boardRowsReady: _boardRowsReady,
+        // ★★★ [OFF-BOARD-VIEW 2026-12-13 第三次重做] 计划层**不再接收**「看板行名字集」。
+        //   「在不在屏上」改由展示派生（`vrb-buy-view.js#buildTvrbBuyView`）按当时行集过滤；
+        //   本函数的输出只代表【规则层结论】⇒ 存档稳定、不会被行集到货时机污染。
+        //   ⛔ 不要把 boardRowNames 加回来：那会让计划与「行集何时到齐」耦合，4-10 / 6-12 就是这么翻车的。
         // ★★ [NEXT-DAY-BUY-4 2026-11-28 用户报障「加载比之前慢很多」] ⛔ 这里【不再】把上一日的
         //   nextDayBuy 注入规则层。原因（性能红线 §17 / §26）：
         //   它是【异步】读档结果，一旦成为 plan 的依赖 ⇒ 每次切换日期都会「先算一遍（无承接）
@@ -3369,7 +3411,9 @@ export function useTopicVolRatioBoard() {
         //   ⇒ 名册没到就**先不放行**（买点侧继续显示「确认中：还差 看板行装载完成」），
         //     到货后重算一次、一次给出正确结果；⛔ 绝不先给一份没筛完的名单再换。
         //   §10：判不出不砍票；本项只是「等」，网络侧硬兜底仍能穿透（不会永久挂死）。
-        boardRowsReady: _boardRowsReady
+        // ★ [OFF-BOARD-VIEW 2026-12-13] 不再把「看板行装载」当定稿门控：
+        //   它会把买点侧挂到行集到齐（4-10 实测 60s+），用户体感就是「打开历史日期很慢」。
+        //   现在行集只影响展示派生，行集到了自动收敛，⛔ 不需要拖住定稿。
       });
       if (!_settle.settled) {
         plan.buyPending = true;
@@ -3672,8 +3716,43 @@ export function useTopicVolRatioBoard() {
     if (b) return b;
     return getStockCode(n) || '';
   }
-  const displayPlan = computed(function() {
+  /**
+   * ★★★ [OFF-BOARD-VIEW 2026-12-13 第三次重做] 买点侧展示的【唯一入口】。
+   *
+   * 原来这里只有一份 `displayPlan`，买点 / 卖点 / 偏离值面板都读它。现在拆成两份：
+   *   `displayPlanRaw` = 规则层结论 + 官方偏离值事实（**卖点侧、偏离值面板、存档语义读这份**）
+   *   `displayPlan`    = 上面那份再按【当天看板行】做一次「看板外剔除」（**只有买点侧读它**）
+   *
+   * 🔴 为什么必须拆（这是「一类问题」的正解，不是又打一个补丁）：
+   *   · 过滤放在计划构建里 ⇒ 与「计划何时算 / 何时冻结」耦合：4-10 看板行 74→82→60s 才 88，
+   *     买点侧在 30s 硬兜底那刻就定稿 ⇒ 行集比屏幕少 ⇒ 不在榜的长飞光纤留下来；
+   *     6-12 更极端（20日补位一条没到）⇒ 把靠补位上屏的红星发展整批剔掉、还冻进存档。
+   *   · 放到展示层 ⇒ 行集每变一次，买点侧自动按**当时**的屏幕重算，不需要重建 plan、
+   *     不受定稿冻结影响；卖点侧与存档一个字都不动（§11 默认零行为变化）。
+   *   · §10：行集判不出 / 还没定稿 ⇒ `buildTvrbBuyView` 原样返回（⛔ 绝不砍票），
+   *     说明区只多一句「等行集」（见 `offBoardPendingNote`）。
+   */
+  const displayPlanRaw = computed(function() {
     return attachDeviationFacts(_displayPlanBase.value, _dev.devMap.value, _dev.meta.value);
+  });
+
+  const _offBoardView = computed(function() {
+    const rs = boardRowSet.value;
+    return buildTvrbBuyView(displayPlanRaw.value, rs ? rs.raw : null, rs ? rs.settled : false);
+  });
+
+  const displayPlan = computed(function() {
+    const v = _offBoardView.value;
+    const p = v.plan;
+    // 行集还在装载 ⇒ 把「为什么屏幕上可能还有一只不在看板里的票」说清楚（§10 不静默）
+    if (p && !v.applied && boardRowSet.value && boardRowSet.value.settled === false) {
+      const notes = (p.notes || []).slice();
+      if (!notes.some(function(x) { return String(x).indexOf('看板外剔除 · 等行集') >= 0; })) {
+        notes.push(offBoardPendingNote());
+      }
+      return Object.assign({}, p, { notes: notes });
+    }
+    return p;
   });
 
   /**
@@ -4065,18 +4144,9 @@ export function useTopicVolRatioBoard() {
       _dbgLog('[TVRB-SNAPSHOT] ' + key + ' 买点侧输入未齐（buyPending）⇒ 本次不存档');
       return;
     }
-    // ★★★ [OFF-BOARD-PICK-2 2026-12-13 用户口径] 【看板行未盖全 ⇒ 不入库】。
-    //
-    //   🔴 12-13 的现场：6-12 计划构建时 20日/30日补位名册还没到 ⇒ 出口过滤拿「只有 77 只正式名单」
-    //     的行集去比对 ⇒ 把 XD红星发 / XD火炬电 / 沃格光电全剔了，买点侧被清空；
-    //     更要命的是这份残缺结论按 v90 写进了 `tvrb_plan_snapshot` ⇒ 之后每次打开 6-12 都直接命中
-    //     存档、显示「当日没有满足条件的题材」，**再也不会重算**。
-    //   ⇒ 判不出（`boardRowsReady === false`）时只展示、不落库（与第四十条/四十一条 ok!==true 同一套路），
-    //     下次数据到齐后自动重算。§11：绝不拿一份「还没筛完」的结果覆盖好存档。
-    if (plan.boardRowsReady === false) {
-      _dbgLog('[TVRB-SNAPSHOT] ' + key + ' 看板行未盖全（20日/30日补位名册未到）⇒ 本次不入库，等名册到货后重算');
-      return;
-    }
+    // ★ [OFF-BOARD-VIEW 2026-12-13] 这里原来有一条「看板行未盖全 ⇒ 不入库」的守卫，本轮删除：
+    //   计划已经不含「看板行」判据（过滤搬到展示派生），存档就是纯规则结论 ⇒ 不存在「筛了一半」的存档。
+    //   ⛔ 将来若有人把过滤塞回计划层，这条守卫必须一起加回来（否则会再冻结一份残缺结论）。
     // ★ [DIVERGE-FREEZE 2026-11-20 写读对称补齐] 读侧把 `divergePending` 判 corrupt，
     //   写侧原来没挡它（只靠读侧兜底）。现在两侧同源：占位帧根本不入库。
     if (plan.divergePending) {
@@ -4394,7 +4464,8 @@ export function useTopicVolRatioBoard() {
   const ready = computed(() => !!data.value.ready);
   const reasonText = computed(() => (data.value.ready ? '' : (data.value.reason || DATA_INCOMPLETE_TEXT)));
   const blocks = computed(() => (displayPlan.value ? displayPlan.value.blocks : []));
-  const sellGroups = computed(() => (displayPlan.value ? (displayPlan.value.sell || []) : []));
+  // ★ [OFF-BOARD-VIEW 2026-12-13] 卖点侧读【未过滤】的规则结论（买点侧的看板外剔除与卖点无关）
+  const sellGroups = computed(() => (displayPlanRaw.value ? (displayPlanRaw.value.sell || []) : []));
 
   /**
    * ★★ [SELL-EMPTY-GUARD 2026-11-12] 卖点段【空态该说什么】（§21 文案在 Logic，模板零判断）。
@@ -4408,7 +4479,7 @@ export function useTopicVolRatioBoard() {
    *   · 两者都已知且 0 只 ⇒ 才是真的「今天没有要卖的票」。
    */
   const sellEmptyText = computed(function() {
-    const st = (displayPlan.value && displayPlan.value.sellMemberStats) || null;
+    const st = (displayPlanRaw.value && displayPlanRaw.value.sellMemberStats) || null;
     if (st && st.tagsKnown === false) {
       return '⚠️ 标签库没读回来（昨日「买入 / 持有」标签可能没进来），卖点侧可能缺票 —— 请刷新页面重试';
     }
@@ -4425,7 +4496,7 @@ export function useTopicVolRatioBoard() {
     const extra = planSnapshotNotice.value;
     return extra.length ? extra.concat(base) : base;
   });
-  const excludedTopics = computed(() => (displayPlan.value ? displayPlan.value.excludedTopics : []));
+  const excludedTopics = computed(() => (displayPlanRaw.value ? displayPlanRaw.value.excludedTopics : []));
   const pickCount = computed(() => (displayPlan.value ? displayPlan.value.pickCount : 0));
   /**
    * ★ [CASH-ALERT 2026-10-13 用户口径] 空仓提醒 —— 判据全在 Logic 层（buildCashAlert），
@@ -4468,7 +4539,7 @@ export function useTopicVolRatioBoard() {
    *   本处只把它透给模板（§21 模板零计算；§34 UI 不判业务）。
    *   ⛔ 未就绪 / 不是退潮日 ⇒ null（模板 v-if 不渲染），绝不会拿「没算出来」当「今天退潮」（§10）。
    */
-  const ebb = computed(() => (displayPlan.value && displayPlan.value.ebb) || null);
+  const ebb = computed(() => (displayPlanRaw.value && displayPlanRaw.value.ebb) || null);
   /**
    * ★ [EBB-R8 2026-10-14 用户口径] 退潮首日买点侧【唯一那只 · 市场龙二】的买点块（单只票）。
    *
@@ -4491,7 +4562,7 @@ export function useTopicVolRatioBoard() {
    * ⚠️ 与 ebbBuy / divergeBuy 同一约定：它【不在 blocks 里】，视图要渲染在灰化容器【之外】
    *   （今天真要买的票不能被父级 grayscale 吞掉）。不是切换日 / 选不出新龙 ⇒ null（v-if 不渲染）。
    */
-  const switchDay = computed(() => (displayPlan.value && displayPlan.value.switchDay) || null);
+  const switchDay = computed(() => (displayPlanRaw.value && displayPlanRaw.value.switchDay) || null);
   const newDragon = computed(() => (displayPlan.value && displayPlan.value.newDragon) || null);
   /**
    * ★★ [NEXT-DAY-BUY 2026-11-27 用户口径 · 规则手册八修] 第二十八条【次日承接】买点块
@@ -4655,7 +4726,7 @@ export function useTopicVolRatioBoard() {
    *   否则定稿后提示板还会随实时数据抖动，票与提示就对不上了。
    */
   const buyDataGate = computed(function() {
-    const g = displayPlan.value && displayPlan.value.buyDataGate;
+    const g = displayPlanRaw.value && displayPlanRaw.value.buyDataGate;
     return g || TVRB_DATA_GATE_NONE;
   });
   /** 是否处于「数据缺失 ⇒ 不选股」状态 —— 定义在 `buyPending` 之后（它要读 buyPending，见那里的注释） */

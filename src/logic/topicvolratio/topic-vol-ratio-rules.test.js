@@ -6448,18 +6448,41 @@ describe('tvrb · [OFF-BOARD-PICK 2026-12-13 四修] 买点出口只认当天看
     expect(out.notes.join('\n')).not.toContain('看板外排除');
   });
 
-  it('★ 静态锁：判据必须在【买点出口】上，且组合式必须把当天看板行传进来', function() {
+  it('★ 静态锁：判据⛔ 不许回到计划层（那会和「行集何时到齐」耦合），只在买点出口函数里', function() {
     const plan = readFileSync(new URL('./tvrb-plan.js', import.meta.url), 'utf8');
-    // 调用点：紧跟数据闸门之后（那时所有买点通道都算完了），且【必须先问行集盖全了没有】
-    expect(plan).toContain('out.boardRowsReady = (o.boardRowsReady !== false);');
-    expect(plan).toContain('if (o.boardRowNames && out.boardRowsReady) {');
-    expect(plan).toContain('_applyOffBoardPickFilter(out, o.boardRowNames);');
-    const vue = readFileSync(new URL('../../composables/useTopicVolRatioBoard.js', import.meta.url), 'utf8');
-    expect(vue).toContain('boardRowNames: _boardRowNamesForGate,');
-    expect(vue).toContain('boardRowsReady: _boardRowsReady,');
-    // 看板行就绪 = 20/30 日补位名册都到货（`[]` 算到货，`null` 不算）—— 唯一实现
+    // ① 计划构建里【不许】有过滤调用、不许吃 boardRowNames / boardRowsReady（4-10 / 6-12 的根因）
+    expect(plan).not.toContain('_applyOffBoardPickFilter(out, o.boardRowNames)');
+    expect(plan).not.toContain('out.boardRowNames');
+    expect(plan).not.toContain('out.boardRowsReady');
+    // ② 出口过滤函数本身必须还在（展示层要用），且带空集合守卫（§10：空 = 判不出）
+    expect(plan).toContain('export function _applyOffBoardPickFilter(out, boardRowNames)');
+    expect(plan).toContain('if (boardRowNames.size === 0) return [];');
+    // ③ 「选股 N 只」必须是唯一实现，且计划收口处调用它
+    expect(plan).toContain('export function _countBuyablePicks(out)');
+    expect(plan).toContain('_countBuyablePicks(out);');
+    // 看板行就绪的判据仍在（展示层的 settled 用得到）：20/30 日补位名册都到货
     const btc = readFileSync(new URL('../auction/board-total-count.js', import.meta.url), 'utf8');
     expect(btc).toContain('rowsComplete: !!(ready.range20 && ready.range30)');
+  });
+
+  it('★ 静态锁：剔除只在【展示派生】做，且剔完必须重算「选股 N 只」', function() {
+    const view = readFileSync(new URL('./tvrb-buy-view.js', import.meta.url), 'utf8');
+    expect(view).toContain('export function buildTvrbBuyView(plan, boardRowNames, settled)');
+    // §10：判不出 ⇒ 原样；还会变（settled === false）⇒ 原样（⛔ 绝不砍票）
+    expect(view).toContain('boardRowNames.size === 0');
+    expect(view).toContain("if (settled === false) return { plan: plan, dropped: [], applied: false };");
+    // 剔完必须按【过滤后的结构】重算只数（否则屏幕 2 只、摘要 3 只 ⇒ 用户对不上）
+    expect(view).toContain('_countBuyablePicks(copy)');
+    // 别名必须保住：blocks[0] / buy.heavy / newDragon / buy.newDragon 在计划里是同一对象
+    expect(view).toContain('const memo = new Map()');
+    // 组合式：买点侧走 displayPlan（= 展示派生），卖点 / 偏离值 / 存档必须走 displayPlanRaw
+    const vue = readFileSync(new URL('../../composables/useTopicVolRatioBoard.js', import.meta.url), 'utf8');
+    expect(vue).toContain('buildTvrbBuyView(displayPlanRaw.value');
+    expect(vue).toContain('const displayPlanRaw = computed');
+    expect(vue).toContain('const boardRowSet = computed');
+    // ⛔ 计划入参里不许再出现行集（那是整类事故的根）
+    expect(vue).not.toContain('boardRowNames: _boardRowNamesForGate');
+    expect(vue).not.toContain('boardRowsReady: _boardRowsReady');
   });
 
   // ══ ★★★ [OFF-BOARD-PICK-2 2026-12-13] 就绪门：行集没盖全 ⇒ 不砍票、不定稿、不入库 ══════════
@@ -6475,16 +6498,17 @@ describe('tvrb · [OFF-BOARD-PICK 2026-12-13 四修] 买点出口只认当天看
     expect(out.notes.join('\n')).not.toContain('看板外排除');
   });
 
-  it('★★ 行集没盖全（boardRowsReady=false）⇒ 计划如实标注「判不出」且不过滤', function() {
-    const plan = buildTopicVolRatioPlan([], new Map(), {
+  it('★★ 计划层不再吃行集：传 boardRowsReady / boardRowNames 都不影响结论（§11 零行为变化）', function() {
+    const a = buildTopicVolRatioPlan([], new Map(), { date: '2026-06-12' });
+    const b = buildTopicVolRatioPlan([], new Map(), {
       date: '2026-06-12',
-      boardRowNames: null,          // 组合式在未就绪时传的就是 null
+      boardRowNames: null,
       boardRowsReady: false
     });
-    expect(plan.boardRowsReady).toBe(false);
-    expect((plan.notes || []).join('\n')).not.toContain('看板外排除');
-    // 就绪（缺省 / true）⇒ 标记为 true，不影响老调用方（§11）
-    expect(buildTopicVolRatioPlan([], new Map(), { date: '2026-06-12' }).boardRowsReady).toBe(true);
-    expect(buildTopicVolRatioPlan([], new Map(), { date: '2026-06-12', boardRowsReady: true }).boardRowsReady).toBe(true);
+    // 这两个键现在【完全不被读取】⇒ 不能出现在结论上（出现在就说明有人把门控加回来了）
+    expect('boardRowsReady' in a).toBe(false);
+    expect('boardRowsReady' in b).toBe(false);
+    expect((b.notes || []).join('\n')).not.toContain('看板外排除');
+    expect(b.pickCount).toBe(a.pickCount);
   });
 });

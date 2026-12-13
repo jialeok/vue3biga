@@ -167,7 +167,9 @@ describe('第三十五条 · 块组装（只选 1 只 + 口径写清楚）', () 
     expect(PLAN).toContain('if (out.top30Huddle) {');
     expect(PLAN).toContain('(out.top30Huddle.picks || []).forEach(function(p) { if (p && p.name) out.buyNames.add(p.name); });');
     // 「选出 N 只」也要数它
-    expect(PLAN).toContain('if (out.top30Huddle) _countUnique(out.top30Huddle.picks);');
+    // ★ [PICK-COUNT-ONE-IMPL 2026-12-13] 计数循环已抽进 `_countBuyablePicks`（唯一实现），
+    //   这里锁的是「那个函数里仍然数了 top30Huddle」——⛔ 不要因为有函数抽离就把它漏掉。
+    expect(PLAN).toContain('if (out.top30Huddle) countUnique(out.top30Huddle.picks);');
   });
 });
 
