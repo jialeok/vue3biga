@@ -6448,21 +6448,27 @@ describe('tvrb · [OFF-BOARD-PICK 2026-12-13 四修] 买点出口只认当天看
     expect(out.notes.join('\n')).not.toContain('看板外排除');
   });
 
-  it('★ 静态锁：判据⛔ 不许回到计划层（那会和「行集何时到齐」耦合），只在买点出口函数里', function() {
+  it('★ 静态锁：计划层必须按当天看板行出口剔除，且开关⛔ 不许再回到 rowsComplete', function() {
     const plan = readFileSync(new URL('./tvrb-plan.js', import.meta.url), 'utf8');
-    // ① 计划构建里【不许】有过滤调用、不许吃 boardRowNames / boardRowsReady（4-10 / 6-12 的根因）
-    expect(plan).not.toContain('_applyOffBoardPickFilter(out, o.boardRowNames)');
-    expect(plan).not.toContain('out.boardRowNames');
+    // ══ ★★★ [TVRB-POOL-SAME-DAY 2026-12-13 六修] ══════════════════════════════════════════
+    //   前四次的开关是 `rowsComplete`（20/30 日补位名册都到货）—— 真实环境恒为 false
+    //   ⇒ 一律「判不出 ⇒ 放行」⇒ 4-10 长飞光纤、7-9 冰轮环境 照旧显示在买点侧。
+    //   现在开关换成【行集非空】，且剔除发生在**计划里**（存档也干净，页面/应用卡/复盘同一结论）。
+    expect(plan).toContain('_applyOffBoardPickFilter(out, o.boardRowNames);');
+    expect(plan).toContain('o.boardRowNames.size > 0');
+    // ⛔ 不许再用 rowsComplete / boardRowsReady 当开关（那就是上一轮的死法）
     expect(plan).not.toContain('out.boardRowsReady');
-    // ② 出口过滤函数本身必须还在（展示层要用），且带空集合守卫（§10：空 = 判不出）
+    expect(plan).not.toContain('o.boardRowsReady');
+    // ② 出口过滤函数本身必须还在，且带空集合守卫（§10：空 = 判不出 ⇒ 一只都不动）
     expect(plan).toContain('export function _applyOffBoardPickFilter(out, boardRowNames)');
     expect(plan).toContain('if (boardRowNames.size === 0) return [];');
-    // ③ 「选股 N 只」必须是唯一实现，且计划收口处调用它
+    // ③ 「选股 N 只」必须是唯一实现，且在过滤之后调用（否则摘票后摘要不变）
     expect(plan).toContain('export function _countBuyablePicks(out)');
-    expect(plan).toContain('_countBuyablePicks(out);');
-    // 看板行就绪的判据仍在（展示层的 settled 用得到）：20/30 日补位名册都到货
-    const btc = readFileSync(new URL('../auction/board-total-count.js', import.meta.url), 'utf8');
-    expect(btc).toContain('rowsComplete: !!(ready.range20 && ready.range30)');
+    expect(plan.indexOf('_applyOffBoardPickFilter(out, o.boardRowNames);'))
+      .toBeLessThan(plan.indexOf('_countBuyablePicks(out);'));
+    // ④ 组合式必须真的把当天行集传给计划（⛔ 传错键名会静默失效）
+    const vue = readFileSync(new URL('../../composables/useTopicVolRatioBoard.js', import.meta.url), 'utf8');
+    expect(vue).toContain('boardRowNames: boardRowSet.value ? boardRowSet.value.raw : null,');
   });
 
   it('★ 静态锁：口径落在【候选池 = 当天看板行】，买点侧不做任何展示层剔除', function() {

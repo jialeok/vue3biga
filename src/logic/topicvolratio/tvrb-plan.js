@@ -3398,10 +3398,25 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
   //   ⚠️ 本轮 plan 的日期 `o.date` 是【选票日】，它会写进 `nextDayBuy.date`，供次日组合式核对。
   finalizeNextDayBuy(out, String(o.date || ''));
 
-  // ★★★ [PICK-COUNT-ONE-IMPL 2026-12-13 第三次重做] 计数口径已抽成 `_countBuyablePicks`（本文件导出）
-  //   唯一实现，原因：买点侧的「看板外剔除」已搬到**展示层**（`tvrb-buy-view.js`）——
-  //   计划里的 `pickCount` 是「过滤前」的只数，展示时剔掉几只就会「屏幕只剩 2 只、摘要还写 3 只」。
-  //   ⇒ 展示层只能用【同一个函数】在过滤后重算，⛔ 不许另写一份（§6，两处口径必然漂）。
+  // ★★★ [TVRB-POOL-SAME-DAY 2026-12-13 六修 用户口径] 出口按【当天看板行】剔一次。
+  //
+  // 🔴 为什么候选池收窄还不够、必须再有一道出口（真机日志实证，不是保守起见）：
+  //   `[RANGE20-TOP5] 2026-04-10 候选池=181` —— 题材块显示的「20日涨幅第 N 名」来自
+  //   `range20-leaders.js` 的**收盘口径**榜，它的池 = 近 20 个交易日名单并集（181 只），
+  //   与「20日补位名册」共用同一个池。那个池**不能**收窄：补位票本来就不在当天屏上，
+  //   收窄了补位区块会整块消失（屏幕跟着变，更不一致）。
+  //   ⇒ 竞价口径榜（`tvrb-auction-board*`）收窄到当天行 ✅，收盘口径榜保持窗口池 ✅，
+  //     然后在这里按【当天看板行】做一次交集：屏幕上没有的票，买点侧一只都不留。
+  //
+  // §10：行集为空/没传 ⇒ 一只都不动（`_applyOffBoardPickFilter` 自带空集合守卫）。
+  // 位置：必须在所有通道算完之后、`_countBuyablePicks` 之前 —— 否则摘掉票后「选股 N 只」不变。
+  if (o.boardRowNames && typeof o.boardRowNames.has === 'function' && o.boardRowNames.size > 0) {
+    // 说明区留痕由过滤器自己写（§10 失败/改动必须可见，⛔ 这里不重复写第二条）
+    _applyOffBoardPickFilter(out, o.boardRowNames);
+  }
+
+  // ★★★ [PICK-COUNT-ONE-IMPL 2026-12-13 第三次重做] 计数口径唯一实现是 `_countBuyablePicks`。
+  //   顺序要求：必须在上面的「看板外剔除」**之后**算，否则摘掉票后「选股 N 只」对不上屏幕。
   _countBuyablePicks(out);
 
   if (out.excludedTopics.length > 0) {

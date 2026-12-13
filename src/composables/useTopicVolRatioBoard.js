@@ -2927,10 +2927,17 @@ export function useTopicVolRatioBoard() {
         date: d,
         // ★★ [TVRB-DATA-GATE] 数据缺失 ⇒ 规则层直接清空买点侧（见 _clearBuySideForDataGate）
         dataGateBlocked: _dataGate.blocked,
-        // ★★★ [OFF-BOARD-VIEW 2026-12-13 第三次重做] 计划层**不再接收**「看板行名字集」。
-        //   「在不在屏上」改由展示派生（`vrb-buy-view.js#buildTvrbBuyView`）按当时行集过滤；
-        //   本函数的输出只代表【规则层结论】⇒ 存档稳定、不会被行集到货时机污染。
-        //   ⛔ 不要把 boardRowNames 加回来：那会让计划与「行集何时到齐」耦合，4-10 / 6-12 就是这么翻车的。
+        // ★★★ [TVRB-POOL-SAME-DAY 2026-12-13 六修 用户口径] 计划层重新接收「当天看板行名字集」。
+        //
+        //   为什么又回来了（第五次，前四次都失败 —— 这次判据换了）：
+        //   · 前四次的开关是 `rowsComplete`（20日/30日补位名册都到货）。
+        //     那个开关在真实环境**恒为 false**（名册值是 null）⇒ 一律「判不出 ⇒ 放行」
+        //     ⇒ 屏幕上照旧是屏外票（用户 4-10 / 7-9 报障就是这个）。
+        //   · 现在开关换成【行集非空】：`boardRowSet` 读的是 `computeAuctionBoardTotal`，
+        //     当天名单已由 `ensureSameDayBoardPool` 先补拉 ⇒ 一定有值 ⇒ **一定会剔**。
+        //   · 存档也随之干净（过滤发生在计划里，⛔ 不是展示层补刀）⇒ 页面 / 应用卡 / 复盘同一个结论。
+        //   §10：行集为空（真的判不出）时 `_applyOffBoardPickFilter` 自带守卫，一只都不动。
+        boardRowNames: boardRowSet.value ? boardRowSet.value.raw : null,
         // ★★ [NEXT-DAY-BUY-4 2026-11-28 用户报障「加载比之前慢很多」] ⛔ 这里【不再】把上一日的
         //   nextDayBuy 注入规则层。原因（性能红线 §17 / §26）：
         //   它是【异步】读档结果，一旦成为 plan 的依赖 ⇒ 每次切换日期都会「先算一遍（无承接）
