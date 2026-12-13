@@ -2497,7 +2497,12 @@ export function useTopicVolRatioBoard() {
       //
       //   §10：看板行集 / 竞价口径数值判不出 ⇒ 回落全市场那套（名次只会更宽 ⇒ 只会更少触发），
       //        ⛔ 绝不回落成「名单内第 N 名」冒充屏幕名次（那正是这轮的 bug）。
-      const _r20Fill20 = getRange20LeadersForAuctionBoard(d);
+      // ⚠️ [RANK-ALIGN-SCREEN 2026-12-14 二修·实测] `getRange20LeadersForAuctionBoard` 用的是
+      //   `_boardCache`（普通 Map，只在该日「盘后精算」跑过之后才有值）⇒ 计划那一帧经常拿不到
+      //   （12-11 真机：`fill20=null` 一直持续到精算写完，而计划早已算完）。
+      //   ⇒ 回落 `getRange20Leaders`（**发布榜**，它的到货令牌本来就在 `data` 里被 watch，
+      //     所以「到了就重算」是天然成立的），两者都判不出才认「未就绪」。
+      const _r20Fill20 = getRange20LeadersForAuctionBoard(d) || getRange20Leaders(d);
       const _r20Fill30 = getRange30Leaders(d);
       const _screenRankRows = (function() {
         if (!_aucReady) return null;
