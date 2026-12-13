@@ -135,8 +135,6 @@ import {
   ensureTvrbAuctionBoard,
   getTvrbAuctionBoard,
   getTvrbAuctionBoardToken,
-  // ★★★ [RANK-ALIGN-SCREEN 2026-12-14] 屏幕并集名次要用的竞价口径数值（同一份 Map，§6）
-  getTvrbAuctionPct20,
   // ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 二修] 当日 9:25 竞价指标原始行（= 全日竞价涨幅来源）
   getTvrbAuctionMetrics,
   hasTvrbAuctionBoardVerdict
@@ -2473,71 +2471,18 @@ export function useTopicVolRatioBoard() {
       const _aucBoard = getTvrbAuctionBoard(d);
       const _aucReady = !!(_aucBoard && _aucBoard.ready && _aucBoard.top5.length > 0);
 
-      // ══════════════════════════════════════════════════════════════════════════════════
-      // ★★★ [RANK-ALIGN-SCREEN 2026-12-14 用户口径 · 整类修复] 20 日涨幅【名次】= 屏幕名次
-      // ══════════════════════════════════════════════════════════════════════════════════
-      //   用户原话（12-11 报障 + 两次纠正我算的数）：
-      //     「31条补涨题材，西安饮食，我之前也没看过啊，是你改后增加的」
-      //     「我都说我以我看到的早盘竞价看板为准……长虹美菱排名第十三，峨眉山A排名第九，
-      //       会稽山排名 25，你是不是搞混了，用户看到的和你看到不一样」
-      //
-      //   ✅ 屏幕实测（12-11，开「20日涨幅 + 竞价口径」，逐行读 .auction-number 序号）：
-      //       峨眉山Ａ 9 / 长虹美菱 12 / 会稽山 25 / 西安饮食 14 ⇒ 【6~10 名只有峨眉山Ａ 一只】。
-      //   🔴 我算出来的两份都不是这个：
-      //      · 全市场主板口径（本文件原来喂给规则的那份）：峨眉山Ａ 10、长虹美菱 14、西安饮食 17；
-      //      · 12-13 上线过的「看板候选池」口径（只有名单行 53 只、漏了 5 只补位）：
-      //        长虹美菱 12→**7**、西安饮食 14→**9** ⇒ 正好凑够 2 只 ⇒ 凭空多出「补涨题材·西安饮食」。
-      //      ⇒ 名次整体前移是这个 bug 的唯一机制（池少 5 行，后面所有人往前挪 5 名）。
-      //
-      //   ✅ 唯一正确口径（与「20日涨幅」toggle 上的序号逐只相同，屏幕实测 0 条不一致）：
-      //      **看板行（名单 53） ∪ 20日补位 ∪ 30日补位**，只主板，按竞价口径 20 日涨幅降序。
-      //      也就是 `buildRange20DisplayTop` 那个并集（11-29 为「天洋新材名次对不上」建的同一条尺子）。
-      //      ⛔ 别再用全市场（99/79 只）——那是「当天根本没显示在列表里」的票也在占名次；
-      //      ⛔ 也别只用名单行（53）——补位票在屏幕上是占名次的。
-      //
-      //   §10：看板行集 / 竞价口径数值判不出 ⇒ 回落全市场那套（名次只会更宽 ⇒ 只会更少触发），
-      //        ⛔ 绝不回落成「名单内第 N 名」冒充屏幕名次（那正是这轮的 bug）。
-      // ⚠️ [RANK-ALIGN-SCREEN 2026-12-14 二修·实测] `getRange20LeadersForAuctionBoard` 用的是
-      //   `_boardCache`（普通 Map，只在该日「盘后精算」跑过之后才有值）⇒ 计划那一帧经常拿不到
-      //   （12-11 真机：`fill20=null` 一直持续到精算写完，而计划早已算完）。
-      //   ⇒ 回落 `getRange20Leaders`（**发布榜**，它的到货令牌本来就在 `data` 里被 watch，
-      //     所以「到了就重算」是天然成立的），两者都判不出才认「未就绪」。
-      const _r20Fill20 = getRange20LeadersForAuctionBoard(d) || getRange20Leaders(d);
-      const _r20Fill30 = getRange30Leaders(d);
-      const _screenRankRows = (function() {
-        if (!_aucReady) return null;
-        const pm = getTvrbAuctionPct20(d);
-        const bset = boardRowSet.value ? boardRowSet.value.raw : null;
-        if (!pm || !bset || bset.size === 0) return null;
-        const out = [];
-        bset.forEach(function(n) {
-          const e = pm.get(n);
-          if (!e || e.pct === null || e.pct === undefined) return;   // §10 无值不占名次（置底）
-          out.push({ stock: n, pct: e.pct, days: e.days, code: getStockCode(n) || '' });
-        });
-        return out.length > 0 ? out : null;
-      })();
-      const _rank20Of = function(topN) {
-        // 🔴🔴 [RANK-ALIGN-SCREEN 2026-12-14 二修 · 真机实测抓到的第二个坑]
-        //   补位名册没到货时，`fill20` 是空 ⇒ 并集退化成「名单 53 只」⇒ 名次又被压前
-        //   （12-11 实测：峨眉山Ａ 屏幕 9 → 算成 **4**、长虹美菱 屏幕 12 → **7**）
-        //   ⇒ 跟 12-13 那个 bug 一模一样的方向，只是缺的不是「池」而是「补位票」。
-        //   ⛔ 所以：补位名册判不出 ⇒ 回落【全市场】那套（名次更宽 ⇒ 只会更少触发，宁缺勿错），
-        //     绝不允许用「不完整的并集」冒充屏幕名次（那一定是错的，而且错在往 6~10 名里塞票）。
-        const _fillsReady = Array.isArray(_r20Fill20) && _r20Fill20.length > 0;
-        const _useScreen = !!_screenRankRows && _fillsReady;
-        if (!_useScreen && _screenRankRows) {
-          console.warn('[RANK20-SCREEN] 补位名册未就绪 ⇒ 20日涨幅名次回落全市场口径（不做屏幕对齐）: '
-            + d + ' fill20=' + (Array.isArray(_r20Fill20) ? _r20Fill20.length : String(_r20Fill20)));
-        }
-        return buildRange20DisplayTop({
-          listed: _useScreen ? _screenRankRows : _aucBoard.rank,
-          fill20: _useScreen && Array.isArray(_r20Fill20) ? _r20Fill20 : [],
-          fill30: _useScreen && Array.isArray(_r20Fill30) ? _r20Fill30 : [],
-          topN: topN
-        });
-      };
-      const _r20Top = _aucReady ? _rank20Of(5) : (getRange20Leaders(d) || null);
+      // ★★★ [RANK-ALIGN-SCREEN 2026-12-14 用户口径 · 只回滚池收窄，名次口径不动]
+      //   12-13 的六修把「当天看板行（53 只）」当 poolNames 传进 `buildTvrbAuctionBoard`
+      //   ⇒ 这份榜变成【只在池内排名】⇒ 名次整体前移 ⇒ 12-11 长虹美菱 12→7、西安饮食 14→9
+      //   ⇒ 第31条凭空多出「补涨题材·西安饮食」（用户：「我之前也没看过啊」）。
+      //   ✅ 现在榜单恢复「全市场 9:25 名单」排名（见 tvrb-auction-board.js 文件头），
+      //      名次口径【一个字节都没动】（仍然是 `_aucBoard.top5 / wide / top10` 这一套）。
+      //   ⚠️ 试过把名次换成「看板行 ∪ 20日补位 ∪ 30日补位 = 屏幕那一列」，实测两处不可靠：
+      //      ① `getRange20LeadersForAuctionBoard` 读的是 `_boardCache`（普通 Map，盘后精算跑过才有值），
+      //         计划那一帧常拿不到 ⇒ 并集退化成「名单 53 只」⇒ 名次又被压前（峨眉山Ａ 9→4）；
+      //      ② 为让名册到货后重算而 bump 版本 ⇒ `resolveBuySettle` 一直挂不住 ⇒ 买点整批灰化。
+      //      ⇒ 回退成「只撤收窄」。若要把名次也换成屏幕口径，必须先解决补位名册的到货时序（另开一轮）。
+      const _r20Top = _aucReady ? _aucBoard.top5 : (getRange20Leaders(d) || null);
       // ★★ [R20-DISPLAY-TOP 2026-11-29 用户报障 · 8/18 天洋新材] 「20日涨幅主板前三」必须与
       //   「20日涨幅」toggle 看到的名次【逐只相同】。toggle 的名次 = `assignTotalDragonRanks(items)`，
       //   items = 当前渲染行集 = 当日 9:25 名单 + 20日补位 + 30日补位（见 auction/view-helpers.js）。
@@ -2552,12 +2497,22 @@ export function useTopicVolRatioBoard() {
       //      ⇒ 第三十条只让它占位、⛔ 绝不当买入票（过滤在 tvrb-blocks#_buildWeakHuddleBlock）。
       //   §10：名单榜判不出（`_aucReady=false`）⇒ 传 null ⇒ 规则层写「判不出」，
       //        ⛔ 绝不回落成「名单内第 N 名」冒充市场名次。
-      // ★★★ [RANK-ALIGN-SCREEN 2026-12-14] 与 `_r20Top` 同一把尺子（= 屏幕并集名次）：
-      //   原来这里 `listed` 传的是 `_aucBoard.rank`（全市场主板 79 只）⇒ 名次比屏幕靠后，
-      //   与「20日涨幅」toggle 上的序号对不上（12-11 峨眉山Ａ 屏幕 9 / 这里 10）。
-      const _r20DisplayTop = _aucReady ? _rank20Of(5) : null;
-      const _r20Wide = _aucReady ? _rank20Of(8) : (getRange20LeadersWide(d) || null);
-      const _r20Top10 = _aucReady ? _rank20Of(10) : (getRange20LeadersTop10(d) || null);
+      const _r20DisplayTop = (function() {
+        if (!_aucReady) return null;
+        const _listed = (Array.isArray(_aucBoard.rank) && _aucBoard.rank.length > 0)
+          ? _aucBoard.rank
+          : ((Array.isArray(_aucBoard.top10) ? _aucBoard.top10 : []));
+        const _fill20 = getRange20LeadersForAuctionBoard(d);
+        const _fill30 = getRange30Leaders(d);
+        return buildRange20DisplayTop({
+          listed: _listed,
+          fill20: Array.isArray(_fill20) ? _fill20 : [],
+          fill30: Array.isArray(_fill30) ? _fill30 : [],
+          topN: 5
+        });
+      })();
+      const _r20Wide = _aucReady ? _aucBoard.wide : (getRange20LeadersWide(d) || null);
+      const _r20Top10 = _aucReady ? _aucBoard.top10 : (getRange20LeadersTop10(d) || null);
       // ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 二修 · 9/16 国芳 / 11/2 新华 没灰化] ★★
       //   抱团票（20日补位票 / 市场总龙）可能【不在当日正式列表】⇒ 采集层的行内 `auc_pct_chg`
       //   读到 null ⇒ 竞价跌停判不出来。用同一天 `market_metrics(scope='auction')` 的全量行建 Map

@@ -63,11 +63,6 @@ const _state = ref({
   //   只为了给决策层建「全日竞价涨幅 Map」（抱团票可能不在当日正式列表里，行内 auc 读不到）；
   //   ⛔ 不再多请求一次（与 buildAuctionLegBoard 用的是同一份 pair[1]）。
   metrics: null,
-  // ★★★ [RANK-ALIGN-SCREEN 2026-12-14] 当日【全市场】竞价口径 20 日涨幅 Map（原样留着）。
-  //   为什么要交出来：屏幕上的名次是「看板行 ∪ 20日/30日补位」这个并集里排的，而那个并集里
-  //   除看板行之外的补位票也必须带【同一份竞价口径数值】才能进排名（§6 同一把尺子）。
-  //   ⛔ 不在这里排名次（排名只允许 `range20-display-top.js` 一处实现）。
-  pct20: null,
   version: 0
 });
 /** 单飞：date -> Promise（同一天并发只算一遍） */
@@ -111,24 +106,6 @@ export function getTvrbAuctionBoard(date) {
   const s = _state.value;
   if (!d || s.date !== d || !s.board || !s.board.ready) return null;
   return s.board;
-}
-
-/**
- * ★★★ [RANK-ALIGN-SCREEN 2026-12-14 用户口径] 同步读某日【全市场】9:25 竞价口径 20 日涨幅 Map
- * （`Map<股票名, {pct, days}>`；null = 还没拉到 / 判不出，§10）。
- *
- * 用途：屏幕名次 = 「看板行 ∪ 20日补位 ∪ 30日补位」这个并集里排的，并集里的补位票也要用
- * **同一份**竞价口径数值才能进排名（§6 同一把尺子）。
- * ⚠️ 这里只交数值，⛔ 不在本模块排名次 —— 名次唯一实现是 `logic/auction/range20-display-top.js`。
- *
- * @param {string} date YYYY-MM-DD
- * @returns {Map<string,{pct:number,days:number}>|null}
- */
-export function getTvrbAuctionPct20(date) {
-  const d = String(date || '').trim();
-  const s = _state.value;
-  if (!d || s.date !== d) return null;
-  return s.pct20 || null;
 }
 
 /** 「这一天到底试过没有」——成功或失败都算（供定稿门控区分「还在算」与「算不出来」，§10） */
@@ -179,7 +156,7 @@ export function ensureTvrbAuctionBoard(date) {
     const board = buildTvrbAuctionBoard(pair[0], pair[1]);
     // ⚠️ 切日期竞态：只发布「最新那次请求」的结果（§26 / §10）
     if (_latestDate === d) {
-      _state.value = { date: d, board: board, metrics: Array.isArray(pair[1]) ? pair[1] : null, pct20: pair[0] || null, version: _state.value.version + 1 };
+      _state.value = { date: d, board: board, metrics: Array.isArray(pair[1]) ? pair[1] : null, version: _state.value.version + 1 };
     }
     return board;
   }).finally(function() {
@@ -191,7 +168,7 @@ export function ensureTvrbAuctionBoard(date) {
 
 /** 仅供测试：清空会话缓存（⛔ 正常业务流程无需调用） */
 export function clearTvrbAuctionBoardCache() {
-  _state.value = { date: '', board: null, metrics: null, pct20: null, version: 0 };
+  _state.value = { date: '', board: null, metrics: null, version: 0 };
   _inflight.clear();
   _latestDate = '';
 }

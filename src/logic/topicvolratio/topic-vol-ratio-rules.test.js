@@ -6485,17 +6485,17 @@ describe('tvrb · [OFF-BOARD-PICK 2026-12-13 四修] 买点出口只认当天看
       expect(src).not.toContain('ensureAuctionPoolLoaded');
     }
     const vue = readFileSync(new URL('../../composables/useTopicVolRatioBoard.js', import.meta.url), 'utf8');
-    // ① 三份 20 日榜（前五 / 前八 / 前十）必须走同一把尺子 `_rank20Of`
-    expect(vue).toContain('const _rank20Of = function(topN) {');
-    expect(vue).toContain('const _r20Top = _aucReady ? _rank20Of(5)');
-    expect(vue).toContain('const _r20Wide = _aucReady ? _rank20Of(8)');
-    expect(vue).toContain('const _r20Top10 = _aucReady ? _rank20Of(10)');
-    // ⛔ 不许再把「全市场主板榜」（79/99 只）直接当屏幕名次 —— 12-11 峨眉山Ａ 屏幕 9、那份算 10
-    expect(vue).not.toContain('const _r20Top10 = _aucReady ? _aucBoard.top10');
-    expect(vue).not.toContain('const _r20Wide = _aucReady ? _aucBoard.wide');
-    // ② 屏幕行集 = 看板行 + 20/30 日补位，数值必须来自【同一份】竞价口径 Map
-    expect(vue).toContain('getTvrbAuctionPct20(d)');
-    expect(vue).toContain('boardRowSet.value.raw');
+    // ① 三份 20 日榜（前五 / 前八 / 前十）直接来自榜单（名次口径【不动】，一个字节都别改）
+    expect(vue).toContain('const _r20Top = _aucReady ? _aucBoard.top5');
+    expect(vue).toContain('const _r20Wide = _aucReady ? _aucBoard.wide');
+    expect(vue).toContain('const _r20Top10 = _aucReady ? _aucBoard.top10');
+    // ⛔ 不许再出现「屏幕并集名次」那套（`_rank20Of`）：实测两处都不可靠 ——
+    //    ① `getRange20LeadersForAuctionBoard` 读 `_boardCache`（普通 Map，盘后精算跑过才有值）
+    //       ⇒ 计划那一帧常拿不到 ⇒ 并集退化成「名单 53 只」⇒ 名次又被压前（峨眉山Ａ 9→4）；
+    //    ② 为让名册到货后重算而 bump 版本 ⇒ `resolveBuySettle` 挂不住 ⇒ 买点整批灰化。
+    expect(vue).not.toContain('_rank20Of');
+    expect(vue).not.toContain('getTvrbAuctionPct20');
+    // ② 第三十条的参照池仍是「名单 ∪ 补位」并集（纯函数唯一实现）
     expect(vue).toContain('buildRange20DisplayTop({');
     // ③ 计划层出口剔除保留（屏外票只剔票、不改名次）
     expect(vue).toContain('const displayPlanRaw = computed');
