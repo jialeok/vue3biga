@@ -38,7 +38,7 @@ import { getStockCode } from '../../data/stock-code-map.js';
 import { buildAuctionLegBoard } from '../auction/auction-leg-board.js';
 import { RANGE30_MIN_LEGS } from '../auction/range30-math.js';
 // ★★ [TVRB-POOL-FROM-BOARD 2026-12-13] 与 20 日榜同一份候选池（§6 单一真相）
-import { buildSameDayBoardPool } from '../auction/auction-pool.js';
+import { ensureSameDayBoardPool } from '../auction/auction-pool.js';
 
 /** 模块级状态（§7：不进 Pinia；与 tvrb-auction-board 同款 ref-driven 范式） */
 const _state = ref({
@@ -107,17 +107,17 @@ export function ensureTvrbAuctionBoard30(date) {
   if (fly) return fly;
 
   // ★★★ [TVRB-POOL-SAME-DAY 2026-12-13 六修 用户口径] 与 20 日侧同一把尺子：池 = 【当天看板行】。
-  //   ⛔ 不再用近 20 日并集（细节见 `auction-pool.js#buildSameDayBoardPool` 文件头取证）。
-  const dayPool = buildSameDayBoardPool(d);
+  //   ⚠️ 走 async 版（先补拉当天名单再取行集），细节见 `auction-pool.js#ensureSameDayBoardPool`。
   const p = Promise.all([
     readAuctionLegRange30Pct(d).catch(function() { return null; }),
-    readMarketMetricsForDate(d, 'auction').catch(function() { return null; })
-  ]).then(function(pair) {
+    readMarketMetricsForDate(d, 'auction').catch(function() { return null; }),
+    ensureSameDayBoardPool(d).catch(function() { return null; })
+  ]).then(function(triple) {
     // §10：当天看板行判不出 ⇒ 本次不收窄（回落旧口径 + 留痕），⛔ 不拿空池砍票
-    const pool = dayPool.complete ? dayPool : null;
+    const pool = (triple[2] && triple[2].complete) ? triple[2] : null;
     const board = pool
-      ? buildTvrbAuctionBoard30(pair[0], pair[1], { poolNames: pool.names })
-      : buildTvrbAuctionBoard30(pair[0], pair[1]);
+      ? buildTvrbAuctionBoard30(triple[0], triple[1], { poolNames: pool.names })
+      : buildTvrbAuctionBoard30(triple[0], triple[1]);
     // ⚠️ 切日期竞态：只发布「最新那次请求」的结果（§26 / §10）
     if (_latestDate === d) {
       _state.value = { date: d, board: board, version: _state.value.version + 1 };

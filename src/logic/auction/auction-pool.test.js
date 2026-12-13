@@ -67,6 +67,7 @@ import {
   buildAuctionPoolNames,
   ensureAuctionPoolLoaded,
   buildSameDayBoardPool,
+  ensureSameDayBoardPool,
   _clearAuctionPoolMemo
 } from './auction-pool.js';
 
@@ -260,7 +261,6 @@ describe('⑧ 静态锁：口径来源不许被改回「只并名单」', () => 
   });
 });
 
-// ══════════════════════════════════════════════════════════════════════════════════════
 // ⑧ ★★★ [TVRB-POOL-SAME-DAY 2026-12-13 六修 用户口径] 题材量比的池 = **当天**看板行
 // ══════════════════════════════════════════════════════════════════════════════════════
 //   用户原话：「不是从全市场里面选，是从【当天的】早盘竞价看板里面的列表里面选。」
@@ -320,5 +320,39 @@ describe('⑧ buildSameDayBoardPool：当天看板行（题材量比唯一该用
     const p = buildSameDayBoardPool('2026-04-10');
     expect(p.complete).toBe(true);
     expect(p.rowsComplete).toBe(false);
+  });
+});
+
+// ── ensureSameDayBoardPool：先补拉【当天】名单，再取当天看板行 ────────────────────────────
+// 🔴 本条锁的是本轮真实翻车点：只把 `buildSameDayBoardPool` 接上去、删掉补拉，
+//    历史日的名单就不在内存 ⇒ 行集判不出 ⇒ 不收窄 ⇒ 回落全市场 ⇒ 4-10 长飞光纤照样进榜。
+describe('⑨ ensureSameDayBoardPool：补拉名单 → 取当天行（顺序不能反）', () => {
+  it('名单没进内存 ⇒ 先补拉当天名单，再取行集', async () => {
+    const mod = await import('./auction-pull-window.js');
+    mod.ensureAuctionDatesLoaded.mockClear();
+    mockStore.ready = {}; mockStore.sets = {};
+    mockStore.board = { '2026-04-10': ['华盛昌', '汇源通信'] };
+    const p = await ensureSameDayBoardPool('2026-04-10');
+    expect(mod.ensureAuctionDatesLoaded).toHaveBeenCalledTimes(1);
+    expect(mod.ensureAuctionDatesLoaded.mock.calls[0][0]).toEqual(['2026-04-10']);
+    expect(p.complete).toBe(true);
+    expect(p.rowCount).toBe(2);
+  });
+
+  it('名单已在内存 ⇒ 不再补拉（§32 不重复请求）', async () => {
+    const mod = await import('./auction-pull-window.js');
+    mod.ensureAuctionDatesLoaded.mockClear();
+    seed({ '2026-04-10': ['华盛昌'] }, { '2026-04-10': ['华盛昌', '汇源通信'] });
+    await ensureSameDayBoardPool('2026-04-10');
+    expect(mod.ensureAuctionDatesLoaded).not.toHaveBeenCalled();
+  });
+
+  it('补拉抛错 ⇒ 不 reject，按判不出返回（§10）', async () => {
+    const mod = await import('./auction-pull-window.js');
+    mod.ensureAuctionDatesLoaded.mockClear();
+    mod.ensureAuctionDatesLoaded.mockImplementationOnce(async () => { throw new Error('net down'); });
+    mockStore.ready = {}; mockStore.sets = {}; mockStore.board = {};
+    const p = await ensureSameDayBoardPool('2026-07-09');
+    expect(p.complete).toBe(false);
   });
 });

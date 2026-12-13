@@ -102,8 +102,8 @@ describe('⑥ 静态锁：接线形态', () => {
       //   ⛔ 不许退回 `ensureAuctionPoolLoaded`（近 20 日并集）：那一版把「前几天上过屏、
       //   今天不在屏上」的票放进池子 —— 4-10 长飞光纤 / 7-9 冰轮环境 就是被题材块选中后
       //   显示在买点侧（存档实证 blocks[1].picks[0] / 尾盘买）。
-      expect(src).toMatch(/import\s*\{\s*buildSameDayBoardPool\s*\}\s*from\s*['"][^'"]*auction-pool\.js['"]/);
-      expect(src).toMatch(/buildSameDayBoardPool\(d\)/);
+      expect(src).toMatch(/import\s*\{\s*ensureSameDayBoardPool\s*}\s*from\s*['"][^'"]*auction-pool\.js['"]/);
+      expect(src).toMatch(/ensureSameDayBoardPool\(d\)/);
       expect(src).not.toContain('ensureAuctionPoolLoaded');
       expect(src).toContain('poolNames:');
     });

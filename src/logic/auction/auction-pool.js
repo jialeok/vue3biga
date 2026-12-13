@@ -239,6 +239,42 @@ export function buildSameDayBoardPool(date) {
 }
 
 /**
+ * ★★★ [TVRB-POOL-SAME-DAY 2026-12-13 六修] 确保【当天】名单进内存，再返回当天看板行池。
+ *
+ * 🔴 为什么必须有这个 async 版（本轮的翻车点，记在这里防止再犯）：
+ *   把 `ensureAuctionPoolLoaded` 换成同步的 `buildSameDayBoardPool` 之后，4-10 真机买点侧
+ *   **仍然有长飞光纤**（「20日涨幅第 7 名 / 尾盘买」）。原因不是池子口径错，而是：
+ *   `ensureAuctionPoolLoaded` 除了拼池，**还负责 `ensureAuctionDatesLoaded(缺的日期)` 补拉名单**。
+ *   删掉它 ⇒ 历史日 4-10 的名单根本没进内存 ⇒ `computeAuctionBoardTotal` 拿不到行
+ *   ⇒ `complete=false` ⇒ 调用方「判不出 ⇒ 不收窄」⇒ 回落成全市场名次 ⇒ 长飞光纤照样进榜。
+ *   ⇒ 正确顺序必须是：**先补拉当天名单 → 再取当天看板行 → 再收窄**。
+ *
+ * §32：`ensureAuctionDatesLoaded` 自带幂等 + inflight 共享 ⇒ 与竞价看板并发时 0 新增请求。
+ * §10：补拉失败不抛，按「判不出」如实返回 `complete=false`（调用方据此不收窄，⛔ 不砍票）。
+ *
+ * @param {string} date YYYY-MM-DD
+ * @returns {Promise<{names:Set<string>, complete:boolean, reason:string, rowCount:number, rowsComplete:boolean}>}
+ */
+export async function ensureSameDayBoardPool(date) {
+  const d = String(date || '').trim();
+  if (!d) return buildSameDayBoardPool('');
+  if (!_isAuctionWatchlistIndexReady(d)) {
+    try {
+      await ensureAuctionDatesLoaded([d], { label: '[TVRB-POOL-SAME-DAY] ' + d });
+    } catch (e) {
+      _dbgLog('[TVRB-POOL-SAME-DAY] ' + d + ' 当天名单补拉异常（按判不出处理，§10 不伪造成空池）: '
+        + ((e && e.message) || e));
+    }
+  }
+  const built = buildSameDayBoardPool(d);
+  if (!built.complete) {
+    _dbgLog('[TVRB-POOL-SAME-DAY] ' + d + ' 当天看板行判不出（' + built.reason
+      + '）⇒ 本次不收窄（§10：宁可沿用旧口径，也不拿空池砍票）');
+  }
+  return built;
+}
+
+/**
  * 同步构建某日的候选池（只读内存，0 请求）。
  *
  * ⚠️ 调用方必须先 `await ensureAuctionPoolLoaded(date)`，否则历史日窗口多半没进内存，

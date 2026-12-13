@@ -6474,7 +6474,7 @@ describe('tvrb · [OFF-BOARD-PICK 2026-12-13 四修] 买点出口只认当天看
     expect(pool).toContain('export function buildSameDayBoardPool(date)');
     for (const f of ['./tvrb-auction-board.js', './tvrb-auction-board30.js']) {
       const src = readFileSync(new URL(f, import.meta.url), 'utf8');
-      expect(src).toContain('buildSameDayBoardPool(d)');
+      expect(src).toContain('ensureSameDayBoardPool(d)');
       // ⛔ 不许退回近 20 日并集（4-10 长飞光纤 / 7-9 冰轮环境 就是那么进池的）
       expect(src).not.toContain('ensureAuctionPoolLoaded');
     }
