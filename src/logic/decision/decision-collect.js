@@ -949,7 +949,7 @@ export function _cleanTopicText(raw) {
   return s;
 }
 
-function _ebbCtxOf(rows, topics, dragonMap, date, prevRangeMap, rangeMap, prevDate, range20Top, range20Wide, range20Top10, range30Top, range20DisplayTop, aucPctByName) {
+function _ebbCtxOf(rows, topics, dragonMap, date, prevRangeMap, rangeMap, prevDate, range20Top, range20Wide, range20Top10, range30Top, range20DisplayTop, aucPctByName, boardRowNames) {
   const none = {
     ready: false, leader: null, second: null,
     leaderSuspended: false, leaderShare: null, leaderAucPct: null,
@@ -1072,6 +1072,23 @@ function _ebbCtxOf(rows, topics, dragonMap, date, prevRangeMap, rangeMap, prevDa
       name: name, pct: pct, days: Number(t.days) || 0,
       code: code,
       mainBoard: isMainBoardOnly(code),
+      // ★★ [PICK-GATE 2026-12-13 三修 用户口径] 这只票【今天】在不在早盘竞价看板的行里
+      //   （= 正式名单 / 观察组 / 龙头组 / 20日补 / 30日补 之一，与顶部「合计 N 行」同源，§6）。
+      //
+      //   用户原话（6-12 沃格光电）：「它当天都不在早盘竞价看板的列表里」「不是从全市场里面选，
+      //     是从当天的早盘竞价看板里面的列表里面选」。
+      //
+      //   🔴 与下面的 `buyable` 是【两件事】，⛔ 别拿 buyable 顶替：
+      //     · `buyable` = 当天在【正式名单】且行内有 9:25 竞价涨幅（更严，灰行一律 false）
+      //       ⇒ 用它当闸门会把「灰色行」整批砍掉，正是用户明确纠正过的错法
+      //         （「6月22日宿迁联盛是在早盘竞价看板列表中的啊，只是灰色行，灰色行也算」）；
+      //     · `onBoard` = 只要今天在屏上就算（灰行也算），不看有没有竞价数据。
+      //
+      //   §10：`boardRowNames` 判不出（null / 非 Set）⇒ `onBoard = null`（未知）⇒ 规则层【不闸】，
+      //        ⛔ 绝不把「没取到看板行」当成「今天不在看板」去砍票（那是票凭空消失的老病根）。
+      onBoard: (boardRowNames && typeof boardRowNames.has === 'function')
+        ? !!boardRowNames.has(name)
+        : null,
       // ★★ [R20-DISPLAY-TOP 2026-11-29] 这只票今天有没有 9:25 竞价数据（严格 = 当日名单内且 auc_pct_chg 有值）。
       //   用途 = 第三十条：参照池前五里【补位票也参与名次】，但「没有竞价数据」的票 ⛔ 不能当买入票。
       //   `t.buyable` 由 assemble 侧按来源直接给定（名单 = true / 补位 = false）；
@@ -1690,7 +1707,7 @@ export function collectDecisionData(date, opts) {
       out.ebbCtx = _ebbCtxOf(rows, topics, dragonMap, date,
         opts && opts.prevRangeMap, rangeMap, prevDate, opts && opts.range20Top,
         opts && opts.range20Wide, opts && opts.range20Top10, opts && opts.range30Top,
-        opts && opts.range20DisplayTop, opts && opts.aucPctByName);
+        opts && opts.range20DisplayTop, opts && opts.aucPctByName, opts && opts.boardRowNames);
       // ★★ [NEW-CYCLE 2026-12-02 用户报障「11-30 新周期两只不出现」] 连板事实必须【独立于退潮上下文】：
       //   `_ebbCtxOf` 在 20 日榜为空时会提前返回，那份对象里没有 `streakMap` ⇒
       //   第四十条若从这里拿板数，就会在「20日榜还没就绪」的早晨永远选不出票。
@@ -2024,6 +2041,14 @@ export function collectDecisionTopics(date, opts) {
     // ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 二修] 当日全日 9:25 竞价涨幅 Map（名称 -> %）：
     //   抱团票可能不在当日正式列表里，行内读不到 auc ⇒ 用它兜住（null = 未就绪，§10 判不出不算跌停）。
     aucPctByName: (opts && opts.aucPctByName) || null,
+    // ★★ [PICK-GATE 2026-12-13 三修 用户口径] 展示日【当天看板实际渲染行】的股票名集合
+    //   （正式名单 + 观察组 / 龙头组 / 20日补 / 30日补 灰行，§6 唯一来源 =
+    //    `logic/auction/auction-pool.js#auctionBoardRowNamesOf`，与看板「合计 N 行」同源）。
+    //   采集层据此给每只候选打 `onBoard`；规则层只在【第三十一条补涨 6~10 名】与
+    //   【第二十八条挑新龙前八】两条通道用它做取票闸门 —— 那两条会放出「近期上过屏、
+    //   但今天根本不在屏上」的票（6-12 沃格光电）。
+    //   null = 判不出（该日名单为空 / 看板装配失败）⇒ `onBoard=null` ⇒ 不闸（§10 ⛔ 不砍票）。
+    boardRowNames: (opts && opts.boardRowNames) || null,
     // ★★ [SELL-AUTO 2026-11-12 用户口径] 前一交易日【买点侧】的股票名（`collectBuyNames(昨日 plan)` 产出）——
     //   卖点侧成员的主力来源：用户早上按买点侧买进去，次日自动进卖点侧，不用逐只补打「买入」标签。
     //   ⚠️ 由调用方按 prevDate 从 `tvrb_plan_snapshot` 读回后注入（§4：拿数据的只管拿，本文件不读云）。

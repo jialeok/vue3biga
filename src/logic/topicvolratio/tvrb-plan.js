@@ -1232,17 +1232,39 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
   //   ★ 切换日本身已在上面算过（out.switchDay），这里只负责「从候选里挑新龙」。
   let ndResult = null;          // pickNewDragon 的返回
   let ndJudgeFail = '';         // 判不出的原因（§10 必须可见）
+  let ndGateNote = '';          // [PICK-GATE 2026-12-13] 闸门剔掉了几只（进说明区，⛔ 不静默删票）
   if (out.switchDay) {
     // ★ [NEW-DRAGON-08 2026-10-22] 候选 = 20日涨幅【前八】（用户「改用排名前八的」）；
     //   采集层把它算在 ebbCtx.newDragonPool 上（与 top5 同一份富化结果，只是多取 3 只）。
     //   ⚠️ 老调用方 / 单测只有 top5 ⇒ 退回 top5（§11 零行为变化，只是候选少几只）。
-    const pool = (o.ebbCtx && Array.isArray(o.ebbCtx.newDragonPool) && o.ebbCtx.newDragonPool.length > 0)
+    const poolRaw = (o.ebbCtx && Array.isArray(o.ebbCtx.newDragonPool) && o.ebbCtx.newDragonPool.length > 0)
       ? o.ebbCtx.newDragonPool
       : ((o.ebbCtx && Array.isArray(o.ebbCtx.top5)) ? o.ebbCtx.top5 : []);
+    // ★★ [PICK-GATE 2026-12-13 三修 用户口径] 前八里再剔掉【今天不在早盘竞价看板行内】的票。
+    //
+    //   用户原话（2026-06-12 沃格光电）：「它当天都不在早盘竞价看板的列表里」「不是从全市场
+    //     里面选，是从当天的早盘竞价看板里面的列表里面选」。
+    //
+    //   🔴 病根与前八这条通道同款：候选白名单是「近 20 交易日看板行并集」（谁参与排名），
+    //      所以「窗口内某天上过屏、今天不在屏上」的票照样被算成新龙候选。
+    //   ⚠️ 只剔 `onBoard === false`（采集层按【当天】看板行打的标记，灰行也算在屏上）。
+    //      ⛔ 不能用 `buyable`：那要求「当天在正式名单且有竞价涨幅」，会把灰色行整批砍掉，
+    //      而用户明确说过「灰色行也算」（6-22 宿迁联盛）。
+    //   §10：`onBoard === null`（看板行判不出）⇒ 不剔，⛔ 绝不把「没取到」当成「不在看板」。
+    const pool = poolRaw.filter(function(t) { return !(t && t.onBoard === false); });
+    const _poolGatedOut = poolRaw.length - pool.length;
+    // §10 失败可分辨：剔掉的只数必须写进说明区（⛔ 不许「静默少了几只」）
+    if (_poolGatedOut > 0) {
+      ndGateNote = '20日涨幅前八里 ' + _poolGatedOut +
+        ' 只今天不在早盘竞价看板行内 ⇒ 已从候选里剔除（补涨 / 新龙只认当天在屏上的票）';
+    }
     const ever = (o.top5HistoryEver instanceof Set) ? o.top5HistoryEver : null;
     const winDays = Number(o.top5HistoryDays) || 0;
     if (pool.length === 0) {
-      ndJudgeFail = '20日涨幅前八未就绪（数据未到）⇒ 新龙判定不生效';
+      // ⚠️ 这里只写「候选为空」，具体几只被剔由下面的 ndGateNote 统一交代（⛔ 不重复两遍）
+      ndJudgeFail = ndGateNote
+        ? '新龙候选为空 ⇒ 新龙判定不生效'
+        : '20日涨幅前八未就绪（数据未到）⇒ 新龙判定不生效';
     } else if (!ever) {
       // ⛔ 历史榜读不到 ⇒ 无法回答「今天是不是首次上榜」⇒ 判不出（⛔ 绝不把「没数据」当「首次」）
       ndJudgeFail = '20日涨幅历史榜未读到 ⇒ 无法判定「今天是否首次上榜」⇒ 新龙判定不生效';
@@ -1971,6 +1993,8 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
     out.notes.push('⚠️【第二十八条 · 切换日】' + (out.switchDay.leaderName || '老龙一') + '（' +
       (_oldTopicNameOf(out.switchDay) || '—') + '）二次确认退潮后第 2 个交易日 = 切换日，' +
       (ndJudgeFail ? (ndJudgeFail + '。') : '但 20日涨幅前八里【没有】符合「首次上榜 + 不同题材」的新龙。') +
+      // ★ [PICK-GATE 2026-12-13] 闸门剔掉的只数（有才写，⛔ 不刷无意义的空话）
+      (ndGateNote ? (ndGateNote + '。') : '') +
       ' ⇒ 买点侧【回落常规选股：只选排名第一的入选题材、只取一只】（第二十八条）。' +
       ((ndResult && ndResult.trail && ndResult.trail.length > 0)
         ? (' 八只去留：' + ndResult.trail.map(function(t) {

@@ -3628,6 +3628,51 @@ describe('tvrb · [NEW-DRAGON-08] 前八候选 + 只主板 / 非竞价一字 / �
     expect(r.pick).not.toBeNull();
     expect(r.pick.name).toBe('新票');
   });
+
+  // ══ ★★ [PICK-GATE 2026-12-13 三修 用户口径] 前八候选的取票闸门：当天不在看板行内 ⇒ 不进候选 ══
+  // 用户原话（6-12 沃格光电）：「它当天都不在早盘竞价看板的列表里」。
+  // 病根：前八的白名单是「近 20 交易日看板行并集」⇒「窗口内某天上过屏、今天不在屏上」的票照样进候选。
+  const HIST_G = [
+    { date: '2026-10-14', prevDate: '2026-10-13', leaderStock: '新华传媒', leaderTopic: 'AI应用', ebb: true },
+    { date: '2026-10-20', prevDate: '2026-10-19', leaderStock: '新华传媒', leaderTopic: 'AI应用', ebb: true }
+  ];
+  function planWith(pool) {
+    return buildTopicVolRatioPlan([], new Map(), {
+      ebbCtx: { ready: false, top5: [], newDragonPool: pool },
+      prevPrevDate: '2026-10-20',
+      ebbHistory: HIST_G,
+      top5HistoryEver: new Set(['新华传媒']),
+      top5HistoryDays: 20
+    });
+  }
+
+  it('★ 闸门：前八里今天不在看板行的票被剔掉；剔空了就判不出（⛔ 不拿第 9 名顶）', function() {
+    // 老龙一 新华传媒在历史榜 ⇒ 不是新龙；唯一候选 冰山冷热 今天不在看板 ⇒ 候选被剔空
+    const p1 = planWith([
+      cand('新华传媒', '600825', 'AI应用', 1),
+      cand('冰山冷热', '000530', '电子通信算力', 2, { onBoard: false })
+    ]);
+    expect(p1.switchDay).not.toBeNull();
+    expect(p1.newDragon).toBeNull();
+    // §10 失败可分辨：说明必须写「是因为今天不在看板」，⛔ 不许糊成「数据未到」
+    expect(p1.notes.join('\n')).toContain('今天不在早盘竞价看板行内');
+  });
+
+  it('★ 同一份事实只把 onBoard 改成 true ⇒ 照选（证明是闸门在生效，不是别的原因）', function() {
+    const p2 = planWith([
+      cand('新华传媒', '600825', 'AI应用', 1),
+      cand('冰山冷热', '000530', '电子通信算力', 2, { onBoard: true })
+    ]);
+    expect(p2.newDragon.picks.map(function(p) { return p.name; })).toEqual(['冰山冷热']);
+  });
+
+  it('★ §10：onBoard 判不出（null / 缺省）⇒ 不闸，与前八旧行为逐字一致', function() {
+    const p3 = planWith([
+      cand('新华传媒', '600825', 'AI应用', 1),
+      cand('冰山冷热', '000530', '电子通信算力', 2, { onBoard: null })
+    ]);
+    expect(p3.newDragon.picks.map(function(p) { return p.name; })).toEqual(['冰山冷热']);
+  });
 });
 
 describe('tvrb · [SWITCH-DEDUPE] 买点侧同名去重（新龙优先）', function() {
@@ -5485,7 +5530,10 @@ describe('tvrb · 第三十一条【补涨题材】', function() {
         suspended: false,
         streak: t.streak === undefined ? null : t.streak,
         // decision-collect 富化时挂的档位文案（getStreakLabel 的唯一实现）；夹具缺省 '' ⇒ 走回退自拼
-        streakLabel: t.streakLabel || ''
+        streakLabel: t.streakLabel || '',
+        // ★ [PICK-GATE 2026-12-13 三修] 采集层打的「这只票今天在不在早盘竞价看板行内」标记。
+        //   夹具缺省 null = 判不出 ⇒ 规则层不闸（§10），⛔ 别改成 false（那会砍掉所有老用例的票）。
+        onBoard: t.onBoard === undefined ? null : t.onBoard
       };
     });
   }
@@ -5757,6 +5805,65 @@ describe('tvrb · 第三十一条【补涨题材】', function() {
     // 用户给的那一天的反例必须留档（防止后人「好心」放宽成 1 只也算）
     expect(all).toContain('10-23');
     expect(all).toContain('大业股份');
+  });
+
+  // ══ ★★ [PICK-GATE 2026-12-13 三修 用户口径] 取票闸门：当天不在看板行内的票不许进候选 ══════════
+  // 用户原话（2026-06-12 沃格光电）：
+  //   「6月12日沃格光电为什么在题材量比选股侧的买点上，它当天都不在早盘竞价看板的列表里」
+  //   「不是从全市场里面选，是从当天的早盘竞价看板里面的列表里面选」。
+  // 判据：候选 = 第 6~10 名 ∧ 同题材 ∧ **onBoard !== false**（灰行也算在屏上）。
+  function poolWithGate(over) {
+    return pool10([
+      { rank20: 7, name: '福莱新材', code: '605488', topic: TOPIC, pct: 76.21, streak: 1 }
+    ].concat(over || []));
+  }
+
+  it('★ 闸门：第 9 名（沃格光电）当天不在看板行 ⇒ 不进候选，也不算进「恰好 2~3 只」', function() {
+    const pool = poolWithGate([
+      { rank20: 9, name: '沃格光电', code: '603773', topic: TOPIC, pct: 82.78, streak: 3, onBoard: false }
+    ]);
+    const plan = buildTopicVolRatioPlan(grayTopics(), DM, { ebbCtx: ctxOf({ topicPool: pool }) });
+    // ① 沃格光电不上榜
+    expect(plan.catchUp).toBeTruthy();
+    expect(plan.catchUp.picks.map(function(p) { return p.name; })).toEqual(['大业股份']);
+    // ② 说明区讲清「有 2 只票落在第 6~10 名」（第 6 名 + 第 7 名；沃格光电不算进来）
+    const notes = plan.notes.join('\n');
+    expect(notes).toContain('有 2 只票落在');
+    expect(notes).not.toContain('沃格光电');
+  });
+
+  it('★ 闸门只剔不补：剔掉后不足 2 只 ⇒ 整条不生效、仍然空仓（⛔ 不拿第 11 名顶）', function() {
+    // 第 7 名（福莱新材）当天不在看板 ⇒ 第 6~10 名里只剩大业股份 1 只
+    const pool = pool10([
+      { rank20: 7, name: '福莱新材', code: '605488', topic: TOPIC, pct: 76.21, streak: 3, onBoard: false }
+    ]);
+    const plan = buildTopicVolRatioPlan(grayTopics(), DM, { ebbCtx: ctxOf({ topicPool: pool }) });
+    expect(plan.catchUp).toBe(null);
+    expect(plan.notes.join('\n')).toContain('占 1 只');
+  });
+
+  it('★ §10：onBoard 判不出（null）⇒ 不闸，票照选（⛔ 绝不把「没取到看板行」当「不在看板」）', function() {
+    const pool = poolWithGate([
+      { rank20: 9, name: '沃格光电', code: '603773', topic: TOPIC, pct: 82.78, streak: 3, onBoard: null }
+    ]);
+    const plan = buildTopicVolRatioPlan(grayTopics(), DM, { ebbCtx: ctxOf({ topicPool: pool }) });
+    expect(plan.catchUp.picks.map(function(p) { return p.name; })).toEqual(['大业股份', '沃格光电']);
+  });
+
+  it('★ 灰色行也算：onBoard=true 但 buyable=false（不在正式名单 / 无竞价数据）⇒ 照选', function() {
+    // 6-22 宿迁联盛就是这么被误砍的：灰行在屏上，但不在当日正式名单 ⇒ buyable=false。
+    // ⛔ 闸门只能用 onBoard，绝不能用 buyable（用户原话「灰色行也算」）。
+    const pool = poolWithGate([
+      { rank20: 9, name: '宿迁联盛', code: '603065', topic: TOPIC, pct: 82.78, streak: 3, onBoard: true }
+    ]);
+    pool[8].buyable = false;   // 第 9 名（宿迁联盛）
+    const plan = buildTopicVolRatioPlan(grayTopics(), DM, { ebbCtx: ctxOf({ topicPool: pool }) });
+    expect(plan.catchUp.picks.map(function(p) { return p.name; })).toEqual(['大业股份', '宿迁联盛']);
+  });
+
+  it('★ 静态锁：补涨只看 onBoard（⛔ 不许改成 buyable / 不许看 rank 之外的理由）', function() {
+    const src = readFileSync(new URL('./tvrb-blocks.js', import.meta.url), 'utf8');
+    expect(src).toContain('if (t.onBoard === false) return false;');
   });
 });
 

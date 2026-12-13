@@ -63,3 +63,30 @@ export function computeAuctionBoardTotal(date) {
     rows: injected.length ? list.concat(injected) : list
   };
 }
+
+/**
+ * ★★ [PICK-GATE 2026-12-13 三修 用户口径] 把 `computeAuctionBoardTotal(d)` 的结果压成
+ * 【当天看板行】的股票名集合（正式成员 + 观察组 / 龙头组 / 20日补 / 30日补 灰行）。
+ *
+ * 用户原话（2026-06-12 沃格光电）：「它当天都不在早盘竞价看板的列表里」
+ *   「不是从全市场里面选，是从当天的早盘竞价看板里面的列表里面选」。
+ *
+ * 用途只有一处：题材量比【取票闸门】—— 补涨（第三十一条 第 6~10 名）与挑新龙（第二十八条前八）
+ * 两条通道，要求候选票【当天在屏上】。⛔ 不参与任何名次计算。
+ *
+ * §6：这是「行 → 名字集合」的唯一实现（候选池 `auction-pool.js` 也调它，⛔ 别各写一份）。
+ * §10：`total` 为空 / rows 为空 ⇒ null（判不出）⇒ 调用方**不得**据此砍票。
+ *
+ * @param {{rows?:Array<object>}|null} total computeAuctionBoardTotal 的返回
+ * @returns {Set<string>|null}
+ */
+export function boardRowNamesOfTotal(total) {
+  if (!total || !Array.isArray(total.rows) || total.rows.length === 0) return null;
+  const out = new Set();
+  for (let i = 0; i < total.rows.length; i++) {
+    const r = total.rows[i];
+    const n = String((r && r.stock) || '').trim();
+    if (n) out.add(n);
+  }
+  return out.size > 0 ? out : null;
+}

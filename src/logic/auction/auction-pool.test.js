@@ -33,6 +33,17 @@ vi.mock('./board-total-count.js', () => ({
     const rows = mockStore.board[d];
     if (!rows) return null;
     return { formal: 0, injected: 0, total: rows.length, rows: rows.map((n) => ({ stock: n })) };
+  },
+  // ★★ [PICK-GATE 2026-12-13 三修] 「行 → 名字集合」已收敛到 board-total-count.js（§6 唯一实现），
+  //   候选池与题材量比取票闸门共用。与真实实现逐字同义：空 / 无 rows ⇒ null（§10 判不出）。
+  boardRowNamesOfTotal: (total) => {
+    if (!total || !Array.isArray(total.rows) || total.rows.length === 0) return null;
+    const out = new Set();
+    for (const r of total.rows) {
+      const n = String((r && r.stock) || '').trim();
+      if (n) out.add(n);
+    }
+    return out.size > 0 ? out : null;
   }
 }));
 // 交易日历在 node 单测环境里没有初始化 ⇒ `getRange20WindowDates` 会返回 []。
@@ -225,9 +236,15 @@ describe('⑧ 静态锁：口径来源不许被改回「只并名单」', () => 
     .split('\r\n').join('\n');
 
   it('看板行的唯一来源 = computeAuctionBoardTotal（⛔ 不是自己拼名单）', () => {
-    expect(src).toMatch(/import\s*\{\s*computeAuctionBoardTotal\s*\}\s*from\s*['"]\.\/board-total-count\.js['"]/);
+    // ★★ [PICK-GATE 2026-12-13 三修] 「行 → 名字集合」已下沉到 board-total-count.js
+    //   （`boardRowNamesOfTotal`，题材量比取票闸门用的是同一个函数 ⇒ 两处不会各自漂移）。
+    //   ⇒ 本文件只允许「调 computeAuctionBoardTotal + 交给 boardRowNamesOfTotal」，
+    //     ⛔ 不许自己再写一遍 `.rows.forEach(...)` 拼 Set。
+    expect(src).toMatch(/import\s*\{[^}]*computeAuctionBoardTotal[^}]*\}\s*from\s*['"]\.\/board-total-count\.js['"]/);
+    expect(src).toMatch(/import\s*\{[^}]*boardRowNamesOfTotal[^}]*\}\s*from\s*['"]\.\/board-total-count\.js['"]/);
     expect(src).toMatch(/computeAuctionBoardTotal\(d\)/);
-    expect(src).toContain('.rows');
+    expect(src).toMatch(/boardRowNamesOfTotal\(t\)/);
+    expect(src).not.toMatch(/\.rows\[i\]/);
   });
 
   it('名单仍是最新就绪判据（§10 不被看板行取代）', () => {

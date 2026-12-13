@@ -3642,8 +3642,27 @@ export function _buildCatchUpBlock(topicPool, cashAlert, list, fOpts, coreRes) {
   const topic = _normTopic((cashAlert && cashAlert.topic) || '', coreRes);
   if (!topic) return { block: null, reason: 'no-topic' };
   // ① 名次区间内 ∧ 同题材（★ 与第三十条同一把尺子：走核心词大类归一，见那边的长注释）
+  //   ★★ [PICK-GATE 2026-12-13 三修 用户口径] 再 ∧【今天在早盘竞价看板行内】。
+  //
+  //   用户原话（2026-06-12 沃格光电）：「6月12日沃格光电为什么在题材量比选股侧的买点上，
+  //     它当天都不在早盘竞价看板的列表里」「不是从全市场里面选，是从当天的早盘竞价看板
+  //     里面的列表里面选」。
+  //
+  //   🔴 病根：本条的候选是 `ebbCtx.topicPool`（20日涨幅前十富化），而那份池的白名单来自
+  //      「近 20 交易日看板行并集」⇒ 一只票只要【窗口内某天】上过屏就会被兜住，哪怕它
+  //      **今天根本不在屏上**。沃格光电 6-12 正是如此：当天不在正式名单、不在观察组/龙头组、
+  //      不在 20/30 日补前五，但 05-29 / 06-01~06-04 在名单里 ⇒ 仍在池内，
+  //      又恰好是 20日涨幅第 9 名 ⇒ 落进本条的第 6~10 名区间 ⇒ 被选成买点。
+  //
+  //   ⚠️ 闸门判据只认 `onBoard`（采集层按【当天】看板行打的标记），⛔ 不能用 `buyable`：
+  //      `buyable` 要求「当天在正式名单且有竞价涨幅」⇒ 会把灰色行（观察组 / 龙头组 / 20日补 /
+  //      30日补）整批砍掉，而用户明确说过「灰色行也算」（6-22 宿迁联盛就是这么被误砍过的）。
+  //   §10：`onBoard === null`（看板行判不出）⇒ **不闸**，⛔ 绝不把「没取到」当成「不在看板」。
+  //   ⚠️ 闸在【候选集】上而不是只闸最终买点：数量门槛（恰好 2~3 只）与"只选连板票"都从
+  //      这份集合派生 —— 一只今天不在屏上的票不该算进「这个灰色题材有几只补涨票」。
   const inRange = (Array.isArray(topicPool) ? topicPool : []).filter(function(t) {
     if (!t || !t.name) return false;
+    if (t.onBoard === false) return false;
     const r = Number(t.rank20);
     if (!isFinite(r) || r < CATCH_UP_RANK_FROM || r > CATCH_UP_RANK_TO) return false;
     return _sameTopicLoose(t.topic, topic, coreRes);

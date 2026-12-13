@@ -118,7 +118,9 @@ describe('第三十五条 · 两处「清空买点侧」都必须清掉它', () 
 
 describe('第三十五条 · 数据链路三环齐全（⑥）', () => {
   it('采集层：_ebbCtxOf 收第 11 参 range30Top，并产出 top30（名次是 rank30）', () => {
-    expect(COLLECT).toContain('range20Top10, range30Top, range20DisplayTop, aucPctByName) {');
+    // ★ [PICK-GATE 2026-12-13 三修] 末尾新增第 14 参 boardRowNames（题材量比取票闸门用），
+    //   前 13 参的次序与含义一个字没动 ⇒ 本锁只要求「...aucPctByName 之后可以再挂参数」。
+    expect(COLLECT).toContain('range20Top10, range30Top, range20DisplayTop, aucPctByName, boardRowNames) {');
     expect(COLLECT).toContain('top30: top30,');
     expect(COLLECT).toContain('e.rank30 = i + 1;');
     // ⛔ 不许把 30 日下标塞进 rank20（那颗雷将来会被误读成「20日涨幅第 1 名」）
@@ -205,9 +207,11 @@ describe('第三十五条 · 转发层（collectDecisionTopics 重排 opts 时�
   });
 
   it('_ebbCtxOf 的第 11 参就是 range30Top、第 12 参就是 range20DisplayTop（签名与调用两处必须同名同位）', () => {
-    expect(COLLECT).toContain('range30Top, range20DisplayTop, aucPctByName) {');
+    // ★ [PICK-GATE 2026-12-13 三修] 第 14 参 = boardRowNames（新增的取票闸门事实）。
+    //   这次改动的全部代价就是这两行字面量要跟着延长 —— 换来的是「再漏一个参数就立刻红」。
+    expect(COLLECT).toContain('range30Top, range20DisplayTop, aucPctByName, boardRowNames) {');
     expect(COLLECT).toContain('opts && opts.range20Top10, opts && opts.range30Top,');
-    expect(COLLECT).toContain('opts && opts.range20DisplayTop, opts && opts.aucPctByName);');
+    expect(COLLECT).toContain('opts && opts.range20DisplayTop, opts && opts.aucPctByName, opts && opts.boardRowNames);');
     // ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 二修] 竞价涨幅必须走「全日 Map 优先」的唯一口径
     expect(COLLECT).toContain('resolveAuctionPct(aucPctByName, name, row ? row.aucPct : null),');
     expect(COLLECT).toContain('aucPctByName: (opts && opts.aucPctByName) || null,');

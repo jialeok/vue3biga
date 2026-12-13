@@ -136,7 +136,7 @@ import {
 // ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 二修] 把全日 9:25 指标行建成 `名称 -> 竞价涨幅` Map（§6 只解析一次）
 import { buildAuctionPctMap, isAuctionYiZi } from '../logic/auction/limit-up.js';
 import { getPrimaryTopicMap, classifyStockPrimaryTopic, buildTopicSizeMap } from '../logic/auction/topic-sort.js';
-import { computeAuctionBoardTotal } from '../logic/auction/board-total-count.js';
+import { computeAuctionBoardTotal, boardRowNamesOfTotal } from '../logic/auction/board-total-count.js';
 // ★★ [RULE-35 2026-11-18 用户口径] 第三十五条【30日涨幅抱团】的候选池（9:26 竞价口径 · 只主板）。
 //   与 20 日榜同款 API：ensure 触发计算（幂等 / 会话缓存 / 单飞）→ Token 建立响应式依赖 →
 //   get 读发布结果（ready=false ⇒ 判不出，规则层不接管并如实标注，§10）。
@@ -2461,6 +2461,20 @@ export function useTopicVolRatioBoard() {
       //   读到 null ⇒ 竞价跌停判不出来。用同一天 `market_metrics(scope='auction')` 的全量行建 Map
       //   （⛔ 0 新增请求：复用 ensureTvrbAuctionBoard 刚拉过的那一份）；null = 还没拉到（§10 判不出）。
       const _aucPctByName = buildAuctionPctMap(getTvrbAuctionMetrics(d));
+      // ★★ [PICK-GATE 2026-12-13 三修 用户口径] 展示日【当天看板实际渲染行】的名字集合 ——
+      //   只喂两条取票通道的闸门（第三十一条补涨 6~10 名 / 第二十八条挑新龙前八），
+      //   ⛔ 不参与任何名次计算（名次仍由上面那几份 20/30 日榜决定，口径不变）。
+      //
+      //   用户原话（6-12 沃格光电）：「它当天都不在早盘竞价看板的列表里」「是从当天的早盘竞价
+      //     看板里面的列表里面选」。
+      //   🔴 为什么不能拿候选池顶替：候选池 = 近 20 交易日看板行的**并集**（谁参与排名），
+      //      里面有 ≠ 今天在屏上 —— 沃格光电 6-12 就是「窗口内 5 天在名单、当天不在」被兜住的。
+      //   🔴 为什么不用带缓存的那份（`auctionBoardRowNamesOfCached`）：灰行（观察组 / 龙头组）
+      //      是异步注入的，早一帧的看板会缺它们；一旦缓存就等于永久判错。这里跟同一帧的看板数据走。
+      //   ⚠️ 与下面新周期那段「合计 N 行」复用同一次结果（`_boardTotal`），⛔ 不重复算两遍。
+      //   §10：该日名单为空 / 装配失败 ⇒ null（判不出）⇒ 采集层 onBoard=null ⇒ 规则层【不闸】。
+      const _boardTotal = computeAuctionBoardTotal(d);
+      const _boardRowNames = boardRowNamesOfTotal(_boardTotal);
       // ★★ [RULE-35 2026-11-18 用户口径] 第三十五条【30日涨幅抱团】的候选池 =
       //   30日涨幅 **9:26 竞价口径** 榜（只主板 + 腿数达标 + 当日 9:25 名单内，降序）。
       //   ⚠️ 与 20 日榜【不共用 ready 判定】：两条规则尺子不同，20 日榜判不出不该把 35 一起拖死。
@@ -2539,6 +2553,10 @@ export function useTopicVolRatioBoard() {
         // ★★ [WEAK-HUDDLE-LIMITDOWN 2026-11-29 二修] 全日 9:25 竞价涨幅 Map（名称 -> %）：
         //   抱团票自己竞价跌停的判据靠它；null = 未就绪 ⇒ 采集层回落行内值（§10 判不出不算跌停）。
         aucPctByName: _aucPctByName,
+        // ★★ [PICK-GATE 2026-12-13 三修 用户口径] 当天看板行（正式 + 观察组 / 龙头组 / 20日补 / 30日补）：
+        //   补涨（6~10 名）与挑新龙（前八）两条通道的取票闸门 —— 「今天不在屏上的票，不选成买点」。
+        //   null = 判不出 ⇒ 采集层 onBoard=null ⇒ 不闸（§10 ⛔ 不砍票）。
+        boardRowNames: _boardRowNames,
         // ★★ [NEW-DRAGON-08 2026-10-22 用户口径] 20日涨幅【前八】—— 第二十八条挑新龙候选池。
         range20Wide: _r20Wide,
         // ★★ [EBB-MAIN-TOPIC 2026-10-25 用户口径] 20日涨幅【前十】—— 退潮判定
@@ -2770,7 +2788,7 @@ export function useTopicVolRatioBoard() {
           //   旧实现只拿正式名单当候选池 ⇒ 宿迁联盛根本没进 pickNewCycleContinue，才会误选三祥新材。
           //   ⇒ 选票候选池改用【当天看板全量行】（正式 + 自动补），与看板「合计行数」同源；
           //      但 count / yiziCount 仍只算正式成员，保证题材排名与统计条数字一致。
-          const _board = computeAuctionBoardTotal(d);
+          const _board = _boardTotal;   // ★ [PICK-GATE 2026-12-13] 复用上面那一次 `computeAuctionBoardTotal(d)`，⛔ 不重复算
           const _allRows = (_board && Array.isArray(_board.rows) && _board.rows.length)
             ? _board.rows
             : _formalRows;

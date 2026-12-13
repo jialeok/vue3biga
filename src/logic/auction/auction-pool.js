@@ -56,7 +56,7 @@
 import { _getAuctionWatchlistSet, _isAuctionWatchlistIndexReady } from '../../data/watchlist-and-metrics.js';
 import { ensureAuctionDatesLoaded } from './auction-pull-window.js';
 import { getRange20WindowDates } from './range20.js';
-import { computeAuctionBoardTotal } from './board-total-count.js';
+import { computeAuctionBoardTotal, boardRowNamesOfTotal } from './board-total-count.js';
 import { _dbgLog } from '../../data/debug-log.js';
 
 /** 候选池窗口 = 20 个交易日（与「20日补」同义） */
@@ -88,16 +88,28 @@ function boardRowNamesOf(date) {
   } catch (e) {
     return null;
   }
-  if (!t || !Array.isArray(t.rows) || t.rows.length === 0) return null;
-  const out = new Set();
-  for (let i = 0; i < t.rows.length; i++) {
-    const r = t.rows[i];
-    const n = String((r && r.stock) || '').trim();
-    if (n) out.add(n);
-  }
-  if (out.size === 0) return null;
+  // ★★ [PICK-GATE 2026-12-13 三修] 「行 → 名字集合」不再在本文件里写第二份：
+  //   统一走 `board-total-count.js#boardRowNamesOfTotal`（§6 唯一实现，
+  //   与题材量比取票闸门用的是同一个函数，两处不会各自漂移）。
+  const out = boardRowNamesOfTotal(t);
+  if (!out) return null;
   _boardRowsMemo.set(d, out);
   return out;
+}
+
+/**
+ * ★★ [PICK-GATE 2026-12-13 三修 用户口径] 取该日【看板实际渲染行】的名字集合（**带按日缓存**）。
+ *
+ * ⚠️ 只给「候选池」这类**按日复用**的场景用。
+ *   ⛔ 题材量比的**取票闸门**（补涨 6~10 名 / 挑新龙前八）**不要**用它 —— 闸门必须跟着同一帧的
+ *   看板数据走（灰行是异步注入的，早一帧的看板会缺观察组 / 龙头组壳行，缓存住就等于永久判错）。
+ *   闸门那边用 `board-total-count.js#boardRowNamesOfTotal(computeAuctionBoardTotal(d))`（同一实现、不缓存）。
+ *
+ * @param {string} date YYYY-MM-DD
+ * @returns {Set<string>|null}
+ */
+export function auctionBoardRowNamesOfCached(date) {
+  return boardRowNamesOf(date);
 }
 
 /** 仅供测试 / 诊断：清空看板行缓存（⛔ 正常业务流程无需调用） */

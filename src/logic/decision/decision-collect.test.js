@@ -603,3 +603,43 @@ describe('★ NEW-CYCLE 接线：collectDecisionTopics 必须透出 streakMap', 
     expect(src).toContain('out.streakMap =');
   });
 });
+
+// ══════════════════════════════════════════════════════════════════════════════════════════
+// ★★ [PICK-GATE 2026-12-13 三修 用户口径] 「当天在不在早盘竞价看板行内」这条事实的接线契约
+// ══════════════════════════════════════════════════════════════════════════════════════════
+// 🔴 事故：2026-06-12 沃格光电出现在题材量比【买点侧】，而它当天根本不在早盘竞价看板的行里。
+//    病根 = 补涨（第三十一条 6~10 名）与挑新龙（第二十八条前八）两条通道，候选池是
+//    「近 20 交易日看板行并集」（谁参与排名）⇒「窗口内某天上过屏、今天不在屏上」的票被兜住。
+//    用户原话：「不是从全市场里面选，是从当天的早盘竞价看板里面的列表里面选」。
+// 修法：采集层按【当天】看板行给每只候选打 `onBoard`，规则层只在上述两条通道用它做取票闸门。
+//   单测造不出完整看板夹具 ⇒ 与上面 streakMap / range30Top 同一套路，用静态契约钉死每个环节，
+//   ⛔ 任一处漏掉都会变成「传旧键 → undefined → 静默不闸」，测试还不红（§10 最阴的一类）。
+describe('★ PICK-GATE 接线：onBoard 事实的四个环节必须一一到位', () => {
+  const dc = readFileSync(new URL('./decision-collect.js', import.meta.url), 'utf8');
+  const plan = readFileSync(new URL('../topicvolratio/tvrb-plan.js', import.meta.url), 'utf8');
+  const blocks = readFileSync(new URL('../topicvolratio/tvrb-blocks.js', import.meta.url), 'utf8');
+  const board = readFileSync(new URL('../auction/board-total-count.js', import.meta.url), 'utf8');
+
+  it('① 采集层：每只候选必须挂 onBoard，且【判不出 = null】不是 false', () => {
+    expect(dc).toContain('onBoard: (boardRowNames && typeof boardRowNames.has === \'function\')');
+    expect(dc).toContain('? !!boardRowNames.has(name)');
+    expect(dc).toContain(': null,');
+  });
+
+  it('② 转发层：collectDecisionTopics 的显式白名单必须把 boardRowNames 带过去', () => {
+    // ⛔ 与 11-17 的 range30Top 是同一类事故：逐个字段重排的字面量漏一个新键 ⇒ 下游恒 undefined
+    expect(dc).toContain('boardRowNames: (opts && opts.boardRowNames) || null,');
+    expect(dc).toContain('opts && opts.aucPctByName, opts && opts.boardRowNames');
+  });
+
+  it('③ 取票闸门：补涨与挑新龙都必须只认 onBoard=false，⛔ 不许换成 buyable', () => {
+    expect(blocks).toContain('if (t.onBoard === false) return false;');
+    expect(plan).toContain("return !(t && t.onBoard === false);");
+    // 灰行也算 ⇒ 这条通道 ⛔ 不许用 buyable 当闸门（6-22 宿迁联盛就是这么被误砍的）
+    expect(blocks).not.toContain('if (t.buyable === false) return false;');
+  });
+
+  it('④ 口径来源：「行 → 名字集合」只有一处实现（§6）', () => {
+    expect(board).toContain('export function boardRowNamesOfTotal(');
+  });
+});
