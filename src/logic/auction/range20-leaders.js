@@ -767,6 +767,28 @@ function _publish(date, list, cacheable) {
 }
 
 /**
+ * ★★★ [RANK-ALIGN-SCREEN 2026-12-14 二修] `_boardCache`（20日补位成员榜）变了 ⇒ 必须让下游【重算一帧】。
+ *
+ * 🔴 事故（12-11 真机取证）：本轮修复要求「20日涨幅名次 = 屏幕并集 = 名单行 ∪ 20日补位 ∪ 30日补位」，
+ *   而 `_boardCache` 是**普通 Map**，写进去不会触发任何响应式依赖 ⇒
+ *   计划在「补位名册还没到」的那一帧就算完了（`fill20=null`），之后名册到了也没有重算
+ *   ⇒ 名次退化成「名单 53 只」⇒ 又被压前（峨眉山Ａ 屏幕 9 → 算成 4）⇒ 第31条照旧多出补涨块。
+ *   （日志实证：`[RANGE20-BOARD-AUC]` 01:19:52 写入成员榜，而计划 01:19:50 就算完了。）
+ * ✅ 这里 bump 一次 `_state.version` ⇒ `getRange20LeadersFingerprintToken()` 变化
+ *   ⇒ `boardRowSet` → `data` 重算一帧 ⇒ `getRange20LeadersForAuctionBoard` 能读到成员榜。
+ * ⛔ 只 bump 版本（不改 list / date / ready）：20日涨幅 toggle 的展示内容一字不动（§11）。
+ */
+function _bumpForBoardMembers() {
+  const s = _state.value;
+  _state.value = {
+    date: s.date,
+    list: s.list,
+    ready: s.ready,
+    version: s.version + 1
+  };
+}
+
+/**
  * 【纯函数】预热退避到达次数上限后，还能不能继续重算。
  *
  * ★ [R20-WARM-GROW 2026-10-26] 这是「题材量比永久不出数据」的判定核心，单独抽出来是为了可测。
@@ -1281,12 +1303,14 @@ export async function ensureRange20Leaders(date, opts) {
       });
       if (_boardRes.members.length > 0) {
         _boardCache.set(date, _boardRes.members);
+        _bumpForBoardMembers();
         _dbgLog('[RANGE20-BOARD-AUC] ' + date + ' 盘后补位成员恒竞价口径 auc腿='
           + (_aucAll ? _aucAll.size : 0) + '/' + _closeCnt + ' ⇒ ' + _boardRes.members.map(function(t) {
             return t.stock + ' ' + Number(t.pct).toFixed(2) + '%/' + t.days + 'd';
           }).join(' , '));
       } else {
         _boardCache.delete(date);
+        _bumpForBoardMembers();
         // §10 禁止静默降级：必须能一眼看出是哪一层没过（no-auc-rows / cover-low / empty）
         _dbgLog('[RANGE20-BOARD-AUC] ' + date + ' 竞价口径成员榜未采用（' + _boardRes.reason
           + '；auc腿=' + (_aucAll ? _aucAll.size : 0) + ' close腿=' + _closeCnt
@@ -1297,6 +1321,7 @@ export async function ensureRange20Leaders(date, opts) {
     } else {
       // 早上（竞价口径就是主榜）⇒ 清掉旧缓存并回落 `getRange20Leaders`，行为一字不变（§11）
       _boardCache.delete(date);
+      _bumpForBoardMembers();
     }
     // ★ [NEW-DRAGON-08 2026-10-22] 宽榜（前八）独立存一份：只给第二十八条挑新龙，
     //   ⛔ 不进 `_state.list`（否则 20日涨幅 toggle 会平白多出 3 只 —— 用户没让改那个）。
