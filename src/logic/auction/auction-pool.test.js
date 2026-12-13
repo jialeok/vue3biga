@@ -66,6 +66,7 @@ import {
   unionAuctionPool,
   buildAuctionPoolNames,
   ensureAuctionPoolLoaded,
+  buildSameDayBoardPool,
   _clearAuctionPoolMemo
 } from './auction-pool.js';
 
@@ -256,5 +257,68 @@ describe('⑧ 静态锁：口径来源不许被改回「只并名单」', () => 
     // 形态锁：先 forEach 名单进 set，再并入 board
     expect(src).toMatch(/wl\.forEach\(function \(n\) \{ if \(n\) set\.add\(n\); \}\)/);
     expect(src).toMatch(/board\.forEach\(function \(n\) \{ if \(n\) set\.add\(n\); \}\)/);
+  });
+});
+
+// ══════════════════════════════════════════════════════════════════════════════════════
+// ⑧ ★★★ [TVRB-POOL-SAME-DAY 2026-12-13 六修 用户口径] 题材量比的池 = **当天**看板行
+// ══════════════════════════════════════════════════════════════════════════════════════
+//   用户原话：「不是从全市场里面选，是从【当天的】早盘竞价看板里面的列表里面选。」
+//   事故形状（均为存档实证，不是猜测）：
+//     · 4-10 长飞光纤：当天不在 auction_watchlist（3-25~4-01 连续 6 个交易日在），
+//       落在近 20 日窗口 ⇒ 进池 ⇒ 被「电子/通信/算力」题材块选中（blocks[1].picks[0] / 尾盘买）
+//       ⇒ 买点侧出现一只屏幕上根本没有的票；
+//     · 7-9 冰轮环境：同一形状（6-22~7-03 连续 10 个交易日在名单，7-9 当天不在）。
+//   ⇒ 池只看【当天】，⛔ 「前几天上过屏」不算「今天在屏上」。
+describe('⑧ buildSameDayBoardPool：当天看板行（题材量比唯一该用的池）', () => {
+  it('池 = 当天看板行（含不在名单里的壳行）', () => {
+    seed({ '2026-04-10': ['华盛昌'] }, { '2026-04-10': ['华盛昌', '汇源通信', '长飞光纤'] });
+    const p = buildSameDayBoardPool('2026-04-10');
+    expect(p.complete).toBe(true);
+    expect(Array.from(p.names).sort()).toEqual(['华盛昌', '汇源通信', '长飞光纤'].sort());
+    expect(p.rowCount).toBe(3);
+  });
+
+  it('⛔ 只看当天：前一天在屏、今天不在的票【不许】进池（4-10 长飞光纤的形状）', () => {
+    seed({ '2026-04-09': ['长飞光纤'], '2026-04-10': ['华盛昌'] },
+         { '2026-04-09': ['长飞光纤', '华盛昌'], '2026-04-10': ['华盛昌', '汇源通信'] });
+    const p = buildSameDayBoardPool('2026-04-10');
+    expect(p.names.has('长飞光纤')).toBe(false);
+    expect(p.names.has('汇源通信')).toBe(true);
+  });
+
+  it('§10 当天行判不出（装配返回 null / 空）⇒ complete=false 且不返回任何票', () => {
+    seed({}, {});
+    expect(buildSameDayBoardPool('2026-07-09').complete).toBe(false);
+    expect(buildSameDayBoardPool('2026-07-09').names.size).toBe(0);
+    seed({}, { '2026-07-09': [] });
+    expect(buildSameDayBoardPool('2026-07-09').complete).toBe(false);
+  });
+
+  it('§10 空日期 ⇒ complete=false（⛔ 不抛错）', () => {
+    expect(buildSameDayBoardPool('').complete).toBe(false);
+    expect(buildSameDayBoardPool(null).complete).toBe(false);
+  });
+
+  it('装配抛错 ⇒ complete=false（⛔ 不抛给调用方）', () => {
+    mockStore.boardThrows['2026-07-09'] = true;
+    const p = buildSameDayBoardPool('2026-07-09');
+    expect(p.complete).toBe(false);
+    expect(p.reason).toBe('board-rows-unavailable');
+  });
+
+  it('不按日缓存：行集从 1 行长到 3 行时，第二次调用必须看到新行（⛔ 不冻住残缺帧）', () => {
+    seed({}, { '2026-04-10': ['华盛昌'] });
+    expect(buildSameDayBoardPool('2026-04-10').rowCount).toBe(1);
+    mockStore.board['2026-04-10'] = ['华盛昌', '汇源通信', '长飞光纤'];
+    expect(buildSameDayBoardPool('2026-04-10').rowCount).toBe(3);
+  });
+
+  it('rowsComplete 只作诊断（20/30 日补位名册齐没齐），⛔ 不当「是否收窄」的开关', () => {
+    mockStore.board['2026-04-10'] = ['华盛昌'];
+    // 上面的 mock 不产出 rowsComplete ⇒ undefined ⇒ 不是 true，但 complete 仍为 true（照常收窄）
+    const p = buildSameDayBoardPool('2026-04-10');
+    expect(p.complete).toBe(true);
+    expect(p.rowsComplete).toBe(false);
   });
 });

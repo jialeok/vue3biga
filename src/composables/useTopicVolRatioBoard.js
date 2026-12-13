@@ -129,7 +129,8 @@ import { buildRange20DisplayTop } from '../logic/auction/range20-display-top.js'
 import { getRange30Leaders, getRange30LeadersFingerprintToken } from '../logic/auction/range30-leaders.js';
 
 // ★★★ [OFF-BOARD-VIEW 2026-12-13] 买点侧「看板外剔除」的唯一实现（展示派生，纯函数）
-import { buildTvrbBuyView, offBoardPendingNote } from '../logic/topicvolratio/tvrb-buy-view.js';
+// ⛔ [TVRB-POOL-SAME-DAY 2026-12-13 六修] 这里不再引 `tvrb-buy-view.js`：
+//    买点侧不做任何展示层剔除，口径已在候选池（`auction-pool.js#buildSameDayBoardPool`）落死。
 import {
   ensureTvrbAuctionBoard,
   getTvrbAuctionBoard,
@@ -2357,20 +2358,11 @@ export function useTopicVolRatioBoard() {
     if (!total) return null;
     const raw = boardRowNamesOfTotal(total);
     if (!raw) return null;
-    // ★★★ [OFF-BOARD-VIEW 2026-12-13] 「行集定稿了没有」= `rowsComplete`
-    //   （= 20日 / 30日两条补位名册**都给出结论**；`[]` 算结论，`null` = 还没到）。
-    //
-    //   🔴 为什么不拿两个 `hasXxxVerdict` 判：`_verdictDates` 只表示「发布过」，
-    //     而注进行集的是 `resolveRange20Group / resolveRange30Group`（读 `_boardCache`）。
-    //     两者**不是同一件事**（发布在写缓存之后，但顺序一变就会「说定稿了、行却还缺」）⇒
-    //     一旦「判据说定稿、行集却没盖全」，就会**过度剔除**（6-12 买点侧被清空正是这个形状）。
-    //     `rowsComplete` 由 `computeAuctionBoardTotal` 从**实际注入用的那两份名册**直接得出
-    //     （`ready.range20 && ready.range30`，§6 同一份数据）⇒ 它说齐了，行就真的齐了。
-    //
-    //   ⚠️ `ready.obs / ready.dragon` 不能当就绪信号：`resolveObsGroup` 恒返回对象（可能内含 null 集合）
-    //      ⇒ `!!g.obs` 永远为真，拿它判会「永远说齐了」。
-    const settled = !!total.rowsComplete;
-    return { raw: raw, total: total, settled: settled, count: raw.size };
+    // ★★★ [TVRB-POOL-SAME-DAY 2026-12-13 六修] `settled` 已删除：买点侧不再按行集剔除，
+    //   这个「行集定稿了没有」的开关就是本轮报障的直接原因 ——
+    //   用户环境 `rowsComplete=false`（20/30 日补位名册恒 null）⇒ 一律「判不出 ⇒ 放行」⇒ 屏外票照旧显示。
+    //   ⇒ 口径已挪到候选池（`auction-pool.js#buildSameDayBoardPool`），这里只留「合计 N 行」用的 total。
+    return { raw: raw, total: total, count: raw.size };
   });
 
   const data = computed(function() {
@@ -3717,43 +3709,28 @@ export function useTopicVolRatioBoard() {
     return getStockCode(n) || '';
   }
   /**
-   * ★★★ [OFF-BOARD-VIEW 2026-12-13 第三次重做] 买点侧展示的【唯一入口】。
+   * ★★★ [TVRB-POOL-SAME-DAY 2026-12-13 六修 用户口径] 买点侧【不再做展示层剔除】。
    *
-   * 原来这里只有一份 `displayPlan`，买点 / 卖点 / 偏离值面板都读它。现在拆成两份：
-   *   `displayPlanRaw` = 规则层结论 + 官方偏离值事实（**卖点侧、偏离值面板、存档语义读这份**）
-   *   `displayPlan`    = 上面那份再按【当天看板行】做一次「看板外剔除」（**只有买点侧读它**）
+   * 前三次重做（计划层过滤 → 通道闸门 → 出口过滤 + 就绪门 → 展示派生）全部失败，原因统一：
+   * 都是「先按【近 20 日并集】选票，再想办法把不在屏上的票剔掉」——
+   * 判据只要依赖「看板行/补位名册有没有到货」，就必然在真实环境里失效
+   * （用户环境 `rowsComplete=false` ⇒ 我加的开关一律「判不出 ⇒ 放行」⇒ 屏幕上照样是屏外票）。
    *
-   * 🔴 为什么必须拆（这是「一类问题」的正解，不是又打一个补丁）：
-   *   · 过滤放在计划构建里 ⇒ 与「计划何时算 / 何时冻结」耦合：4-10 看板行 74→82→60s 才 88，
-   *     买点侧在 30s 硬兜底那刻就定稿 ⇒ 行集比屏幕少 ⇒ 不在榜的长飞光纤留下来；
-   *     6-12 更极端（20日补位一条没到）⇒ 把靠补位上屏的红星发展整批剔掉、还冻进存档。
-   *   · 放到展示层 ⇒ 行集每变一次，买点侧自动按**当时**的屏幕重算，不需要重建 plan、
-   *     不受定稿冻结影响；卖点侧与存档一个字都不动（§11 默认零行为变化）。
-   *   · §10：行集判不出 / 还没定稿 ⇒ `buildTvrbBuyView` 原样返回（⛔ 绝不砍票），
-   *     说明区只多一句「等行集」（见 `offBoardPendingNote`）。
+   * ⇒ 正解是把口径挪回源头：候选池 = **当天看板行**（`auction-pool.js#buildSameDayBoardPool`）。
+   *   选不出来的票根本不会进 plan，于是：
+   *     · 页面 / 应用卡 / 存档 / 复盘 读到的**是同一个结论**（不再有「两个真相」）；
+   *     · 不需要任何「行集到没到」的开关，也就不会「判不出就放行」；
+   *     · 卖点侧与存档一个字都不动（§11）。
+   *
+   * `displayPlanRaw` 保留：它是 `_displayPlanBase` + 官方偏离值事实的结果，
+   * 卖点侧 / 偏离值面板 / 存档语义都读它（与买点侧同源，§6）。
    */
   const displayPlanRaw = computed(function() {
     return attachDeviationFacts(_displayPlanBase.value, _dev.devMap.value, _dev.meta.value);
   });
 
-  const _offBoardView = computed(function() {
-    const rs = boardRowSet.value;
-    return buildTvrbBuyView(displayPlanRaw.value, rs ? rs.raw : null, rs ? rs.settled : false);
-  });
-
-  const displayPlan = computed(function() {
-    const v = _offBoardView.value;
-    const p = v.plan;
-    // 行集还在装载 ⇒ 把「为什么屏幕上可能还有一只不在看板里的票」说清楚（§10 不静默）
-    if (p && !v.applied && boardRowSet.value && boardRowSet.value.settled === false) {
-      const notes = (p.notes || []).slice();
-      if (!notes.some(function(x) { return String(x).indexOf('看板外剔除 · 等行集') >= 0; })) {
-        notes.push(offBoardPendingNote());
-      }
-      return Object.assign({}, p, { notes: notes });
-    }
-    return p;
-  });
+  /** 买点侧读的就是同一份（⛔ 不要再在这里加任何「按行集剔除」的补丁） */
+  const displayPlan = displayPlanRaw;
 
   /**
    * 偏离值面板要展示的票：市场前十（20日涨幅主板口径）优先，再补买点侧的行（⛔ 顺序即参考顺序）。

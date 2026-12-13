@@ -53,7 +53,7 @@ import { readMarketMetricsForDate } from '../../data/market-metrics.js';
 import { getStockCode } from '../../data/stock-code-map.js';
 import { buildAuctionLegBoard } from '../auction/auction-leg-board.js';
 // ★★ [TVRB-POOL-FROM-BOARD 2026-12-13] 候选池唯一实现（近 20 交易日 auction_watchlist 名单并集）
-import { ensureAuctionPoolLoaded } from '../auction/auction-pool.js';
+import { buildSameDayBoardPool } from '../auction/auction-pool.js';
 
 /** 模块级状态（§7：不进 Pinia；与 range20-leaders / auction-leg-ranges 同款 ref-driven 范式） */
 const _state = ref({
@@ -151,23 +151,25 @@ export function ensureTvrbAuctionBoard(date) {
   const fly = _inflight.get(d);
   if (fly) return fly;
 
+  // ★★★ [TVRB-POOL-SAME-DAY 2026-12-13 六修 用户口径] 候选池 = 【当天看板行】（同步、0 请求）。
+  //   ⛔ 不再用「近 20 日并集」那个入口：那会把「前几天上过屏、今天不在屏上」的票
+  //     放进池子，被题材块选中后显示在买点侧 —— 4-10 长飞光纤、7-9 冰轮环境都是这么来的
+  //     （存档实证 blocks[1].picks[0] / 尾盘买）。用户口径是「从当天的列表里面选」。
+  //   先同步算好（不阻塞网络请求），Promise.all 只管真正需要网络的两位。
+  const dayPool = buildSameDayBoardPool(d);
   const p = Promise.all([
     readAuctionLegRange20Pct(d).catch(function() { return null; }),
-    readMarketMetricsForDate(d, 'auction').catch(function() { return null; }),
-    // ★ [TVRB-POOL-FROM-BOARD 2026-12-13] 看板候选池（幂等，与看板 / 20日补位共用同一份名单索引 ⇒ 0 新增请求）
-    ensureAuctionPoolLoaded(d).catch(function() { return null; })
-  ]).then(function(triple) {
-    const pair = triple;
-    // §10：池不完整（历史日窗口没进内存 / 拉失败）⇒ **本次不收窄**，回落旧口径并留痕，
-    //   ⛔ 绝不拿残缺池去砍票（那会让票凭空消失 —— [R20-POOL-GROW] / [POOL-WINDOW-LOAD] 的同一个病根）
-    const pool = (triple[2] && triple[2].complete) ? triple[2] : null;
+    readMarketMetricsForDate(d, 'auction').catch(function() { return null; })
+  ]).then(function(pair) {
+    // §10：当天看板行判不出 ⇒ 本次不收窄（回落旧口径 + 留痕），⛔ 不拿空池砍票
+    const pool = dayPool.complete ? dayPool : null;
     const opts = pool ? { poolNames: pool.names } : null;
-    const board = opts ? buildTvrbAuctionBoard(triple[0], triple[1], opts)
-                       : buildTvrbAuctionBoard(triple[0], triple[1]);
+    const board = opts ? buildTvrbAuctionBoard(pair[0], pair[1], opts)
+                       : buildTvrbAuctionBoard(pair[0], pair[1]);
     _poolSizeByDate.set(d, pool ? pool.names.size : -1);
     // ⚠️ 切日期竞态：只发布「最新那次请求」的结果（§26 / §10）
     if (_latestDate === d) {
-      _state.value = { date: d, board: board, metrics: Array.isArray(triple[1]) ? triple[1] : null, version: _state.value.version + 1 };
+      _state.value = { date: d, board: board, metrics: Array.isArray(pair[1]) ? pair[1] : null, version: _state.value.version + 1 };
     }
     return board;
   }).finally(function() {

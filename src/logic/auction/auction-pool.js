@@ -186,6 +186,59 @@ export function unionAuctionPool(dates) {
 }
 
 /**
+ * ★★★ [TVRB-POOL-SAME-DAY 2026-12-13 六修 用户口径] 【当天看板行】候选池 —— 题材量比唯一该用的池。
+ *
+ * 用户原话（连问四轮，一字未改）：
+ *   「题材量比一般都是在早盘竞价看板的股票池中选票的，包括当天龙头组，观察组，常规组，
+ *     20日补，30日补的……我从来没要求过在全市场里面选啊。」
+ *   「不是从全市场里面选，是从【当天的】早盘竞价看板里面的列表里面选。」
+ *
+ * ── 为什么要砍掉「近 20 日并集」（2026-12-13 真机 + 数据库取证，不是某一只票的偶然）──────────
+ *   · **4-10 长飞光纤**：当天 **不在** `auction_watchlist`，但 3-25 / 3-26 / 3-27 / 3-30 / 3-31 / 4-01
+ *     连续 6 个交易日在名单里 ⇒ 落在 20 日窗口 ⇒ 进池 ⇒ 被「电子/通信/算力」题材块选中
+ *     （存档实证：`blocks[1].picks[0]`，`buyActionTag='尾盘买'`）⇒ 买点侧出现一只**屏幕上根本没有**的票。
+ *   · **7-9 冰轮环境**：同一形状（6-22 ~ 7-03 连续 10 个交易日在名单，7-9 当天不在），
+ *     同样落在 `blocks[1].picks[0]`。
+ *   ⇒ 病根是口径：「近期上过屏」被当成了「今天在屏上」。用户看到什么，池里就该是什么。
+ *
+ * ── 与 `buildAuctionPoolNames` 的分工（§6）──────────────────────────────────────────────
+ *   · 本函数 = **题材量比选票**用（用户口径：当天）。
+ *   · `buildAuctionPoolNames`（近 20 日并集）保留给「窗口/连续性」类用途，⛔ 不再喂选票。
+ *
+ * ── 红线 ─────────────────────────────────────────────────────────────────────────────
+ *   §10 行集判不出（装配失败 / 空）⇒ `complete=false`，调用方**回落不收窄**（⛔ 绝不拿空池砍票）。
+ *   §6  行 → 名字集合走 `boardRowNamesOfTotal`（与看板顶部「合计 N 行」同一实现）。
+ *   ⚠️ 刻意**不用** `boardRowNamesOf`（那个按日缓存，会把「还只有 44 行」的那一帧冻住 ⇒
+ *      补位票永远进不了池，正是 [R20-POOL-GROW] 的形状）。本函数每次现算，由调用方控制次数。
+ *
+ * @param {string} date YYYY-MM-DD
+ * @returns {{names:Set<string>, complete:boolean, reason:string, rowCount:number, rowsComplete:boolean}}
+ */
+export function buildSameDayBoardPool(date) {
+  const d = String(date || '').trim();
+  if (!d) return { names: new Set(), complete: false, reason: 'no-date', rowCount: 0, rowsComplete: false };
+  let t = null;
+  try {
+    t = computeAuctionBoardTotal(d);
+  } catch (e) {
+    t = null;
+  }
+  const names = t ? boardRowNamesOfTotal(t) : null;
+  if (!names || names.size === 0) {
+    return { names: new Set(), complete: false, reason: 'board-rows-unavailable', rowCount: 0, rowsComplete: false };
+  }
+  return {
+    names: names,
+    complete: true,
+    reason: '',
+    rowCount: names.size,
+    // 20/30 日补位名册盖全了没有（只用于诊断留痕，⛔ 不作「是否收窄」的开关 ——
+    //  那个开关在用户环境永远是 false，等于永远不收窄，就是本轮报障的直接原因）
+    rowsComplete: !!t.rowsComplete
+  };
+}
+
+/**
  * 同步构建某日的候选池（只读内存，0 请求）。
  *
  * ⚠️ 调用方必须先 `await ensureAuctionPoolLoaded(date)`，否则历史日窗口多半没进内存，

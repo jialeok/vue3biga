@@ -6465,22 +6465,26 @@ describe('tvrb · [OFF-BOARD-PICK 2026-12-13 四修] 买点出口只认当天看
     expect(btc).toContain('rowsComplete: !!(ready.range20 && ready.range30)');
   });
 
-  it('★ 静态锁：剔除只在【展示派生】做，且剔完必须重算「选股 N 只」', function() {
-    const view = readFileSync(new URL('./tvrb-buy-view.js', import.meta.url), 'utf8');
-    expect(view).toContain('export function buildTvrbBuyView(plan, boardRowNames, settled)');
-    // §10：判不出 ⇒ 原样；还会变（settled === false）⇒ 原样（⛔ 绝不砍票）
-    expect(view).toContain('boardRowNames.size === 0');
-    expect(view).toContain("if (settled === false) return { plan: plan, dropped: [], applied: false };");
-    // 剔完必须按【过滤后的结构】重算只数（否则屏幕 2 只、摘要 3 只 ⇒ 用户对不上）
-    expect(view).toContain('_countBuyablePicks(copy)');
-    // 别名必须保住：blocks[0] / buy.heavy / newDragon / buy.newDragon 在计划里是同一对象
-    expect(view).toContain('const memo = new Map()');
-    // 组合式：买点侧走 displayPlan（= 展示派生），卖点 / 偏离值 / 存档必须走 displayPlanRaw
+  it('★ 静态锁：口径落在【候选池 = 当天看板行】，买点侧不做任何展示层剔除', function() {
+    // ══ ★★★ [TVRB-POOL-SAME-DAY 2026-12-13 六修 用户口径] ══════════════════════════════════
+    //   前四次全在做「先按近 20 日并集选票、再把不在屏上的剔掉」——判据只要依赖
+    //   「看板行 / 补位名册到没到」，在真实环境就必然失效（rowsComplete 恒 false ⇒ 永远放行）。
+    //   ⇒ 口径回到源头：池 = 当天看板行，选不出来的票根本不进 plan（页面 / 应用卡 / 存档同一个结论）。
+    const pool = readFileSync(new URL('../auction/auction-pool.js', import.meta.url), 'utf8');
+    expect(pool).toContain('export function buildSameDayBoardPool(date)');
+    for (const f of ['./tvrb-auction-board.js', './tvrb-auction-board30.js']) {
+      const src = readFileSync(new URL(f, import.meta.url), 'utf8');
+      expect(src).toContain('buildSameDayBoardPool(d)');
+      // ⛔ 不许退回近 20 日并集（4-10 长飞光纤 / 7-9 冰轮环境 就是那么进池的）
+      expect(src).not.toContain('ensureAuctionPoolLoaded');
+    }
     const vue = readFileSync(new URL('../../composables/useTopicVolRatioBoard.js', import.meta.url), 'utf8');
-    expect(vue).toContain('buildTvrbBuyView(displayPlanRaw.value');
+    // 买点 = 卖点 = 同一份结论（⛔ 不许再有第二个真相）
     expect(vue).toContain('const displayPlanRaw = computed');
-    expect(vue).toContain('const boardRowSet = computed');
-    // ⛔ 计划入参里不许再出现行集（那是整类事故的根）
+    expect(vue).toContain('const displayPlan = displayPlanRaw;');
+    // 只锁 import 形态（⛔ 不锁裸词：历史注释里正当提到旧函数名，锁裸词会把说明判成违规）
+    expect(vue).not.toMatch(/import\s*\{[^}]*buildTvrbBuyView/);
+    // ⛔ 计划入参里不许再出现行集 / 就绪门（那是整类事故的根）
     expect(vue).not.toContain('boardRowNames: _boardRowNamesForGate');
     expect(vue).not.toContain('boardRowsReady: _boardRowsReady');
   });
