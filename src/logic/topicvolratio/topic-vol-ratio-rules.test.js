@@ -6471,28 +6471,37 @@ describe('tvrb · [OFF-BOARD-PICK 2026-12-13 四修] 买点出口只认当天看
     expect(vue).toContain('boardRowNames: boardRowSet.value ? boardRowSet.value.raw : null,');
   });
 
-  it('★ 静态锁：口径落在【候选池 = 当天看板行】，买点侧不做任何展示层剔除', function() {
-    // ══ ★★★ [TVRB-POOL-SAME-DAY 2026-12-13 六修 用户口径] ══════════════════════════════════
-    //   前四次全在做「先按近 20 日并集选票、再把不在屏上的剔掉」——判据只要依赖
-    //   「看板行 / 补位名册到没到」，在真实环境就必然失效（rowsComplete 恒 false ⇒ 永远放行）。
-    //   ⇒ 口径回到源头：池 = 当天看板行，选不出来的票根本不进 plan（页面 / 应用卡 / 存档同一个结论）。
-    const pool = readFileSync(new URL('../auction/auction-pool.js', import.meta.url), 'utf8');
-    expect(pool).toContain('export function buildSameDayBoardPool(date)');
+  it('★ 静态锁：口径回到【名次不被池收窄，屏幕对齐走并集尺子】', function() {
+    // ══ ★★★ [RANK-ALIGN-SCREEN 2026-12-14 用户口径 · 回滚 12-13 的池收窄] ══════════════════
+    //   12-13 六修把「当天看板行」当候选池传进 20 日榜 ⇒ 名次变池内排名 ⇒ 12-11 凭空多出
+    //   「补涨题材·西安饮食」（长虹美菱 12→7、西安饮食 14→9 正好凑够 2 只）。
+    //   ✅ 现在的唯一口径：名次 = 屏幕名次 = 「看板行 ∪ 20日补位 ∪ 30日补位」按竞价口径降序
+    //   （纯函数 range20-display-top.js，屏幕实测 0 条不一致）。
     for (const f of ['./tvrb-auction-board.js', './tvrb-auction-board30.js']) {
       const src = readFileSync(new URL(f, import.meta.url), 'utf8');
-      expect(src).toContain('ensureSameDayBoardPool(d)');
-      // ⛔ 不许退回近 20 日并集（4-10 长飞光纤 / 7-9 冰轮环境 就是那么进池的）
+      // ⛔ 榜单本身不许收窄（收窄 = 名次整体前移 = 整类改判）
+      expect(src).not.toContain('poolNames:');
+      // ⛔ 也不许退回近 20 日并集池
       expect(src).not.toContain('ensureAuctionPoolLoaded');
     }
     const vue = readFileSync(new URL('../../composables/useTopicVolRatioBoard.js', import.meta.url), 'utf8');
-    // 买点 = 卖点 = 同一份结论（⛔ 不许再有第二个真相）
+    // ① 三份 20 日榜（前五 / 前八 / 前十）必须走同一把尺子 `_rank20Of`
+    expect(vue).toContain('const _rank20Of = function(topN) {');
+    expect(vue).toContain('const _r20Top = _aucReady ? _rank20Of(5)');
+    expect(vue).toContain('const _r20Wide = _aucReady ? _rank20Of(8)');
+    expect(vue).toContain('const _r20Top10 = _aucReady ? _rank20Of(10)');
+    // ⛔ 不许再把「全市场主板榜」（79/99 只）直接当屏幕名次 —— 12-11 峨眉山Ａ 屏幕 9、那份算 10
+    expect(vue).not.toContain('const _r20Top10 = _aucReady ? _aucBoard.top10');
+    expect(vue).not.toContain('const _r20Wide = _aucReady ? _aucBoard.wide');
+    // ② 屏幕行集 = 看板行 + 20/30 日补位，数值必须来自【同一份】竞价口径 Map
+    expect(vue).toContain('getTvrbAuctionPct20(d)');
+    expect(vue).toContain('boardRowSet.value.raw');
+    expect(vue).toContain('buildRange20DisplayTop({');
+    // ③ 计划层出口剔除保留（屏外票只剔票、不改名次）
     expect(vue).toContain('const displayPlanRaw = computed');
     expect(vue).toContain('const displayPlan = displayPlanRaw;');
     // 只锁 import 形态（⛔ 不锁裸词：历史注释里正当提到旧函数名，锁裸词会把说明判成违规）
     expect(vue).not.toMatch(/import\s*\{[^}]*buildTvrbBuyView/);
-    // ⛔ 计划入参里不许再出现行集 / 就绪门（那是整类事故的根）
-    expect(vue).not.toContain('boardRowNames: _boardRowNamesForGate');
-    expect(vue).not.toContain('boardRowsReady: _boardRowsReady');
   });
 
   // ══ ★★★ [OFF-BOARD-PICK-2 2026-12-13] 就绪门：行集没盖全 ⇒ 不砍票、不定稿、不入库 ══════════

@@ -96,16 +96,19 @@ describe('⑥ 静态锁：接线形态', () => {
   });
 
   for (const f of ['logic/topicvolratio/tvrb-auction-board.js', 'logic/topicvolratio/tvrb-auction-board30.js']) {
-    it(f + ' 真的 import 并调用候选池（当天看板行）', () => {
+    it(f + ' 名次不许被候选池收窄（⛔ 不 import / 不传 poolNames）', () => {
       const src = read(f);
-      // ★★★ [TVRB-POOL-SAME-DAY 2026-12-13 六修 用户口径] 池 = 【当天看板行】。
-      //   ⛔ 不许退回 `ensureAuctionPoolLoaded`（近 20 日并集）：那一版把「前几天上过屏、
-      //   今天不在屏上」的票放进池子 —— 4-10 长飞光纤 / 7-9 冰轮环境 就是被题材块选中后
-      //   显示在买点侧（存档实证 blocks[1].picks[0] / 尾盘买）。
-      expect(src).toMatch(/import\s*\{\s*ensureSameDayBoardPool\s*}\s*from\s*['"][^'"]*auction-pool\.js['"]/);
-      expect(src).toMatch(/ensureSameDayBoardPool\(d\)/);
+      // ★★★ [RANK-ALIGN-SCREEN 2026-12-14 用户口径 · 回滚池收窄]
+      //   🔴 12-13 的六修把「当天看板行（53 只）」当 poolNames 传进 buildTvrbAuctionBoard
+      //   ⇒ 这份榜变成【只在池内排名】⇒ 12-11 长虹美菱 12→7、西安饮食 14→9
+      //   ⇒ 第31条凭空多出「补涨题材·西安饮食」（用户：「我之前也没看过啊」）。
+      //   ✅ 现在：本函数只按【全市场 9:25 名单】排名，屏幕对齐由消费侧并集尺子做
+      //   （useTopicVolRatioBoard 的 `_rank20Of` → range20-display-top.js）。
+      expect(src).not.toMatch(/import\s*\{[^}]*ensureSameDayBoardPool/);
+      expect(src).not.toContain('poolNames:');
+      // 榜单必须是「只给两份数据、不给 opts」的形态（传了 opts 就等于又开了收窄的口子）
+      expect(src).toContain('(pair[0], pair[1])');
       expect(src).not.toContain('ensureAuctionPoolLoaded');
-      expect(src).toContain('poolNames:');
     });
   }
 });

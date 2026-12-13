@@ -404,7 +404,9 @@ describe('tvrb · [RULES-BUMP-ALL] 规则升级后历史日也重算', () => {
     // 🔴 [NEW-CYCLE-TOTAL-COUNT 2026-12-12] 第40~43条计数口径改为看板「合计 N 行」（12-07 77→93）⇒ 87 → 88
     // ★★ [PICK-GATE 2026-12-13] 补涨(6~10名) / 挑新龙(前八) 只认【当天在看板行内】的票（6-12 沃格光电）⇒ 88 → 89
     // ★★★ [OFF-BOARD-PICK 2026-12-13 四修] 买点出口过滤（6-12 沃格光电）⇒ 89 → 90
-    expect(TVRB_RULES_VERSION).toBe(94);
+    // ★★★ [RANK-ALIGN-SCREEN 2026-12-14 用户口径] 20日涨幅【名次】回滚池收窄，改成屏幕并集
+    //   （看板行 ∪ 20日补位 ∪ 30日补位）⇒ 12-11 第31条不再凭空多出「补涨题材·西安饮食」⇒ 94 → 95
+    expect(TVRB_RULES_VERSION).toBe(95);
   });
 
   // ★★ [ABN-MAINBOARD-GUARD 2026-11-14] 第三十四条「全场十日涨幅最高票」只认主板。
@@ -578,7 +580,9 @@ describe('tvrb · [RULES-BUMP-ALL] 规则升级后历史日也重算', () => {
     // 🔴 [NEW-CYCLE-TOTAL-COUNT 2026-12-12] 第40~43条计数口径改为看板「合计 N 行」（12-07 77→93）⇒ 87 → 88
     // ★★ [PICK-GATE 2026-12-13] 补涨(6~10名) / 挑新龙(前八) 只认【当天在看板行内】的票（6-12 沃格光电）⇒ 88 → 89
     // ★★★ [OFF-BOARD-PICK 2026-12-13 四修] 买点出口过滤（6-12 沃格光电）⇒ 89 → 90
-    expect(TVRB_RULES_VERSION).toBe(94);
+    // ★★★ [RANK-ALIGN-SCREEN 2026-12-14 用户口径] 20日涨幅【名次】回滚池收窄，改成屏幕并集
+    //   （看板行 ∪ 20日补位 ∪ 30日补位）⇒ 12-11 第31条不再凭空多出「补涨题材·西安饮食」⇒ 94 → 95
+    expect(TVRB_RULES_VERSION).toBe(95);
     expect(_swCacheNo(readFileSync('public/sw.js', 'utf8'))).toBeGreaterThanOrEqual(67);
   });
 

@@ -20,14 +20,14 @@
 //   ① 数值：`readAuctionLegRange20Pct(date)` —— 项目唯一实现，把结果表 `leg='close'` 的行
 //      用 `market_metrics.auc_pct_chg / change_pct` 反解回 9:25 竞价腿（§6 同一把尺子）；
 //      `leg='auc'` 的行原值即竞价口径，不再反解。
-//   ② 候选池：**★★ [TVRB-POOL-FROM-BOARD 2026-12-13] 改为「早盘竞价看板候选池」**——
-//      近 20 交易日 `auction_watchlist` 名单并集（`auction-pool.js`，与 20日补位 / 合计行数同源），
-//      再与「当日 9:25 名单里有竞价涨幅的票」取交集。
-//      ⛔ 不再用「`market_metrics(scope='auction')` 里全部有 auc_pct_chg 的行 = 全市场」
-//      （3-25 全市场 750 行 vs 看板 31 行 ⇒ 24.2 倍，名次完全不同，与用户屏幕对不上）。
-//      用户原话：「不是从全市场里面选，是从当天的早盘竞价看板里面的列表里面选。」
-//      实测：该口径下 210 只真出票 / 138 天 **0 只被砍、结论零变化**。
-//      池不完整 ⇒ 本次不收窄（回落旧口径 + §10 留痕），⛔ 绝不拿残缺池砍票。
+//   ② 白名单：当日 `market_metrics(scope='auction')` 里【有竞价涨幅】的票（= 9:25 名单）
+//      ⇒ 16:30 收盘覆盖时塞进来的补位票恒不进榜。
+//      ★★★ [RANK-ALIGN-SCREEN 2026-12-14 纠正] **本榜只做「9:25 名单白名单」，⛔ 不做候选池收窄。**
+//      🔴 12-13 曾把「当天看板行（53 只）」当 `poolNames` 传进来 ⇒ 名次变成「池内排名」⇒
+//         12-11 长虹美菱 12→7、西安饮食 14→9 ⇒ 第31条凭空多出「补涨题材·西安饮食」。
+//      ⇒ 名次永远按【全市场 9:25 名单】算；与用户屏幕对齐由消费侧那条并集尺子负责
+//        （`useTopicVolRatioBoard` 的 `_rank20Of` → `range20-display-top.js`：
+//          看板行 ∪ 20日补位 ∪ 30日补位）。⛔ 两者别再互相顶替。
 //   ③ 门槛：与发布侧同一个 `RANGE20_LEADER_MIN_LEGS`、同一个 `isMainBoardOnly`（§6）。
 //   ④ 三个榜单形状与 `getRange20Leaders*` 逐字一致 ⇒ 规则层 / 采集层一行都不用改（§11）。
 //
@@ -52,8 +52,8 @@ import { readAuctionLegRange20Pct } from '../auction/range20-auction-leg.js';
 import { readMarketMetricsForDate } from '../../data/market-metrics.js';
 import { getStockCode } from '../../data/stock-code-map.js';
 import { buildAuctionLegBoard } from '../auction/auction-leg-board.js';
-// ★★ [TVRB-POOL-FROM-BOARD 2026-12-13] 候选池唯一实现（近 20 交易日 auction_watchlist 名单并集）
-import { ensureSameDayBoardPool } from '../auction/auction-pool.js';
+// ⛔ [TVRB-RANK-ALIGN 2026-12-14] 这里【不许】再引 auction-pool 的候选池：名次必须与看板同源，
+//   把看板行当候选池会让名次变成「池内排名」（见下方 ensureTvrbAuctionBoard 的事故注释）。
 
 /** 模块级状态（§7：不进 Pinia；与 range20-leaders / auction-leg-ranges 同款 ref-driven 范式） */
 const _state = ref({
@@ -63,25 +63,17 @@ const _state = ref({
   //   只为了给决策层建「全日竞价涨幅 Map」（抱团票可能不在当日正式列表里，行内 auc 读不到）；
   //   ⛔ 不再多请求一次（与 buildAuctionLegBoard 用的是同一份 pair[1]）。
   metrics: null,
+  // ★★★ [RANK-ALIGN-SCREEN 2026-12-14] 当日【全市场】竞价口径 20 日涨幅 Map（原样留着）。
+  //   为什么要交出来：屏幕上的名次是「看板行 ∪ 20日/30日补位」这个并集里排的，而那个并集里
+  //   除看板行之外的补位票也必须带【同一份竞价口径数值】才能进排名（§6 同一把尺子）。
+  //   ⛔ 不在这里排名次（排名只允许 `range20-display-top.js` 一处实现）。
+  pct20: null,
   version: 0
 });
 /** 单飞：date -> Promise（同一天并发只算一遍） */
 const _inflight = new Map();
 /** 最近一次被请求的日期（切日期竞态护栏：只发布「最新那次请求」的结果） */
 let _latestDate = '';
-/** ★ [TVRB-POOL-FROM-BOARD] date -> 候选池规模（诊断：说明区 / 日志用；不含成员，避免重复持有大 Set） */
-const _poolSizeByDate = new Map();
-
-/**
- * 同步读某日上榜时用的【看板候选池规模】（-1 = 本次未收窄）。
- *
- * @param {string} date YYYY-MM-DD
- * @returns {number}
- */
-export function getTvrbPoolSize(date) {
-  const d = String(date || '').trim();
-  return _poolSizeByDate.has(d) ? _poolSizeByDate.get(d) : -1;
-}
 
 /**
  * 【纯函数】把「竞价口径 20 日涨幅 Map + 当日 9:25 竞价指标行」组装成三份榜单。
@@ -121,6 +113,24 @@ export function getTvrbAuctionBoard(date) {
   return s.board;
 }
 
+/**
+ * ★★★ [RANK-ALIGN-SCREEN 2026-12-14 用户口径] 同步读某日【全市场】9:25 竞价口径 20 日涨幅 Map
+ * （`Map<股票名, {pct, days}>`；null = 还没拉到 / 判不出，§10）。
+ *
+ * 用途：屏幕名次 = 「看板行 ∪ 20日补位 ∪ 30日补位」这个并集里排的，并集里的补位票也要用
+ * **同一份**竞价口径数值才能进排名（§6 同一把尺子）。
+ * ⚠️ 这里只交数值，⛔ 不在本模块排名次 —— 名次唯一实现是 `logic/auction/range20-display-top.js`。
+ *
+ * @param {string} date YYYY-MM-DD
+ * @returns {Map<string,{pct:number,days:number}>|null}
+ */
+export function getTvrbAuctionPct20(date) {
+  const d = String(date || '').trim();
+  const s = _state.value;
+  if (!d || s.date !== d) return null;
+  return s.pct20 || null;
+}
+
 /** 「这一天到底试过没有」——成功或失败都算（供定稿门控区分「还在算」与「算不出来」，§10） */
 export function hasTvrbAuctionBoardVerdict(date) {
   const d = String(date || '').trim();
@@ -151,23 +161,25 @@ export function ensureTvrbAuctionBoard(date) {
   const fly = _inflight.get(d);
   if (fly) return fly;
 
-  // ★★★ [TVRB-POOL-SAME-DAY 2026-12-13 六修 用户口径] 候选池 = 【当天看板行】。
-  //   ⚠️ 必须走 async 版：它先补拉**当天名单**再取行集 —— 少这一步，历史日的名单不在内存，
-  //     行集判不出 ⇒ 不收窄 ⇒ 回落全市场名次 ⇒ 4-10 长飞光纤照样进榜（本轮已经踩过一次）。
+  // ★★★ [TVRB-RANK-ALIGN 2026-12-14 用户口径 · 回滚池收窄] 20 日涨幅【名次】不许被候选池收窄。
+  //
+  //   🔴 事故（2026-12-13 v219/v220 我自己造成的）：为了让买点侧不出现屏外票，把
+  //   `poolNames`（当天看板行）传给了 `buildTvrbAuctionBoard` ⇒ 这份「20 日涨幅榜」变成
+  //   **只在当天那几十行里排名** ⇒ 名次整体前移 ⇒ 所有按名次取票的规则全部改判：
+  //     · 第31条补涨（6~10 名）：12-11 长虹美菱窜到第 7、西安饮食窜到第 9，凑够 2 只 ⇒ 凭空多出
+  //       「补涨题材 · 西安饮食」（用户原话：「我之前也没看过啊」）；
+  //     · 同一条命门还挂在第29 / 35 / 28 / 四·b 上（都吃这份名次）。
+  //   ⇒ 用户口径：「我以我看到的早盘竞价看板为准」——名次必须是【全市场主板口径】，
+  //     与看板上那一列同源。**屏外票改用计划出口剔除**（只剔票、不改名次，见 tvrb-plan.js）。
+  //   ⛔ 永不再把 `poolNames` 传进本函数。
   const p = Promise.all([
     readAuctionLegRange20Pct(d).catch(function() { return null; }),
-    readMarketMetricsForDate(d, 'auction').catch(function() { return null; }),
-    ensureSameDayBoardPool(d).catch(function() { return null; })
-  ]).then(function(triple) {
-    // §10：当天看板行判不出 ⇒ 本次不收窄（回落旧口径 + 留痕），⛔ 不拿空池砍票
-    const pool = (triple[2] && triple[2].complete) ? triple[2] : null;
-    const opts = pool ? { poolNames: pool.names } : null;
-    const board = opts ? buildTvrbAuctionBoard(triple[0], triple[1], opts)
-                       : buildTvrbAuctionBoard(triple[0], triple[1]);
-    _poolSizeByDate.set(d, pool ? pool.names.size : -1);
+    readMarketMetricsForDate(d, 'auction').catch(function() { return null; })
+  ]).then(function(pair) {
+    const board = buildTvrbAuctionBoard(pair[0], pair[1]);
     // ⚠️ 切日期竞态：只发布「最新那次请求」的结果（§26 / §10）
     if (_latestDate === d) {
-      _state.value = { date: d, board: board, metrics: Array.isArray(triple[1]) ? triple[1] : null, version: _state.value.version + 1 };
+      _state.value = { date: d, board: board, metrics: Array.isArray(pair[1]) ? pair[1] : null, pct20: pair[0] || null, version: _state.value.version + 1 };
     }
     return board;
   }).finally(function() {
@@ -179,7 +191,7 @@ export function ensureTvrbAuctionBoard(date) {
 
 /** 仅供测试：清空会话缓存（⛔ 正常业务流程无需调用） */
 export function clearTvrbAuctionBoardCache() {
-  _state.value = { date: '', board: null, metrics: null, version: 0 };
+  _state.value = { date: '', board: null, metrics: null, pct20: null, version: 0 };
   _inflight.clear();
   _latestDate = '';
 }
