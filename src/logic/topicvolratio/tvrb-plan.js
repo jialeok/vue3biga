@@ -3374,6 +3374,19 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
   //   否则「数据缺失日」新槽位会把票漏出去。`buy-data-gate.test.js` 有锁。
   if (o.dataGateBlocked) _clearBuySideForDataGate(out);
 
+  // ★★ [OFF-BOARD-PICK 2026-12-13 四修 用户口径 · 【唯一出口】] 买点侧只认【当天在看板行内】的票。
+  //
+  // 🔴 位置不能挪：必须排在【所有买点通道都算完】之后（含常规题材选股、补涨、抱团、新龙、候补…），
+  //   又必须排在【数据闸门清空】之后（数据缺失日已经清空，没什么可过滤的）。
+  //   排在 `annotateAuctionYizi` / `finalizeNextDayBuy` 之前 ⇒ 被剔的票不会拿到一字徽标、
+  //   也不会被算进「次日承接」（否则明天会把一只今天根本不在屏上的票接过来）。
+  //
+  // 🔴 为什么放在出口而不是各通道（前两次的教训，写在 `_applyOffBoardPickFilter` 的注释里）：
+  //   6-12 沃格光电是从【常规题材选股】进来的（buy.light，inMembers=false，半导体题材内第 4 名），
+  //   补涨 / 新龙当天压根没触发 ⇒ 按通道打补丁必然漏，因为通道会继续加。
+  //   §10：`o.boardRowNames` 判不出（旧调用方 / 单测不传 / 当天名单为空）⇒ 本函数不生效（⛔ 不砍票）。
+  if (o.boardRowNames) _applyOffBoardPickFilter(out, o.boardRowNames);
+
   // ★★ [TVRB-AUC-YIZI 2026-11-10 用户口径] 竞价一字涨停的票【照常选进】，但要统一标注
   //   「竞价一字涨停 · 等下杀买」（标签唯一来源 = auction-yizi-tag.js）。
   //   ★ [YIZI-NO-SHIFT 2026-11-20] 选股侧也已全通道统一：一字照选 + 占一档，⛔ 不再顺延下一龙位。
@@ -3738,6 +3751,111 @@ export function _applyDeviationSellOverlay(out, opts) {
   return n;
 }
 
+
+/**
+ * ★★ [OFF-BOARD-PICK 2026-12-13 四修 用户口径 · 【唯一出口】] 买点侧只认【当天在早盘竞价看板行内】的票。
+ *
+ * 用户原话（连续两轮，第二次带情绪）：
+ *   「6月12日沃格光电为什么在题材量比选股侧的买点上，它当天都不在早盘竞价看板的列表里」
+ *   「都改不到点上，6月12日沃格光电还显示在题材量比上，我是以我看到的为准」
+ *
+ * 🔴 前两次修错在哪（这是本次写在代码里的教训，⛔ 别再犯）：
+ *   一修改「候选池」、二修改「补涨 / 挑新龙两条通道的取票」，都以为沃格只可能从补涨进来。
+ *   但 6-12 的真实存档：`catchUp=null`、`newDragon=null`、`ebb=null` —— 那两条通道当天【根本没触发】。
+ *   它其实是从【常规题材选股】进来的：`buy.light = [沃格光电]`，行上 `inMembers=false`、
+ *   `rank20=4`（= 半导体【题材内】第 4 名），来源是「同题材 20日涨幅候选」那条通道 ——
+ *   那条通道【故意】把当天不在名单的票也当候选（11-30 修的是「有数据别写成缺数据」，不是「能买」）。
+ *   ⇒ 教训：**按通道打补丁必然漏**，因为通道会继续加。判据必须收口在【买点出口】这一处。
+ *
+ * 判据：`boardRowNames`（当天看板行集合）= `computeAuctionBoardTotal(d).rows` 的名字集，
+ *   与看板顶部「合计 N 行」同一个函数（§6）。在里面的留下，不在的【整只剔出买点侧】。
+ *   §10：`boardRowNames` 判不出（null / 不是 Set）⇒ 本函数什么都不做（⛔ 绝不因「没取到」砍票）。
+ *
+ * 剔的后果（都要一并处理，⛔ 不留自相矛盾的状态）：
+ *   ① 块内买点被剔空 ⇒ 整个块摘掉（否则屏幕上会剩一个空壳题材块）；
+ *   ② `heavy / light / candidates` 槽位重建（否则四个装饰器会遍历到幽灵块，§6 `_dropSecondBlockSlot` 同一套路）；
+ *   ③ 说明区如实写「哪几只因为当天不在看板被排除」（⛔ 不静默删票，§10）。
+ *
+ * ⚠️ 维护提醒：以后新增买点槽位，只要它最终进 `out.buy`（四个装饰器会遍历到），就自动被本函数覆盖——
+ *   这正是把判据放在出口而不是放在各通道的理由。
+ *
+ * @param {object} out buildTopicVolRatioPlan 正在组装的计划对象（原地改写）
+ * @param {Set<string>|null} boardRowNames 当天看板行名字集（null = 判不出 ⇒ 不生效）
+ * @returns {string[]} 被排除的股票名（升序去重；空数组 = 什么都没剔）
+ */
+export function _applyOffBoardPickFilter(out, boardRowNames) {
+  if (!out || !boardRowNames || typeof boardRowNames.has !== 'function') return [];
+  const seen = new Set();      // 块对象去重（out.blocks[0] 与 out.buy.heavy 是同一对象的两个引用）
+  const dropped = new Set();   // 被剔掉的股票名
+  const emptied = new Set();   // 被剔空的块（要整块摘掉，⛔ 不给屏幕留空壳题材块）
+
+  /** 过滤一个块的 picks（同一个块只处理一次） */
+  const visit = function(blk) {
+    if (!blk || seen.has(blk) || !Array.isArray(blk.picks)) return;
+    seen.add(blk);
+    if (blk.picks.length === 0) return;
+    const kept = [];
+    blk.picks.forEach(function(p) {
+      const n = String((p && p.name) || '').trim();
+      if (!n) return;                                   // 无名行：不可能是合法买点，丢弃
+      if (boardRowNames.has(n)) { kept.push(p); return; }
+      dropped.add(n);
+    });
+    if (kept.length === blk.picks.length) return;        // 一只没剔 ⇒ 块原样不动
+    blk.picks = kept;
+    // 块上「几只 / 几行」的派生数字跟着改，⛔ 不留「写 2 只、实际 1 行」
+    if (typeof blk.pickCount === 'number') blk.pickCount = kept.length;
+    if (kept.length === 0) emptied.add(blk);
+  };
+
+  const keepNotEmptied = function(b) { return !emptied.has(b); };
+
+  // ① 三个方案外壳里的同一批常规块（smallTopic / bigTopic / noYizi）
+  [out.buy && out.buy.smallTopic, out.buy && out.buy.bigTopic, out.buy && out.buy.noYizi]
+    .forEach(function(sh) {
+      if (!sh || !Array.isArray(sh.blocks)) return;
+      sh.blocks.forEach(visit);
+      sh.blocks = sh.blocks.filter(keepNotEmptied);
+      sh.blockCount = sh.blocks.length;
+    });
+  // ② 常规题材块主清单
+  (out.blocks || []).forEach(visit);
+  out.blocks = (out.blocks || []).filter(keepNotEmptied);
+  // ③ 买点对象里的独立槽位（不是 .blocks 子集的那几个）
+  ['ebbSecond', 'newDragon', 'nextDayCarry', 'range10Backup', 'weakHuddle',
+    'catchUp', 'top30Huddle', 'newCycleBuy', 'newDragonLife'].forEach(function(k) {
+    const c = (out.buy && out.buy[k]) ? out.buy[k] : out[k];
+    if (!c) return;
+    visit(c);
+    if (!emptied.has(c)) return;
+    if (out[k] === c) out[k] = null;
+    if (out.buy && out.buy[k] === c) out.buy[k] = null;
+  });
+  // ④ 重建槽位（⛔ 否则四个装饰器会遍历到幽灵块，与 `_dropSecondBlockSlot` 同一套路）
+  _rebuildBlockSlots(out);
+
+  if (dropped.size === 0) return [];
+  const names = Array.from(dropped).sort();
+  out.notes.push('⛔【看板外排除】' + names.map(function(n) { return '【' + n + '】'; }).join('、') +
+    ' 当天【不在早盘竞价看板行内】（正式名单 / 观察组 / 龙头组 / 20日补 / 30日补 都没有它）' +
+    '⇒ 按用户口径「题材量比是从当天的早盘竞价看板里面的列表里面选」，' +
+    '这 ' + names.length + ' 只【整只剔出买点侧】，不计入「选出 N 只」。' +
+    '📌 问「为什么没选它」看这一行就够了：它在全市场竞价池里有数据，但今天不在你的屏幕上。');
+  return names;
+}
+
+/** 重建 heavy / light / candidates 三个槽位（§6：`_dropSecondBlockSlot` 与出口过滤共用） */
+export function _rebuildBlockSlots(out) {
+  if (!out || !out.buy) return;
+  out.buy.heavy = null;
+  out.buy.light = null;
+  out.buy.candidates = [];
+  (out.blocks || []).forEach(function(b, i) {
+    if (i === 0) out.buy.heavy = b;
+    else if (i === 1) out.buy.light = b;
+    else out.buy.candidates.push(b);
+  });
+}
 
 /**
  * ★★ [TVRB-DATA-GATE 2026-11-04 用户口径 · 第七轮] 数据缺失 ⇒ 把【买点侧的一切票】清空。

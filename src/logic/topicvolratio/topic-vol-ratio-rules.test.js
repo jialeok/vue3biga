@@ -77,6 +77,8 @@ import {
   EBB_DIVERGE_MIN_STREAK,
   buildEbbDayRecord,
   buildTopicVolRatioPlan,
+  // ★★★ [OFF-BOARD-PICK 2026-12-13 四修 用户口径] 买点出口的「看板外」过滤器（唯一出口）
+  _applyOffBoardPickFilter,
   buildTvrbRulesLines,
   secondEbbTopicOfPrevDay,
   // ★ [SWITCH 2026-10-22] 第二十八条【新龙 / 新题材切换日】
@@ -6357,5 +6359,89 @@ describe('tvrb · buildLeaderEventTimeline 事件轴（§6 纯函数）', functi
   it('★ 没有切换日 / 没有老龙一 ⇒ 空串（这一天不写事件轴，§11）', function() {
     expect(buildLeaderEventTimeline(null, HIST, null, '2026-11-18')).toBe('');
     expect(buildLeaderEventTimeline({ oldTopic: '羊字辈' }, HIST, null, '2026-11-18')).toBe('');
+  });
+});
+
+// ══ ★★★ [OFF-BOARD-PICK 2026-12-13 四修 用户口径 · 【唯一出口】] ══════════════════════════════════
+// 用户原话（第三轮，带情绪）：
+//   「都改不到点上，6月12日沃格光电还显示在题材量比上，我是以我看到的为准，你都没验证我的口径」
+//
+// 🔴 前两次为什么白改（这条留档，⛔ 别再按通道打补丁）：
+//   一修改候选池、二修改「补涨(6~10名) / 挑新龙(前八)」两条通道的取票。
+//   但 6-12 的真实存档：`catchUp=null`、`newDragon=null`、`ebb=null` —— 那两条当天根本没触发。
+//   沃格光电是从【常规题材选股】进来的：`buy.light=[沃格光电]`，行上 `inMembers=false`、
+//   `rank20=4`（半导体【题材内】第 4），来源 = 「同题材 20日涨幅候选」（那条通道故意包含名单外的票）。
+//   ⇒ 结论：通道会继续加，判据必须收口在【买点出口】一处。
+describe('tvrb · [OFF-BOARD-PICK 2026-12-13 四修] 买点出口只认当天看板行内的票', function() {
+  const mkBlock = (topic, names) => {
+    const picks = names.map((n) => ({ name: n, buyActionTag: '竞价买' }));
+    return { block: { topic: topic }, topic: topic, picks: picks, pickCount: picks.length };
+  };
+  const mkOut = (blocks) => ({
+    blocks: blocks,
+    buy: {
+      heavy: blocks[0] || null, light: blocks[1] || null, candidates: blocks.slice(2),
+      smallTopic: null, bigTopic: null, noYizi: null
+    },
+    notes: []
+  });
+  // 6-12 真实看板行（正式名单里确实有 XD红星发 / XD火炬电 / 泰坦股份；沃格光电当天【不在任何看板行】）
+  const BOARD = new Set(['XD红星发', 'XD火炬电', '泰坦股份']);
+
+  it('★ 6-12 现场复现：常规块里那只【不在看板】的票被整只剔出买点侧', function() {
+    const out = mkOut([mkBlock('半导体', ['沃格光电'])]);
+    const dropped = _applyOffBoardPickFilter(out, BOARD);
+    expect(dropped).toEqual(['沃格光电']);
+    expect(out.blocks).toHaveLength(0);        // 块里只有它 ⇒ 整块摘掉（屏幕不留空壳题材块）
+    expect(out.buy.heavy).toBe(null);
+    expect(out.buy.light).toBe(null);
+    // §10 不静默：说明区必须写清「为什么这一只没了」
+    expect(out.notes.join('\n')).toContain('看板外排除');
+    expect(out.notes.join('\n')).toContain('沃格光电');
+  });
+
+  it('★ 块里还有看板内的票 ⇒ 保留那一只、块不摘、块上的只数跟着改', function() {
+    const out = mkOut([mkBlock('半导体', ['XD火炬电', '沃格光电'])]);
+    _applyOffBoardPickFilter(out, BOARD);
+    expect(out.blocks).toHaveLength(1);
+    expect(out.blocks[0].picks.map((p) => p.name)).toEqual(['XD火炬电']);
+    expect(out.blocks[0].pickCount).toBe(1);   // ⛔ 不留「写 2 只、实际 1 行」
+  });
+
+  it('★ 槽位重建：摘掉第 1 块后 heavy 不能还挂着幽灵块（四个装饰器会遍历到它）', function() {
+    const b1 = mkBlock('半导体', ['沃格光电']);
+    const b2 = mkBlock('化工', ['XD红星发']);
+    const out = mkOut([b1, b2]);
+    _applyOffBoardPickFilter(out, BOARD);
+    expect(out.blocks.map((b) => b.topic)).toEqual(['化工']);
+    expect(out.buy.heavy).toBe(out.blocks[0]);
+    expect(out.buy.light).toBe(null);
+  });
+
+  it('★ 独立的买点槽位（补涨 / 抱团 / 新龙…）同一把尺子：剔空了就把槽位清掉', function() {
+    const out = mkOut([]);
+    out.catchUp = { block: { topic: '补涨题材' }, picks: [{ name: '沃格光电' }] };
+    out.buy.catchUp = out.catchUp;
+    _applyOffBoardPickFilter(out, BOARD);
+    expect(out.catchUp).toBe(null);
+    expect(out.buy.catchUp).toBe(null);
+  });
+
+  it('★ §10：boardRowNames 判不出（null / 不是 Set）⇒ 一只都不动（⛔ 绝不因「没取到」砍票）', function() {
+    const out = mkOut([mkBlock('半导体', ['沃格光电'])]);
+    expect(_applyOffBoardPickFilter(out, null)).toEqual([]);
+    expect(out.blocks).toHaveLength(1);
+    expect(out.blocks[0].picks).toHaveLength(1);
+    expect(_applyOffBoardPickFilter(out, [])).toEqual([]);   // 空数组不是 Set ⇒ 同样不生效
+    expect(out.blocks[0].picks).toHaveLength(1);
+    expect(out.notes.join('\n')).not.toContain('看板外排除');
+  });
+
+  it('★ 静态锁：判据必须在【买点出口】上，且组合式必须把当天看板行传进来', function() {
+    const plan = readFileSync(new URL('./tvrb-plan.js', import.meta.url), 'utf8');
+    // 调用点：紧跟数据闸门之后（那时所有买点通道都算完了）
+    expect(plan).toContain('if (o.boardRowNames) _applyOffBoardPickFilter(out, o.boardRowNames);');
+    const vue = readFileSync(new URL('../../composables/useTopicVolRatioBoard.js', import.meta.url), 'utf8');
+    expect(vue).toContain('boardRowNames: _boardRowNames,');
   });
 });

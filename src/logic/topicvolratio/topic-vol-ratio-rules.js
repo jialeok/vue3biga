@@ -154,6 +154,9 @@ export {
   detectSwitchDay, pickNewDragon, buildTopicVolRatioPlan,
   // ★★ [ABNORMAL-10D 2026-11-13] 第三十四条的【收口】（判定 + 灰化 + 清特殊通道），导出供单测与排障
   _applyAbnormalSweep,
+  // ★★★ [OFF-BOARD-PICK 2026-12-13 四修 用户口径] 买点出口的「看板外」过滤器（唯一出口）
+  //   ⛔ 不要在各条通道里各打一个补丁（前两次就是这么漏的）；判据只在这一处。
+  _applyOffBoardPickFilter, _rebuildBlockSlots,
 } from './tvrb-plan.js';
 
 // ★★ [NEW-DRAGON-FAMILY 2026-11-12] 新题材（字号/字辈）判定 —— 纯函数，独立成模块（§15）

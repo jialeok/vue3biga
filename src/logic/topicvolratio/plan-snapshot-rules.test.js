@@ -1,4 +1,4 @@
-﻿/**
+/**
  * [REVISABLE 2026-11-11] 选股结论存档「可修订」语义的契约单测。
  *
  * 用户原话：「既然历史日期能计算出来，能计算出来就要存起来啊……
@@ -403,7 +403,8 @@ describe('tvrb · [RULES-BUMP-ALL] 规则升级后历史日也重算', () => {
     // ★★ [SINGLE-LD-TOPIC 2026-12-12] 第47条：题材龙一因46灰 ⇒ 同题材连带灰 ⇒ 86 → 87
     // 🔴 [NEW-CYCLE-TOTAL-COUNT 2026-12-12] 第40~43条计数口径改为看板「合计 N 行」（12-07 77→93）⇒ 87 → 88
     // ★★ [PICK-GATE 2026-12-13] 补涨(6~10名) / 挑新龙(前八) 只认【当天在看板行内】的票（6-12 沃格光电）⇒ 88 → 89
-    expect(TVRB_RULES_VERSION).toBe(89);
+    // ★★★ [OFF-BOARD-PICK 2026-12-13 四修] 买点出口过滤（6-12 沃格光电）⇒ 89 → 90
+    expect(TVRB_RULES_VERSION).toBe(90);
   });
 
   // ★★ [ABN-MAINBOARD-GUARD 2026-11-14] 第三十四条「全场十日涨幅最高票」只认主板。
@@ -576,7 +577,8 @@ describe('tvrb · [RULES-BUMP-ALL] 规则升级后历史日也重算', () => {
     // ★★ [SINGLE-LD-TOPIC 2026-12-12] 第47条：题材龙一因46灰 ⇒ 同题材连带灰 ⇒ 86 → 87
     // 🔴 [NEW-CYCLE-TOTAL-COUNT 2026-12-12] 第40~43条计数口径改为看板「合计 N 行」（12-07 77→93）⇒ 87 → 88
     // ★★ [PICK-GATE 2026-12-13] 补涨(6~10名) / 挑新龙(前八) 只认【当天在看板行内】的票（6-12 沃格光电）⇒ 88 → 89
-    expect(TVRB_RULES_VERSION).toBe(89);
+    // ★★★ [OFF-BOARD-PICK 2026-12-13 四修] 买点出口过滤（6-12 沃格光电）⇒ 89 → 90
+    expect(TVRB_RULES_VERSION).toBe(90);
     expect(_swCacheNo(readFileSync('public/sw.js', 'utf8'))).toBeGreaterThanOrEqual(67);
   });
 

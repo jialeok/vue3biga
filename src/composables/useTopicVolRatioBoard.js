@@ -2868,6 +2868,13 @@ export function useTopicVolRatioBoard() {
         date: d,
         // ★★ [TVRB-DATA-GATE] 数据缺失 ⇒ 规则层直接清空买点侧（见 _clearBuySideForDataGate）
         dataGateBlocked: _dataGate.blocked,
+        // ★★ [OFF-BOARD-PICK 2026-12-13 四修 用户口径 · 【唯一出口】] 当天看板行名字集 ——
+        //   买点侧【所有通道】的最终出口都按它过一遍：不在里面的票整只剔出买点侧。
+        //   🔴 前两次只改「补涨 / 挑新龙」，而 6-12 沃格光电其实是从【常规题材选股】进来的
+        //      （同名同日存档：catchUp=null、newDragon=null，但 buy.light=[沃格光电]）
+        //      ⇒ 判据必须收口在出口（`_applyOffBoardPickFilter`），⛔ 不再按通道打补丁。
+        //   §10：null（判不出）⇒ 规则层不生效，⛔ 绝不因「没取到」砍票。
+        boardRowNames: _boardRowNames,
         // ★★ [NEXT-DAY-BUY-4 2026-11-28 用户报障「加载比之前慢很多」] ⛔ 这里【不再】把上一日的
         //   nextDayBuy 注入规则层。原因（性能红线 §17 / §26）：
         //   它是【异步】读档结果，一旦成为 plan 的依赖 ⇒ 每次切换日期都会「先算一遍（无承接）
