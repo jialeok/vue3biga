@@ -50,12 +50,15 @@ function _numBrd(v) {
  * @param {Map<string,{pct:number,days:number}>|null} pctMap 9:25 竞价口径 20 日涨幅（全市场）
  * @param {Array<{stock:string,code?:string,auc_pct_chg?:string|number}>|null} metricRows
  *        当日 `market_metrics(scope='auction')` 的行 —— 同时充当【候选池白名单】与【代码来源】
- * @param {{minDays?:number, codeOf?:(name:string)=>string}} [opts]
+ * @param {{minDays?:number, codeOf?:(name:string)=>string, poolNames?:Set<string>|null}} [opts]
  *        `codeOf` = 行内没带代码时的兜底代码源（浏览器传 getStockCode；Worker 传自己的 codeMap）。
  *        ⛔ 不传 ⇒ 只认行内 code（拿不到代码的票不计入榜 —— 宁可少一只，也不猜板块，§10）
+ *        `poolNames` = ★★ [TVRB-POOL-FROM-BOARD 2026-12-13] 【看板候选池】。
+ *        ⛔ 传入后与 9:25 名单取【交集】：不在看板上的票一律不进榜（用户口径「不是从全市场里面选」）。
+ *        不传 / 传 null ⇒ 保持旧行为（Worker 侧与历史调用方不受影响）。
  * @returns {{ready:boolean, reason:string, top5:Array, wide:Array, top10:Array,
  *            rank:Array, rankMap:Map, rowCount:number, listed:number, covered:number,
- *            excludedNoAuc:number, excludedNoCode:number}}
+ *            excludedNoAuc:number, excludedNoCode:number, poolSize:number, poolFilteredOut:number}}
  *          ready=false ⇒ 三个榜单一律 []，调用方必须回落且如实标注（§10）。
  */
 export function buildAuctionLegBoard(pctMap, metricRows, opts) {
@@ -64,7 +67,8 @@ export function buildAuctionLegBoard(pctMap, metricRows, opts) {
       ready: false, reason: reason,
       top5: [], wide: [], top10: [], rank: [], rankMap: new Map(),
       rowCount: 0, listed: 0, covered: 0,
-      excludedNoAuc: 0, excludedNoCode: 0
+      excludedNoAuc: 0, excludedNoCode: 0,
+      poolSize: -1, poolFilteredOut: 0
     };
   };
   // §10：读失败 / 表不可用 ⇒ 判不出（⛔ 不返回空数组冒充「今天没有龙头」）
@@ -75,6 +79,8 @@ export function buildAuctionLegBoard(pctMap, metricRows, opts) {
   const minDays = isFinite(Number(o.minDays)) && Number(o.minDays) > 0
     ? Number(o.minDays) : RANGE20_LEADER_MIN_LEGS;
   const codeOf = typeof o.codeOf === 'function' ? o.codeOf : null;
+  // ★ [TVRB-POOL-FROM-BOARD 2026-12-13] 看板候选池（null = 调用方未提供 ⇒ 旧的「全市场」行为）
+  const poolNames = (o.poolNames && typeof o.poolNames.has === 'function') ? o.poolNames : null;
 
   // ① 9:25 名单白名单（有竞价涨幅才算「当天在列表里」）
   const listedSet = new Set();
@@ -90,6 +96,25 @@ export function buildAuctionLegBoard(pctMap, metricRows, opts) {
     if (c && !codeByName.has(name)) codeByName.set(name, c);
   });
   if (listedSet.size === 0) return empty('empty-auction-list');
+
+  // ①-b ★ [TVRB-POOL-FROM-BOARD 2026-12-13] 与【看板候选池】取交集。
+  //   §6：池本身由 `logic/auction/auction-pool.js#buildAuctionPoolNames` 唯一实现
+  //       （= 近 20 交易日 `auction_watchlist` 名单并集，与 20日补位 / computeAuctionBoardTotal 同源）；
+  //       这里只做「白名单 ∩ 池」，⛔ 不在此处另建一套池。
+  //   §10：池传进来了却是空集 ⇒ 说明上游判「池未就绪」判错了，⛔ 不能拿空集把整个榜清空，
+  //       而是如实标 `pool-empty` 让调用方回落（宁可退回旧口径，也不让票凭空消失）。
+  const poolFilteredOut = { n: 0 };
+  if (poolNames) {
+    if (poolNames.size === 0) return empty('pool-empty');
+    const narrowed = new Set();
+    listedSet.forEach(function (name) {
+      if (poolNames.has(name)) narrowed.add(name);
+      else poolFilteredOut.n++;
+    });
+    if (narrowed.size === 0) return empty('pool-filtered-empty');
+    listedSet.clear();
+    narrowed.forEach(function (n) { listedSet.add(n); });
+  }
 
   // ② 逐票过滤：名单内 ∧ 有数值 ∧ 腿数够 ∧ 只主板
   let covered = 0;
@@ -137,6 +162,9 @@ export function buildAuctionLegBoard(pctMap, metricRows, opts) {
     listed: listedSet.size,
     covered: covered,
     excludedNoAuc: excludedNoAuc,
-    excludedNoCode: excludedNoCode
+    excludedNoCode: excludedNoCode,
+    // ★ [TVRB-POOL-FROM-BOARD 2026-12-13] 诊断用：-1 = 本次未收窄（旧的「全市场」口径）
+    poolSize: poolNames ? poolNames.size : -1,
+    poolFilteredOut: poolFilteredOut.n
   };
 }

@@ -10,17 +10,19 @@
 //   ⇒ 30 日榜【照抄那条已被验证的路】：
 //     ① 数值：`readAuctionLegRange30Pct(date)` —— 项目唯一实现，把 `leg='close'` 的行
 //        用 `market_metrics.auc_pct_chg / change_pct` 反解回 9:25 竞价腿（§6 同一把尺子）；
-//     ② 候选池：固定为当日 9:25 名单（`market_metrics(scope='auction')` 里有 `auc_pct_chg` 的票）
-//        ⇒ 16:30 补位票恒不进榜；
+//     ② 候选池：★★ [TVRB-POOL-FROM-BOARD 2026-12-13] 与 20 日榜同一把尺子 ——
+//        **早盘竞价看板候选池**（近 20 交易日 `auction_watchlist` 名单并集）∩ 当日 9:25 名单。
+//        ⛔ 旧注释「限定名单与全表排序前五完全一致」是**错的**（3 月实测差 24 倍：全市场 750 行
+//        vs 看板 31 行），已删；候选池收窄后名次会变，这正是本次要修的病。
 //     ③ 门槛：`RANGE30_MIN_LEGS`(10) + `getBoardKind === MAIN`（§6 唯一实现）；
 //     ④ 排序：**不在此处实现** —— 直接复用 `auction-leg-board.js#buildAuctionLegBoard`
 //        （20 日 / 30 日只差一个 `minDays` 和一个 pctMap，⛔ 绝不另写一份排序）。
 //
 //   用户口径（2026-11-18）：「记住是竞价口径」—— 这一句就是本模块存在的全部理由。
 //
-// ── 实测（11-18 复核，⚠️ 供将来改口径时对照）─────────────────────────────────────────
-//   「限定 9:25 名单」与「用全表排序」在前五上【完全一致】（11-04 / 11-17 / 11-18 三天逐位相同），
-//   因为进榜的票本来就都在 9:25 名单里。限定名单是为了防 16:30 补位票污染，不是为了改结论。
+// ── 实测（2026-12-13 复核：改成看板候选池后）──────────────────────────────────────────
+//   210 只真出票 / 138 个交易日：候选池 = 近 20 交易日名单并集时 **0 只被砍、结论零变化**；
+//   近 10 日窗口会砍 8 只 / 近 5 日砍 20 只 ⇒ 收敛到 20 日既满足「只在看板池里选」又不改历史。
 //
 // ── 红线 ─────────────────────────────────────────────────────────────────────────────
 //   §10 `pctMap === null`（结果表不可用 / 读失败）或指标行读失败 ⇒ `ready=false`，
@@ -35,6 +37,8 @@ import { readMarketMetricsForDate } from '../../data/market-metrics.js';
 import { getStockCode } from '../../data/stock-code-map.js';
 import { buildAuctionLegBoard } from '../auction/auction-leg-board.js';
 import { RANGE30_MIN_LEGS } from '../auction/range30-math.js';
+// ★★ [TVRB-POOL-FROM-BOARD 2026-12-13] 与 20 日榜同一份候选池（§6 单一真相）
+import { ensureAuctionPoolLoaded } from '../auction/auction-pool.js';
 
 /** 模块级状态（§7：不进 Pinia；与 tvrb-auction-board 同款 ref-driven 范式） */
 const _state = ref({
@@ -104,9 +108,15 @@ export function ensureTvrbAuctionBoard30(date) {
 
   const p = Promise.all([
     readAuctionLegRange30Pct(d).catch(function() { return null; }),
-    readMarketMetricsForDate(d, 'auction').catch(function() { return null; })
-  ]).then(function(pair) {
-    const board = buildTvrbAuctionBoard30(pair[0], pair[1]);
+    readMarketMetricsForDate(d, 'auction').catch(function() { return null; }),
+    // ★ [TVRB-POOL-FROM-BOARD 2026-12-13] 看板候选池（与 20 日榜同一份，幂等 ⇒ 0 新增请求）
+    ensureAuctionPoolLoaded(d).catch(function() { return null; })
+  ]).then(function(triple) {
+    // §10：池不完整 ⇒ 本次不收窄（回落旧口径 + 留痕），⛔ 不拿残缺池砍票
+    const pool = (triple[2] && triple[2].complete) ? triple[2] : null;
+    const board = pool
+      ? buildTvrbAuctionBoard30(triple[0], triple[1], { poolNames: pool.names })
+      : buildTvrbAuctionBoard30(triple[0], triple[1]);
     // ⚠️ 切日期竞态：只发布「最新那次请求」的结果（§26 / §10）
     if (_latestDate === d) {
       _state.value = { date: d, board: board, version: _state.value.version + 1 };
