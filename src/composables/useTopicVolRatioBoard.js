@@ -2513,10 +2513,22 @@ export function useTopicVolRatioBoard() {
         return out.length > 0 ? out : null;
       })();
       const _rank20Of = function(topN) {
+        // 🔴🔴 [RANK-ALIGN-SCREEN 2026-12-14 二修 · 真机实测抓到的第二个坑]
+        //   补位名册没到货时，`fill20` 是空 ⇒ 并集退化成「名单 53 只」⇒ 名次又被压前
+        //   （12-11 实测：峨眉山Ａ 屏幕 9 → 算成 **4**、长虹美菱 屏幕 12 → **7**）
+        //   ⇒ 跟 12-13 那个 bug 一模一样的方向，只是缺的不是「池」而是「补位票」。
+        //   ⛔ 所以：补位名册判不出 ⇒ 回落【全市场】那套（名次更宽 ⇒ 只会更少触发，宁缺勿错），
+        //     绝不允许用「不完整的并集」冒充屏幕名次（那一定是错的，而且错在往 6~10 名里塞票）。
+        const _fillsReady = Array.isArray(_r20Fill20) && _r20Fill20.length > 0;
+        const _useScreen = !!_screenRankRows && _fillsReady;
+        if (!_useScreen && _screenRankRows) {
+          console.warn('[RANK20-SCREEN] 补位名册未就绪 ⇒ 20日涨幅名次回落全市场口径（不做屏幕对齐）: '
+            + d + ' fill20=' + (Array.isArray(_r20Fill20) ? _r20Fill20.length : String(_r20Fill20)));
+        }
         return buildRange20DisplayTop({
-          listed: _screenRankRows || _aucBoard.rank,
-          fill20: Array.isArray(_r20Fill20) ? _r20Fill20 : [],
-          fill30: Array.isArray(_r20Fill30) ? _r20Fill30 : [],
+          listed: _useScreen ? _screenRankRows : _aucBoard.rank,
+          fill20: _useScreen && Array.isArray(_r20Fill20) ? _r20Fill20 : [],
+          fill30: _useScreen && Array.isArray(_r20Fill30) ? _r20Fill30 : [],
           topN: topN
         });
       };
