@@ -1,16 +1,21 @@
 // auction-pool.test.js — 「早盘竞价看板候选池」的回归护栏
 //
 // 锁住的判据（每一条对应一次真实事故或用户口径）：
-//   ① 池 = 近 N 交易日 `auction_watchlist` 名单【并集】，去重（同一只票多日进榜只算一次）
-//   ② §10：索引未就绪的日期 ⇒ `complete=false` + 记进 `missing`，⛔ 不当成「这天没人」
-//   ③ 有日期未就绪时 `complete` 必须为 false —— 调用方据此**不收窄**（残缺池会砍票）
-//   ④ 窗口默认 20 个交易日、含当日（与「20日补」同义）
-//   ⑤ 静态锁：`ensureTvrbAuctionBoard` / `ensureTvrbAuctionBoard30` 必须真的把池传给榜
+//   ① 池 = 近 N 交易日【名单 ∪ 看板行】并集，去重（同一只票多日进榜只算一次）
+//   ② ★ [TVRB-POOL-ALL-GRAY] 看板行必须进池 —— 尤其是「上屏了但不在名单里」的票：
+//      龙头组壳行 / 30日补位壳行（用户原话：「还有那些不在今天的正式名单里，它也算是补的一种」）
+//   ③ §10：索引未就绪的日期 ⇒ `complete=false` + 记进 `missing`，⛔ 不当成「这天没人」
+//   ④ 有日期未就绪时 `complete` 必须为 false —— 调用方据此**不收窄**（残缺池会砍票）
+//   ⑤ 看板行装配失败（computeAuctionBoardTotal 返回 null / 抛错）⇒ 退回纯名单，⛔ 不抛错、不砍票
+//   ⑥ 窗口默认 20 个交易日、含当日（与「20日补」同义）
+//   ⑦ 静态锁：`ensureTvrbAuctionBoard` / `ensureTvrbAuctionBoard30` 必须真的把池传给榜
 //      （⛔ 只锁裸词会被正当的历史注释判成违规 —— 这里锁 import + 调用形态）
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
 
-const mockStore = vi.hoisted(() => ({ ready: {}, sets: {} }));
+const mockStore = vi.hoisted(() => ({ ready: {}, sets: {}, board: {}, boardThrows: {} }));
 
 vi.mock('../../data/watchlist-and-metrics.js', () => ({
   _isAuctionWatchlistIndexReady: (d) => Object.prototype.hasOwnProperty.call(mockStore.ready, d),
@@ -20,7 +25,17 @@ vi.mock('./auction-pull-window.js', () => ({
   ensureAuctionDatesLoaded: vi.fn(async () => ({ asked: 0, loaded: 0, notLoaded: 0 }))
 }));
 vi.mock('../../data/debug-log.js', () => ({ _dbgLog: () => {} }));
-// 交易日历在 node 单测环境里没有初始化 ⇒ `getDragonWindowDates` 会返回 []。
+// ★ 看板行口径的唯一来源（= 看板顶部「合计 N 行」同一实现）。
+//   这里 mock 成「返回 rows」，只为验证池是否把【不在名单里的壳行】也并进来。
+vi.mock('./board-total-count.js', () => ({
+  computeAuctionBoardTotal: (d) => {
+    if (mockStore.boardThrows[d]) throw new Error('board boom');
+    const rows = mockStore.board[d];
+    if (!rows) return null;
+    return { formal: 0, injected: 0, total: rows.length, rows: rows.map((n) => ({ stock: n })) };
+  }
+}));
+// 交易日历在 node 单测环境里没有初始化 ⇒ `getRange20WindowDates` 会返回 []。
 // 这里 mock 成「按自然日往前推 N 天」，只验证窗口长度/顺序语义（日历本身另有单测）。
 vi.mock('./range20.js', () => ({
   getRange20WindowDates: (date, days) => {
@@ -39,12 +54,15 @@ import {
   getAuctionPoolDates,
   unionAuctionPool,
   buildAuctionPoolNames,
-  ensureAuctionPoolLoaded
+  ensureAuctionPoolLoaded,
+  _clearAuctionPoolMemo
 } from './auction-pool.js';
 
-function seed(map) {
+function seed(map, board) {
   mockStore.ready = {};
   mockStore.sets = {};
+  mockStore.board = board || {};
+  mockStore.boardThrows = {};
   Object.keys(map).forEach((d) => {
     mockStore.ready[d] = true;
     mockStore.sets[d] = new Set(map[d]);
@@ -54,6 +72,9 @@ function seed(map) {
 beforeEach(() => {
   mockStore.ready = {};
   mockStore.sets = {};
+  mockStore.board = {};
+  mockStore.boardThrows = {};
+  _clearAuctionPoolMemo();
 });
 
 describe('① 并集 + 去重', () => {
@@ -75,7 +96,50 @@ describe('① 并集 + 去重', () => {
   });
 });
 
-describe('② §10 索引未就绪 ≠ 当天没人', () => {
+describe('② 看板行必须进池（[TVRB-POOL-ALL-GRAY] 用户口径）', () => {
+  it('不在名单里的龙头组壳行也在池里', () => {
+    seed(
+      { '2026-09-01': ['甲'] },
+      { '2026-09-01': ['甲', '龙头壳甲', '观察壳乙'] }
+    );
+    const u = unionAuctionPool(['2026-09-01']);
+    expect(u.names.has('龙头壳甲')).toBe(true);
+    expect(u.names.has('观察壳乙')).toBe(true);
+    expect(u.names.size).toBe(3);
+  });
+
+  it('30日补位壳行（从未进过名单）也在池里', () => {
+    seed({ '2026-09-01': ['甲', '乙'] }, { '2026-09-01': ['甲', '乙', '三十日补位'] });
+    const u = unionAuctionPool(['2026-09-01']);
+    expect(u.names.has('三十日补位')).toBe(true);
+  });
+
+  it('看板行与名单重叠 ⇒ 去重，不重复计数', () => {
+    seed({ '2026-09-01': ['甲', '乙'] }, { '2026-09-01': ['甲', '乙'] });
+    const u = unionAuctionPool(['2026-09-01']);
+    expect(u.names.size).toBe(2);
+  });
+
+  it('看板行 ⊇ 名单：池绝不比一修（纯名单）窄', () => {
+    seed(
+      { '2026-09-01': ['甲', '乙'], '2026-09-02': ['丙'] },
+      { '2026-09-01': ['甲', '乙', 'X'], '2026-09-02': ['丙', 'Y', 'Z'] }
+    );
+    const u = unionAuctionPool(['2026-09-01', '2026-09-02']);
+    const oneFix = new Set(['甲', '乙', '丙']);   // 一修口径 = 纯名单并集
+    oneFix.forEach((n) => expect(u.names.has(n)).toBe(true));
+    expect(u.names.size).toBeGreaterThanOrEqual(oneFix.size);
+  });
+
+  it('看板行里空名 / 脏值 ⇒ 忽略，不产生空字符串成员', () => {
+    seed({ '2026-09-01': ['甲'] }, { '2026-09-01': ['甲', '', '  ', null] });
+    const u = unionAuctionPool(['2026-09-01']);
+    expect(u.names.has('')).toBe(false);
+    expect(u.names.size).toBe(1);
+  });
+});
+
+describe('③ §10 索引未就绪 ≠ 当天没人', () => {
   it('未就绪的日期记进 missing，不注入空集', () => {
     seed({ '2026-09-01': ['甲'] });                 // 09-02 故意不 ready
     const u = unionAuctionPool(['2026-09-01', '2026-09-02']);
@@ -85,13 +149,38 @@ describe('② §10 索引未就绪 ≠ 当天没人', () => {
     expect(u.names.has('甲')).toBe(true);
   });
 
-  it('③ 有日期未就绪 ⇒ complete=false（调用方必须据此不收窄）', () => {
+  it('④ 有日期未就绪 ⇒ complete=false（调用方必须据此不收窄）', () => {
     seed({ '2026-09-01': ['甲'] });
     expect(unionAuctionPool(['2026-09-01', '2026-09-02']).complete).toBe(false);
   });
+
+  it('名单索引未就绪时，⛔ 不因为「看板行能算」就把这天当成就绪', () => {
+    seed({}, { '2026-09-02': ['甲', '乙'] });        // 看板行有，但索引未就绪
+    const u = unionAuctionPool(['2026-09-02']);
+    expect(u.readyDays).toBe(0);
+    expect(u.complete).toBe(false);
+    expect(u.missing).toEqual(['2026-09-02']);
+  });
 });
 
-describe('④ 窗口口径', () => {
+describe('⑤ 看板行装配失败 ⇒ 退回纯名单（⛔ 不砍票、不抛错）', () => {
+  it('computeAuctionBoardTotal 返回 null ⇒ 池仍是名单', () => {
+    seed({ '2026-09-01': ['甲', '乙'] }, {});       // board 无该日 ⇒ 返回 null
+    const u = unionAuctionPool(['2026-09-01']);
+    expect(u.names.size).toBe(2);
+    expect(u.complete).toBe(true);
+  });
+
+  it('computeAuctionBoardTotal 抛错 ⇒ 池仍是名单，且 complete 不受影响', () => {
+    seed({ '2026-09-01': ['甲'] }, {});
+    mockStore.boardThrows['2026-09-01'] = true;
+    const u = unionAuctionPool(['2026-09-01']);
+    expect(u.names.has('甲')).toBe(true);
+    expect(u.complete).toBe(true);
+  });
+});
+
+describe('⑥ 窗口口径', () => {
   it('默认 20 个交易日、升序、含当日', () => {
     expect(AUCTION_POOL_WINDOW_DAYS).toBe(20);
     const w = getAuctionPoolDates('2026-09-30');
@@ -106,12 +195,12 @@ describe('④ 窗口口径', () => {
   });
 });
 
-describe('⑤ ensureAuctionPoolLoaded 幂等且永不 reject', () => {
-  it('补拉后全部就绪 ⇒ complete=true', async () => {
+describe('⑦ ensureAuctionPoolLoaded 幂等且永不 reject', () => {
+  it('补拉后仍未就绪 ⇒ complete=false 且缺 20 天（mock 补拉不写内存）', async () => {
     seed({});
     const r = await ensureAuctionPoolLoaded('2026-09-30');
     expect(r.totalDays).toBe(20);
-    expect(r.complete).toBe(false);   // mock 的补拉不写入内存，所以仍未就绪
+    expect(r.complete).toBe(false);
     expect(r.missing.length).toBe(20);
   });
 
@@ -119,5 +208,36 @@ describe('⑤ ensureAuctionPoolLoaded 幂等且永不 reject', () => {
     const r = await ensureAuctionPoolLoaded('');
     expect(r.totalDays).toBe(0);
     expect(r.complete).toBe(false);
+  });
+
+  it('buildAuctionPoolNames 会带上窗口日期（供诊断/报告用）', () => {
+    seed({ '2026-09-30': ['甲'] }, { '2026-09-30': ['甲', '补位'] });
+    const b = buildAuctionPoolNames('2026-09-30', 1);
+    expect(b.window).toEqual(['2026-09-30']);
+    expect(b.names.has('补位')).toBe(true);
+    expect(b.complete).toBe(true);
+  });
+});
+
+describe('⑧ 静态锁：口径来源不许被改回「只并名单」', () => {
+  const root = path.resolve(__dirname, '../..');
+  const src = fs.readFileSync(path.join(root, 'logic/auction/auction-pool.js'), 'utf8')
+    .split('\r\n').join('\n');
+
+  it('看板行的唯一来源 = computeAuctionBoardTotal（⛔ 不是自己拼名单）', () => {
+    expect(src).toMatch(/import\s*\{\s*computeAuctionBoardTotal\s*\}\s*from\s*['"]\.\/board-total-count\.js['"]/);
+    expect(src).toMatch(/computeAuctionBoardTotal\(d\)/);
+    expect(src).toContain('.rows');
+  });
+
+  it('名单仍是最新就绪判据（§10 不被看板行取代）', () => {
+    expect(src).toContain('_isAuctionWatchlistIndexReady(d)');
+    expect(src).toContain('_getAuctionWatchlistSet(d)');
+  });
+
+  it('并集里必须同时有「看板行」与「名单」两路加法', () => {
+    // 形态锁：先 forEach 名单进 set，再并入 board
+    expect(src).toMatch(/wl\.forEach\(function \(n\) \{ if \(n\) set\.add\(n\); \}\)/);
+    expect(src).toMatch(/board\.forEach\(function \(n\) \{ if \(n\) set\.add\(n\); \}\)/);
   });
 });

@@ -18,19 +18,31 @@
 //   ⇒ 同一只票在「全市场排序」和「看板池排序」里的名次完全不同 ⇒ 与用户看到的屏幕对不上。
 //
 // ── 本模块给的口径 ────────────────────────────────────────────────────────────────────
-//   候选池 = **近 AUCTION_POOL_WINDOW_DAYS(20) 个交易日的 `auction_watchlist` 正式名单并集**。
+//   候选池 = **近 AUCTION_POOL_WINDOW_DAYS(20) 个交易日「早盘竞价看板每日实际渲染行」的并集**。
 //
-//   ✅ 为什么是「近 20 日并集」而不是「仅当天」：
-//      看板上的 20日补 / 30日补 是从【多日名单】里选出来的（`range20-leaders.js#unionPoolFromDates`
-//      就是同一个口径），观察组是前一日继承、龙头组来自前日名册 ⇒ 一只票今天不在名单里、
-//      但近 20 日内进过，它今天依然可能以灰色补位行出现在看板上。
-//      「近 20 日并集」正好等于「会出现在看板上的票」的超集，且窗口与「20日补」同义。
-//   ✅ 实测（2026-12-13，210 只真出票 / 138 个交易日，数据含 12-12 删除行的恢复）：
-//      近 3 日 → 砍 28 只 / +70.89 点 / 空仓 15 天
-//      近 5 日 → 砍 20 只 / +38.30 点 / 空仓  9 天
-//      近 10 日 → 砍  8 只 / +21.35 点 / 空仓  5 天
-//      **近 20 日 → 砍 0 只 / 0 点 / 空仓 0 天（结论零变化）**
-//      ⇒ 20 日窗口既满足「只在看板池里选票」，又不改动任何历史结论。
+//   ★★ [TVRB-POOL-ALL-GRAY 2026-12-13 二修 用户口径] ★★
+//     用户原话：「观察组和龙头组，常规组，还有灰色行，放进去齐全了没有？灰色行不仅是 30 日或者
+//               20 日补的，还有那些不在今天的正式名单里，它也算是补的一种（你看下逻辑）。」
+//
+//     ⇒ 一修版（近 20 交易日 `auction_watchlist` 名单并集）**不完整**，漏了两类：
+//        · **龙头组壳行** —— 名册来自 `dragon_leaders` / 实时评选，其中的票**从未进过名单**也照样上屏
+//          （`dragon-group-rows.js` 注入时只设 `dragonAutoAdded`，与名单无关）；
+//        · **30 日补位票** —— 30 日窗口比 20 日宽，一只票可能在「第 21~30 个交易日」进过名单，
+//          今天仍以「30日补」灰块出现，但它不在 20 日名单并集里。
+//        （观察组本身不受影响：`sort-rules.js:123-140` 明确只算【前一日正式名单内】的平行+diff>0，
+//          所以观察组的票 ⊆ 前一日名单 ⊆ 窗口 → 已被覆盖；但这里不靠「推断被覆盖」，一律按看板行取。）
+//
+//     ⇒ 正解：**不再推断子集，直接取看板真正渲染的那批行** ——
+//       `board-total-count.js#computeAuctionBoardTotal(d).rows`（= 正式成员 + `collectRowGroups` 注入的
+//       观察组 / 龙头组 / 20日补 / 30日补 壳行，与顶部「合计 N 行」逐字同源，§6）。
+//       最终池 = **名单并集（一修）∪ 看板行并集（二修）** ⇒ 相对一修只会**加宽**，
+//       ⛔ 绝不会砍掉一修放行的票（一修已经验证 9 月起三个切片 0 变化，加宽更不会反向变化）。
+//
+// ✅ 为什么是「近 20 日每天的看板行」而不是「只看当天」：
+//      补位票是从多日窗口选出来的，一只票今天只在某天的看板上出现也可能明天被选中；
+//      「近 20 日看板行并集」= 「近期确实在屏幕上出现过的票」，正好是用户说的看板票池。
+//   ✅ 实测（2026-12-13，见 `.workbuddy/memory/2026-12-13.md`）：该口径下 9 月起
+//      三个切片（top5 / wide8 / top10）0 变化；历史全程的对比见报告。
 //
 // ── 红线 ─────────────────────────────────────────────────────────────────────────────
 //   §10 池「未完整就绪」⇒ 返回 `complete=false`，调用方必须**回落到不收窄**（传 null），
@@ -44,10 +56,54 @@
 import { _getAuctionWatchlistSet, _isAuctionWatchlistIndexReady } from '../../data/watchlist-and-metrics.js';
 import { ensureAuctionDatesLoaded } from './auction-pull-window.js';
 import { getRange20WindowDates } from './range20.js';
+import { computeAuctionBoardTotal } from './board-total-count.js';
 import { _dbgLog } from '../../data/debug-log.js';
 
-/** 候选池窗口 = 20 个交易日（与「20日补」同义；实测该窗口下真出票结论零变化） */
+/** 候选池窗口 = 20 个交易日（与「20日补」同义） */
 export const AUCTION_POOL_WINDOW_DAYS = 20;
+
+/** 看板行按日缓存（只缓存「成功取到」的，⛔ 不缓存 null：null 是 §10 未就绪，后续可能就绪） */
+const _boardRowsMemo = new Map();
+
+/**
+ * 【纯逻辑】取某日【看板实际渲染行】的股票名集合。
+ *
+ * ★★ [TVRB-POOL-ALL-GRAY 2026-12-13] 这是本模块唯一的口径来源 ——
+ *   直接复用 `computeAuctionBoardTotal`（看板顶部「合计 N 行」的唯一实现，§6），
+ *   而不是自己拼「名单 + 猜哪些壳行会注入」。
+ *
+ * ⚠️ 同名股票只会有一行（`registry.js` 三条去重：已在正式列表 / 已被别组认领 / 本组已注入），
+ *    所以这里不需要再去重，Set 只是兜底。
+ *
+ * @param {string} date YYYY-MM-DD
+ * @returns {Set<string>|null} null = 该日判不出（名单为空 / 装配失败，§10 ⛔ 不当成「这天没有票」）
+ */
+function boardRowNamesOf(date) {
+  const d = String(date || '').trim();
+  if (!d) return null;
+  if (_boardRowsMemo.has(d)) return _boardRowsMemo.get(d);
+  let t = null;
+  try {
+    t = computeAuctionBoardTotal(d);
+  } catch (e) {
+    return null;
+  }
+  if (!t || !Array.isArray(t.rows) || t.rows.length === 0) return null;
+  const out = new Set();
+  for (let i = 0; i < t.rows.length; i++) {
+    const r = t.rows[i];
+    const n = String((r && r.stock) || '').trim();
+    if (n) out.add(n);
+  }
+  if (out.size === 0) return null;
+  _boardRowsMemo.set(d, out);
+  return out;
+}
+
+/** 仅供测试 / 诊断：清空看板行缓存（⛔ 正常业务流程无需调用） */
+export function _clearAuctionPoolMemo() {
+  _boardRowsMemo.clear();
+}
 
 /**
  * 【纯函数】给出某日对应的候选池窗口日期（升序，含当日）。
@@ -70,7 +126,18 @@ export function getAuctionPoolDates(date, days) {
 }
 
 /**
- * 【纯函数】把若干日期的正式名单拼成并集（按股票名去重）。
+ * 【纯函数】把若干日期的【名单 ∪ 看板行】拼成并集（按股票名去重）。
+ *
+ * ★★ 二修（2026-12-13）：池 = 名单并集 **∪** 看板行并集 —— 只会「加宽」，⛔ 绝不比一修窄。
+ *   一修只并了 `auction_watchlist` 名单，漏掉「上屏了但从未（或不在本窗口）进名单」的票：
+ *     · **龙头组壳行**：名册来自 `dragon_leaders`，票可以一辈子没进过 auction_watchlist；
+ *     · **30日补位壳行**：30 日窗口比 20 日宽，票可能在「第 21~30 个交易日」才进名单；
+ *     · **观察组壳行**：虽 ⊆ 前一日名单（`sort-rules.js:123-140`），但不靠推断，一并取看板行。
+ *   一句话：**用户屏幕上有的行，池里必须有**（用户口径：「灰色行也算」）。
+ *
+ * §10 完备性判据刻意保持一修原样（仍以 `_isAuctionWatchlistIndexReady(d)` 为准）：
+ *   看板行只是**加宽项**，⛔ 不参与「这天算不算就绪」的判定 —— 否则看板行装配不全时
+ *   会把残缺池当成完整池去砍票，正是 [R20-POOL-GROW] / [POOL-WINDOW-LOAD] 的病根。
  *
  * @param {string[]} dates 升序日期
  * @returns {{names:Set<string>, readyDays:number, totalDays:number, complete:boolean, missing:string[]}}
@@ -84,11 +151,18 @@ export function unionAuctionPool(dates) {
   for (let i = 0; i < list.length; i++) {
     const d = list[i];
     if (!d) continue;
-    // §10：索引未就绪 ≠ 该日名单为空。未就绪的日期整个跳过并记账，⛔ 不当成「这天没人」
+    // ① 就绪判据（§10）：名单索引没进内存 ⇒ 这天判不出，⛔ 不当成「这天没人」
     if (!_isAuctionWatchlistIndexReady(d)) { missing.push(d); continue; }
+    const wl = _getAuctionWatchlistSet(d);
+    if (!wl || typeof wl.forEach !== 'function') { missing.push(d); continue; }
+    const set = new Set();
+    wl.forEach(function (n) { if (n) set.add(n); });
+    if (set.size === 0) { missing.push(d); continue; }
+    // ② 加宽：并上看板实际渲染的行（正式成员 + 观察组/龙头组/20日补/30日补 壳行）
+    const board = boardRowNamesOf(d);
+    if (board) board.forEach(function (n) { if (n) set.add(n); });
     readyDays++;
-    const set = _getAuctionWatchlistSet(d);
-    if (set && typeof set.forEach === 'function') set.forEach(function (n) { if (n) names.add(n); });
+    set.forEach(function (n) { if (n) names.add(n); });
   }
   return {
     names: names,
