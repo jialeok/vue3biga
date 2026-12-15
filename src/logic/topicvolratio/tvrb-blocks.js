@@ -4006,7 +4006,7 @@ function _cashAlertDerivation(steps, leadTopic, leadAvgText) {
           : ('（4~' + TVRB_MID_MAX + ' 只 ⇒ 取 ' + TVRB_PICK_MID + ' 只）'));
       return head + (cnt === null ? '' : ('数量 ' + cnt + ' 只')) + tierNote +
         ' ⇒ 符合入选条件 ⇒ 它才是【能入选的排名第一题材】（平均竞价量比 ' + aText + ' ＜ ' +
-        TVRB_CASH_ALERT_AVG_VR + '）⇒ 空仓提示。';
+        TVRB_CASH_ALERT_AVG_VR + '）；';
     }
     if (why === 'small') {
       return head + '平均竞价量比 ' + aText +
@@ -4031,8 +4031,8 @@ function _cashAlertDerivation(steps, leadTopic, leadAvgText) {
     return head + '不符合入选条件 ⇒ 顺延下一名；';
   });
   return '当天推导过程（按平均竞价量比排名从第 1 名往下逐个体检）：' + parts.join('') +
-    '⇒ 所以买点侧「能入选的排名第一题材」=【' + String(leadTopic || '') + '】，平均竞价量比 ' +
-    String(leadAvgText || '—') + ' ＜ ' + TVRB_CASH_ALERT_AVG_VR + ' ⇒ 空仓提示。';
+    '⇒ 结论：买点侧「能入选的排名第一题材」=【' + String(leadTopic || '') + '】，平均竞价量比 ' +
+    String(leadAvgText || '—') + ' ＜ ' + TVRB_CASH_ALERT_AVG_VR + ' ⇒ 本空仓提示。';
 }
 
 /**
