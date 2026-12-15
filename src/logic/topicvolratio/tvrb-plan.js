@@ -1206,7 +1206,12 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
   //   ⚠️ §11：9:26 口径没读到（老调用方 / 单测不传 pctMap）⇒ _withAuctionLegPct 原样返回，
   //     等于退回收盘口径，行为与加这一段之前逐字节相同；文案会如实标注口径时间。
   const r10Rows926Res = _withAuctionLegPct(o.range10Rows || null, buyPctMap);
-  const r10Base926 = r10Rows926Res.used;
+  // ★★ [R10-926-CAPTION 2026-12-15 用户口径 · 只改文案] 口径文案不许误报「9:26 口径未读到」：
+  //   `used` 只在「有行的值被替换」时为真 —— 盘中库存的 T 腿本来就是竞价腿，两套值逐行相同 ⇒ used=false，
+  //   旧文案把它写成「未读到」。真判据是「9:26 口径到底给没给到」：pctMap 给了且至少匹配上一只 ⇒ 读到了。
+  //   ⛔ 只影响文案（`r10BaseText`）；数值 / 名次 / 判定一个字节没动。
+  const r10Base926 = !!(r10Rows926Res.used ||
+    (r10Rows926Res.given === true && Number(r10Rows926Res.matched) > 0));
   const r10BaseText = r10Base926 ? '9:26 竞价口径' : '收盘口径（9:26 口径未读到）';
   const r10Rank926 = _range10RankMapOf(r10Rows926Res.rows);
   // ★★ [DUAL-RANK 2026-10-24 用户口径] 同一份池子的【收盘口径】名次表 —— ⛔ 只喂文案，绝不参与判定。
@@ -1332,6 +1337,24 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
     });
   });
 
+  // ★★ [CASH-ALERT-CHAIN 2026-12-15 用户口径 · 只改文案，⛔ 不改任何判定]
+  //   「为什么一个量比达标（≥25）的题材却不入选、还看不到灰色块？」—— 用户原话：
+  //   「为什么新能源电力 32.5 的量比符合为什么不入选，客户也没看到灰色块，也没解释清楚，所以就疑惑，
+  //    所以要把文案写清楚，特别是当天的推导逻辑过程。只改文案，不改规则。」
+  //   ⇒ 把「按平均量比排名从第 1 名往下、逐个体检、不符合就弃掉顺延」的过程逐条记下来，
+  //     只交给 buildCashAlert 拼进空仓提示的说明（`derivation` 字段）。
+  //   ⛔ 纯记录：不参与任何判定、不改变任何选股结果；没有记录 ⇒ 文案逐字节退回旧版（§11）。
+  const topicScanTrace = [];
+  const _traceSkip = function(b, why) {
+    topicScanTrace.push({
+      rank: (b && b.rank !== undefined && b.rank !== null) ? b.rank : null,
+      topic: String((b && b.topic) || ''),
+      count: (b && b.count !== undefined && b.count !== null) ? b.count : null,
+      avg: avgVolRatioOf(b),
+      why: why
+    });
+  };
+
   // 沿题材排名（平均竞价量比降序）往下扫：数量不足的排除并顺延，直到选够 topicLimit 个。
   for (let i = 0; i < list.length; i++) {
     if (out.blocks.length >= topicLimit) break;
@@ -1344,6 +1367,7 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
     if (ebbSecondTopic && _sameTopicLoose(b.topic, ebbSecondTopic, coreRes)) {
       out.notes.push('⚠️【' + out.ebb.phaseTitle + '】题材【' + b.topic +
         '】今天【不参与买点选股】（退潮题材不买），买点侧从其余题材按常规（平均竞价量比）顺延选股。');
+      _traceSkip(b, 'ebb');
       continue;
     }
     // ★★ [SWITCH 2026-10-22] 切换日：退潮的【老题材】与新龙自己的题材都不进常规扫描
@@ -1358,11 +1382,13 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
       if (oldTopic && _sameTopicLoose(bt, oldTopic, coreRes)) {
         out.notes.push('⚠️【第二十八条 · 切换日】题材【' + b.topic +
           '】= 老周期（' + oldTopic + ' 二次确认退潮）⇒ 今天不参与常规选股。');
+        _traceSkip(b, 'switchOld');
         continue;
       }
       if (ndTopic && _sameTopicLoose(bt, ndTopic, coreRes)) {
         out.notes.push('⚠️【第二十八条 · 切换日】题材【' + b.topic +
           '】= 新龙【' + ndName + '】所在题材 ⇒ 已由新龙那一行买入，常规侧不再重复选。');
+        _traceSkip(b, 'switchNew');
         continue;
       }
     }
@@ -1371,6 +1397,7 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
       out.excludedTopics.push({
         rank: b.rank, topic: b.topic, count: b.count, avgVolRatio: avgVolRatioOf(b)
       });
+      _traceSkip(b, 'count');
       continue;
     }
     // ★ [SWITCH] 切换日收紧：本题材只取【一只】（龙位最前、非一字、非连续停牌 —— 取票逻辑不变）
@@ -1477,6 +1504,7 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
           '，且【当天十日涨幅〔' + r10BaseText + '〕前十没有一只本题材的票】⇒ 放弃该题材' +
           '（连前十都进不去 = 没有启动性；这种数量少的题材次日能存活下来的顶多有一只，' +
           '不是最强的那只就不买）。买点侧从其余题材按平均竞价量比继续顺延选股。');
+        _traceSkip(b, 'small');
         continue;
       } else {
         // ★ 有票进前十 ⇒ 候选序列只保留【前十里的那几只】，顺序照旧（龙位升序 = 组内十日涨幅降序）
@@ -1871,7 +1899,31 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
   //   · 二次确认且常规选出了补涨题材 ⇒ cashAlert 走【常规判据】（买点侧正常显示；
   //     退潮信息走行内说明 + 卖点横幅，⛔ 不再拿「建议空仓」标语顶掉常规选股的结果）。
   const ebbSecondRegular = !!(ebbSecondTopic && out.blocks.length > 0);
-  out.cashAlert = buildCashAlert(out.blocks[0], (out.ebb && !ebbSecondRegular) ? out.ebb : null);
+  // ★★ [CASH-ALERT-CHAIN 2026-12-15 用户口径 · 只改文案] 推导链路 = 排第一块【之前】被跳过的题材
+  //   （按 rank 升序）+ 排第一块自己（why='lead'）。只喂文案（buildCashAlert 第 4 参），
+  //   ⛔ 不改任何判定；拿不到推导链 ⇒ 传 null ⇒ 文案退回旧版（§11）。
+  const cashAlertChain = (function() {
+    const fb = out.blocks[0];
+    if (!fb) return null;
+    const leadRank = (fb.rank !== undefined && fb.rank !== null) ? fb.rank : null;
+    const steps = topicScanTrace.filter(function(t) {
+      return leadRank === null || t.rank === null || t.rank < leadRank;
+    }).slice().sort(function(a, b2) {
+      const ra = (a.rank === null) ? 1e9 : a.rank;
+      const rb = (b2.rank === null) ? 1e9 : b2.rank;
+      return ra - rb;
+    }).map(function(t) { return Object.assign({}, t); });
+    steps.push({
+      rank: leadRank,
+      topic: String(fb.topic || (fb.block && fb.block.topic) || ''),
+      count: (fb.count !== undefined && fb.count !== null) ? fb.count : null,
+      avg: avgVolRatioOf(fb.block),
+      why: 'lead'
+    });
+    return steps;
+  })();
+  out.cashAlert = buildCashAlert(out.blocks[0], (out.ebb && !ebbSecondRegular) ? out.ebb : null,
+    undefined, cashAlertChain);
 
   // ★ [DIVERGE 2026-10-20 用户口径] 市场总龙一【首次分歧】日：
   //   「市场总龙一，第一次出现分歧的时候，是买点……标签应该是下杀买。题材量比买点侧只有市场总龙一，

@@ -40,6 +40,12 @@
     <div class="tvrb-cash-alert-detail">
       {{ alert.detail }}
     </div>
+    <!-- ★★ [CASH-ALERT-CHAIN 2026-12-15 用户口径 · 只改文案] 当天推导链（按平均量比排名从第 1 名往下
+         逐个体检：第 1 名为什么被弃 ⇒ 顺延到谁 ⇒ 谁是「能入选的排名第一题材」）。
+         ⛔ 纯展示：文案在 Logic 层（tvrb-blocks#buildCashAlert）拼好；空 / 缺失 ⇒ 不渲染这一段。 -->
+    <div v-if="alert.derivation" class="tvrb-cash-alert-derivation">
+      {{ alert.derivation }}
+    </div>
   </div>
 </template>
 

@@ -4576,6 +4576,16 @@ describe('tvrb · [SMALL-TOPIC] 排名第一题材数量 4~6 只：只买当天�
     expect(txt).not.toContain('当日只有 1 个题材满足条件');
     // ④ 被弃的票一只都不进买点名单
     f.t1.names.forEach(function(n) { expect(plan.buyNames.has(n)).toBe(false); });
+    // ⑤ ★★ [CASH-ALERT-CHAIN 2026-12-15 用户口径 · 只改文案] 空仓提示的推导链必须讲清
+    //    「第 1 名量比明明达标（60.00）为什么没入选」⇒ 被「小题材收紧」弃掉、顺延到第 2 名。
+    expect(plan.cashAlert.show).toBe(true);
+    expect(plan.cashAlert.topic).toBe(NEXT);
+    expect(plan.cashAlert.derivation).toContain('第 1 名【' + FIRST + '】');
+    expect(plan.cashAlert.derivation).toContain('60.00（≥ 25 本来达标）');
+    expect(plan.cashAlert.derivation).toContain('小题材收紧');
+    expect(plan.cashAlert.derivation).toContain('看不到灰色块');
+    expect(plan.cashAlert.derivation).toContain('第 2 名【' + NEXT + '】');
+    expect(plan.cashAlert.detail).toContain('不是题材排名列表的第一名');
   });
 
   it('★ 6 只（上界）⇒ 同样收紧：一只都没进前十就弃掉', function() {

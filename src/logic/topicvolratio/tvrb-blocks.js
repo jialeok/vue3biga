@@ -3903,7 +3903,7 @@ export function formatAvgVolRatio(v) {
  * @returns {{show:boolean, topic:string, rank:number|null, avgVolRatio:number|null,
  *            avgVolRatioText:string, threshold:number, headline:string, detail:string}}
  */
-export function buildCashAlert(leadBlock, ebb, abnormal) {
+export function buildCashAlert(leadBlock, ebb, abnormal, chain) {
   // ★★ [ABNORMAL-10D 2026-11-13] 监管异动 ⇒ 最高优先级接管（异动次日 / 当日异动 / 入选票异动）
   if (abnormal && abnormal.show) {
     return {
@@ -3943,6 +3943,15 @@ export function buildCashAlert(leadBlock, ebb, abnormal) {
 
   const topic = String(leadBlock.topic || '');
   const avgText = formatAvgVolRatio(avg);
+  // ★★ [CASH-ALERT-CHAIN 2026-12-15 用户口径 · 只改文案，⛔ 不改任何判定]
+  //   用户原话：「为什么新能源电力 32.5 的量比符合为什么不入选，客户也没看到灰色块，也没解释清楚，
+  //   所以就疑惑，所以要把文案写清楚，特别是当天的推导逻辑过程。只改文案，不改规则。」
+  //   ⇒ ① detail 里加一句定义：这里的「能入选的排名第一题材」= 逐个体检、把不符合入选条件的题材
+  //        排除（顺延）之后真正能入选的第一个题材，⛔ 不是题材排名列表的第一名；
+  //     ② 新增 `derivation` 字段：当天的推导链（第 1 名为什么被弃 → 顺延 → … → 第一名入选者）。
+  //   §10：chain 缺失（老调用方 / 单测不传）⇒ 只多那句定义，推导链不出现（⛔ 不编造）。
+  const chainSteps = Array.isArray(chain) ? chain.filter(function(s) { return !!(s && s.topic); }) : [];
+  const derivation = _cashAlertDerivation(chainSteps, topic, avgText);
   return {
     show: true,
     topic: topic,
@@ -3955,8 +3964,75 @@ export function buildCashAlert(leadBlock, ebb, abnormal) {
     // 小字说明：把「为什么」「股票照常列出」讲清楚 —— 用户原话「看到这些文字，我就不开仓了」
     detail: '能入选的排名第一题材【' + topic + '】平均竞价量比 ' + avgText + ' ＜ ' +
       TVRB_CASH_ALERT_AVG_VR + ' ⇒ 题材退潮（最强题材的量比都这么低，当天什么票都容易走弱）。' +
-      '⚠️ 下方股票仍按原规则【照常列出】（供参考、不删不改），但看到本提示建议今天不开仓。'
+      '⚠️ 下方股票仍按原规则【照常列出】（供参考、不删不改），但看到本提示建议今天不开仓。' +
+      CASH_ALERT_LEAD_MEANING,
+    // ★ 当天推导链（逐个体检 / 弃掉 / 顺延的过程）；空串 ⇒ 视图不渲染这一段
+    derivation: derivation
   };
+}
+
+/** 空仓提示里「能入选的排名第一题材」这句的定义（与推导链配套；判据不变，只把话说清楚） */
+const CASH_ALERT_LEAD_MEANING = ' 【能入选的排名第一题材】指的是：按平均竞价量比从高到低逐个体检、' +
+  '把不符合入选条件的题材排除（顺延）之后，真正能入选的第一个题材 —— 不是题材排名列表的第一名；' +
+  '被规则弃掉的题材买点侧不列成块，所以看不到灰色块，只是顺延到下一个题材。';
+
+/**
+ * 空仓提示的【当天推导链】文案（§21：文案在 Logic 层拼好；⛔ 纯文案，不参与任何判定）。
+ *
+ * 形如：
+ *   当天推导过程（按平均竞价量比排名从第 1 名往下逐个体检）：① 第 1 名【电力新能源】平均竞价量比 32.53
+ *   （≥ 25 本来达标）⇒ 但数量 5 只落在 4~6 只的「小题材收紧」档，查当天十日涨幅前十没有一只本题材的票
+ *   ⇒ 按规则弃掉、顺延下一名；② 第 2 名【AI应用】只有 3 只（不足 4 只）⇒ 不入选、顺延下一名；
+ *   ③ 第 3 名【工业4.0】8 只 ⇒ 符合入选条件 ⇒ 它才是「能入选的排名第一题材」⇒ 空仓提示。
+ *
+ * @param {Array<{rank:number|null, topic:string, count:number|null, avg:number|null, why:string}>} steps
+ * @returns {string} 无步骤 ⇒ ''
+ */
+function _cashAlertDerivation(steps, leadTopic, leadAvgText) {
+  if (!Array.isArray(steps) || steps.length === 0) return '';
+  const CIRCLED = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩'];
+  const parts = steps.map(function(s, i) {
+    const no = CIRCLED[i] || ('(' + (i + 1) + ') ');
+    const rankText = (s.rank === null || s.rank === undefined) ? '' : ('第 ' + s.rank + ' 名');
+    const head = no + ' ' + rankText + '【' + s.topic + '】';
+    const cnt = (s.count === null || s.count === undefined) ? null : s.count;
+    const a = _num(s.avg);
+    const aText = formatAvgVolRatio(s.avg);
+    const why = String(s.why || '');
+    if (why === 'lead') {
+      const tierNote = (cnt === null) ? '' :
+        (cnt > TVRB_MID_MAX
+          ? ('（> ' + TVRB_MID_MAX + ' 只 ⇒ 取 ' + TVRB_PICK_BIG + ' 只）')
+          : ('（4~' + TVRB_MID_MAX + ' 只 ⇒ 取 ' + TVRB_PICK_MID + ' 只）'));
+      return head + (cnt === null ? '' : ('数量 ' + cnt + ' 只')) + tierNote +
+        ' ⇒ 符合入选条件 ⇒ 它才是【能入选的排名第一题材】（平均竞价量比 ' + aText + ' ＜ ' +
+        TVRB_CASH_ALERT_AVG_VR + '）⇒ 空仓提示。';
+    }
+    if (why === 'small') {
+      return head + '平均竞价量比 ' + aText +
+        (a !== null && a >= TVRB_CASH_ALERT_AVG_VR ? '（≥ ' + TVRB_CASH_ALERT_AVG_VR + ' 本来达标）' : '') +
+        ' ⇒ 但数量 ' + (cnt === null ? '—' : cnt) + ' 只落在 ' + TVRB_MIN_COUNT + '~' +
+        TVRB_SMALL_TOPIC_MAX + ' 只的「小题材收紧」档，查当天十日涨幅前十没有一只本题材的票 ' +
+        '⇒ 按规则【弃掉】、顺延下一名（被弃掉的题材买点侧不列块、看不到灰色块）；';
+    }
+    if (why === 'count') {
+      return head + (cnt === null ? '' : ('数量 ' + cnt + ' 只')) + '（不足 ' + TVRB_MIN_COUNT +
+        ' 只）⇒ 不入选、顺延下一名；';
+    }
+    if (why === 'ebb') {
+      return head + '是今天退潮的题材 ⇒ 不参与买点选股、顺延下一名；';
+    }
+    if (why === 'switchOld') {
+      return head + '切换日：它属于二次确认退潮的老周期 ⇒ 不参与常规选股、顺延下一名；';
+    }
+    if (why === 'switchNew') {
+      return head + '切换日：它是新龙所在题材（已由新龙那一行买入）⇒ 常规侧不重复选、顺延下一名；';
+    }
+    return head + '不符合入选条件 ⇒ 顺延下一名；';
+  });
+  return '当天推导过程（按平均竞价量比排名从第 1 名往下逐个体检）：' + parts.join('') +
+    '⇒ 所以买点侧「能入选的排名第一题材」=【' + String(leadTopic || '') + '】，平均竞价量比 ' +
+    String(leadAvgText || '—') + ' ＜ ' + TVRB_CASH_ALERT_AVG_VR + ' ⇒ 空仓提示。';
 }
 
 /**
@@ -5041,20 +5117,25 @@ export function _buildNewDragonBlock(nd, list, fOpts, switchDay, windowDays, tie
  * @returns {{rows:Array|null, used:boolean}} used=true 表示本次真的用了 9:26 口径（文案据此标注）
  */
 export function _withAuctionLegPct(rows, pctMap) {
-  if (!Array.isArray(rows) || rows.length === 0) return { rows: rows || null, used: false };
-  if (!pctMap || typeof pctMap.get !== 'function' || pctMap.size === 0) return { rows: rows, used: false };
+  // ★★ [R10-926-CAPTION 2026-12-15 用户口径 · 只改文案] 返回值补 `given` / `matched`：
+  //   旧调用方只看 `used`（有没有任何一行的值被替换）⇒ 「9:26 值 = 收盘值（盘中 T 腿本来就是竞价腿）」
+  //   会被读成「9:26 口径未读到」，文案误报。真正「未读到」= pctMap 根本没给 / 一只都没匹配上。
+  if (!Array.isArray(rows) || rows.length === 0) return { rows: rows || null, used: false, given: false, matched: 0 };
+  if (!pctMap || typeof pctMap.get !== 'function' || pctMap.size === 0) return { rows: rows, used: false, given: false, matched: 0 };
   let used = false;
+  let matched = 0;
   const out = rows.map(function(r) {
     const nm = String((r && r.name) || '').trim();
     if (!nm) return r;
     const v = pctMap.get(nm);
     const p = v ? _num(v.pct) : null;
     if (p === null) return r;
+    matched++;
     if (_num(r.pct) === p) return r;          // 值没变 ⇒ 保持原对象（§19 引用稳定，不白触发下游重算）
     used = true;
     return Object.assign({}, r, { pct: p });
   });
-  return { rows: out, used: used };
+  return { rows: out, used: used, given: true, matched: matched };
 }
 
 /**
