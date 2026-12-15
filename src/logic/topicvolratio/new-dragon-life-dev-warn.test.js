@@ -1,1 +1,101 @@
-Ly8gbmV3LWRyYWdvbi1saWZlLWRldi13YXJuLnRlc3QuanMg4oCUIOesrOS4ieWNgeS4g+adocK3Yu+8iDIwMjYtMTItMTUg55So5oi35Y+j5b6E77yJDQovLyDnu63lkb3npajlrpjmlrnlgY/nprvlgLzvvIg5OjI1IOernuS7t+WPo+W+hO+8iW5lYXIvc2V2ZXJlIOKHkiDkubDngrnkvqfpu4ToibLorablkYrjgIznq57ku7flh7rmjonjgI0rIOWNlueCueS+p+OAkOW8guWKqOWNluOAkeOAgg0KLy8g57qv5pi+56S65bGC77ya5LiN5pS55a2Y5qGj44CB5LiN5pS56YCJ6IKh57uT6K6644CB5LiN5pS5IGJ1eU5hbWVzIC8gcGlja0NvdW5044CCDQoNCmltcG9ydCB7IGRlc2NyaWJlLCBpdCwgZXhwZWN0IH0gZnJvbSAndml0ZXN0JzsNCmltcG9ydCB7IHJlYWRGaWxlU3luYyB9IGZyb20gJ25vZGU6ZnMnOw0KaW1wb3J0IHsgYXBwbHlOZXdEcmFnb25MaWZlRGV2aWF0aW9uV2FybmluZyB9IGZyb20gJy4vbmV3LWRyYWdvbi1saWZlLmpzJzsNCmltcG9ydCB7DQogIE5FV19EUkFHT05fTElGRV9ERVZfV0FSTl9UQUcsDQogIE5FV19EUkFHT05fTElGRV9ERVZfV0FSTl9TRVZFUkVfVEFHLA0KICBORVdfRFJBR09OX0xJRkVfREVWX1dBUk5fVE9ORSwNCiAgTkVXX0RSQUdPTl9MSUZFX1RBRywNCiAgTkVXX0RSQUdPTl9MSUZFX1RPTkUNCn0gZnJvbSAnLi90dnJiLWNvbnN0YW50cy5qcyc7DQppbXBvcnQgeyBERVZJQVRJT05fU0VMTF9UQUcsIERFVklBVElPTl9TRUxMX1RPTkUgfSBmcm9tICcuLi9hdWN0aW9uL2RldmlhdGlvbi1ydWxlLWZhY3RzLmpzJzsNCg0KZnVuY3Rpb24gX3BsYW4oKSB7DQogIGNvbnN0IGJ1eVJvdyA9IHsNCiAgICBuYW1lOiAn55S156eR572R5a6JJywNCiAgICBidXlBY3Rpb25UYWc6IE5FV19EUkFHT05fTElGRV9UQUcsDQogICAgYnV5QWN0aW9uVG9uZTogTkVXX0RSQUdPTl9MSUZFX1RPTkUsDQogICAgaG9sZE9ubHk6IHRydWUsDQogICAgYWN0aW9uTm90ZTogJ+WOn+e7reWRveivtOaYjicNCiAgfTsNCiAgcmV0dXJuIHsNCiAgICBuZXdEcmFnb25MaWZlOiB7IHBpY2tzOiBbYnV5Um93XSwgbm90ZXM6IFsn5Y6f5Z2X6K+05piOJ10gfSwNCiAgICBidXk6IHsgbmV3RHJhZ29uTGlmZTogeyBwaWNrczogW2J1eVJvd10sIG5vdGVzOiBbJ+WOn+Wdl+ivtOaYjiddIH0gfSwNCiAgICBzZWxsOiBbew0KICAgICAgdG9waWM6ICfllYbkuJroiKrlpKknLA0KICAgICAgaXRlbXM6IFt7DQogICAgICAgIG5hbWU6ICfnlLXnp5HnvZHlroknLA0KICAgICAgICBzZWxsQWN0aW9uVGFnOiAn56ue5Lu35Y2W77yI5YWI5Y2W5ZCO5Lmw77yJJywNCiAgICAgICAgc2VsbEFjdGlvblRvbmU6ICdzd2FwJywNCiAgICAgICAgYWN0aW9uTm90ZTogJ+WOn+WNlueCueivtOaYjicNCiAgICAgIH1dDQogICAgfV0sDQogICAgbm90ZXM6IFtdDQogIH07DQp9DQoNCmRlc2NyaWJlKCfnrKzkuInljYHkuIPmnaHCt2Igwrcg57ut5ZG956Wo6YC86L+R57qi57q/77yIMjAyNi0xMi0xNSDnlKjmiLflj6PlvoTvvIknLCBmdW5jdGlvbiAoKSB7DQogIGl0KCduZWFyIOKHkiDkubDngrnpu4ToibLorablkYogKyDljZbngrnlvILliqjljZbvvIzkuJTkuI3mlLnljp8gcGxhbicsIGZ1bmN0aW9uICgpIHsNCiAgICBjb25zdCBwbGFuID0gX3BsYW4oKTsNCiAgICBjb25zdCBvdXQgPSBhcHBseU5ld0RyYWdvbkxpZmVEZXZpYXRpb25XYXJuaW5nKHBsYW4sIG5ldyBNYXAoWw0KICAgICAgWyfnlLXnp5HnvZHlroknLCB7IG9rOiB0cnVlLCBzdGFnZTogJ25lYXInLCBkZXYxMDogOTEuMjQsIGRldjMwOiA4Mi45MSB9XQ0KICAgIF0pKTsNCiAgICBjb25zdCBwaWNrID0gb3V0Lm5ld0RyYWdvbkxpZmUucGlja3NbMF07DQogICAgZXhwZWN0KHBpY2suYnV5QWN0aW9uVGFnKS50b0JlKE5FV19EUkFHT05fTElGRV9ERVZfV0FSTl9UQUcpOw0KICAgIGV4cGVjdChwaWNrLmJ1eUFjdGlvblRvbmUpLnRvQmUoTkVXX0RSQUdPTl9MSUZFX0RFVl9XQVJOX1RPTkUpOw0KICAgIGV4cGVjdChwaWNrLmxpZmVEZXZXYXJuKS50b0JlKHRydWUpOw0KICAgIGV4cGVjdChwaWNrLmxpZmVEZXZXYXJuU3RhZ2UpLnRvQmUoJ25lYXInKTsNCiAgICBleHBlY3QocGljay5ub0J1eVJvd0dyYXkpLnRvQmUoZmFsc2UpOw0KICAgIGV4cGVjdChwaWNrLmFjdGlvbk5vdGUpLnRvQ29udGFpbignMTDml6XlgY/nprsgKzkxLjI0JScpOw0KICAgIGV4cGVjdChwaWNrLmFjdGlvbk5vdGUpLnRvQ29udGFpbign56ue5Lu355u05o6l5Ye65o6JJyk7DQogICAgZXhwZWN0KHBpY2suYWN0aW9uTm90ZSkudG9Db250YWluKCflkIPlpKfpnaInKTsNCiAgICBleHBlY3Qob3V0LnNlbGxbMF0uaXRlbXNbMF0uc2VsbEFjdGlvblRhZykudG9CZShERVZJQVRJT05fU0VMTF9UQUcpOw0KICAgIGV4cGVjdChvdXQuc2VsbFswXS5pdGVtc1swXS5zZWxsQWN0aW9uVG9uZSkudG9CZShERVZJQVRJT05fU0VMTF9UT05FKTsNCiAgICBleHBlY3Qob3V0LnNlbGxbMF0uaXRlbXNbMF0uYWN0aW9uTm90ZSkudG9Db250YWluKCfnq57ku7flh7rmjoknKTsNCiAgICAvLyDljp8gcGxhbiDkuIDkuKrlrZfkuI3liqgNCiAgICBleHBlY3QocGxhbi5uZXdEcmFnb25MaWZlLnBpY2tzWzBdLmJ1eUFjdGlvblRhZykudG9CZShORVdfRFJBR09OX0xJRkVfVEFHKTsNCiAgICBleHBlY3QocGxhbi5zZWxsWzBdLml0ZW1zWzBdLnNlbGxBY3Rpb25UYWcpLnRvQmUoJ+ernuS7t+WNlu+8iOWFiOWNluWQjuS5sO+8iScpOw0KICB9KTsNCg0KICBpdCgnc2V2ZXJlIOKHkiDnlKjjgIzotornuqLnur/jgI3moIfnrb7vvIzor7TmmI7ku43opoHmsYLnq57ku7flh7rmjoknLCBmdW5jdGlvbiAoKSB7DQogICAgY29uc3Qgb3V0ID0gYXBwbHlOZXdEcmFnb25MaWZlRGV2aWF0aW9uV2FybmluZyhfcGxhbigpLCBuZXcgTWFwKFsNCiAgICAgIFsn55S156eR572R5a6JJywgeyBvazogdHJ1ZSwgc3RhZ2U6ICdzZXZlcmUnLCBkZXYxMDogMTAxLjIsIGRldjMwOiAyMDUuMyB9XQ0KICAgIF0pKTsNCiAgICBleHBlY3Qob3V0Lm5ld0RyYWdvbkxpZmUucGlja3NbMF0uYnV5QWN0aW9uVGFnKS50b0JlKE5FV19EUkFHT05fTElGRV9ERVZfV0FSTl9TRVZFUkVfVEFHKTsNCiAgICBleHBlY3Qob3V0Lm5ld0RyYWdvbkxpZmUucGlja3NbMF0uYWN0aW9uTm90ZSkudG9Db250YWluKCflt7Lovr7kuqTmmJPmiYDkuKXph43lvILluLjms6LliqjmoIflh4YnKTsNCiAgICBleHBlY3Qob3V0LnNlbGxbMF0uaXRlbXNbMF0uYWN0aW9uTm90ZSkudG9Db250YWluKCfnq57ku7flh7rmjoknKTsNCiAgfSk7DQoNCiAgaXQoJ3dhdGNoIC8g5Yik5LiN5Ye6IOKHkiDljp/moLfov5Tlm57vvIh3YXRjaCDkuI3mmK/pgLzov5HnuqLnur/vvIknLCBmdW5jdGlvbiAoKSB7DQogICAgY29uc3QgcGxhbiA9IF9wbGFuKCk7DQogICAgY29uc3Qgd2F0Y2ggPSBhcHBseU5ld0RyYWdvbkxpZmVEZXZpYXRpb25XYXJuaW5nKHBsYW4sIG5ldyBNYXAoWw0KICAgICAgWyfnlLXnp5HnvZHlroknLCB7IG9rOiB0cnVlLCBzdGFnZTogJ3dhdGNoJywgZGV2MTA6IDg2LjAzLCBkZXYzMDogOTMuNDggfV0NCiAgICBdKSk7DQogICAgZXhwZWN0KHdhdGNoKS50b0JlKHBsYW4pOw0KICAgIGV4cGVjdCh3YXRjaC5uZXdEcmFnb25MaWZlLnBpY2tzWzBdLmJ1eUFjdGlvblRhZykudG9CZShORVdfRFJBR09OX0xJRkVfVEFHKTsNCiAgICBjb25zdCBub25lID0gYXBwbHlOZXdEcmFnb25MaWZlRGV2aWF0aW9uV2FybmluZyhwbGFuLCBudWxsKTsNCiAgICBleHBlY3Qobm9uZSkudG9CZShwbGFuKTsNCiAgfSk7DQoNCiAgaXQoJ25ld0RyYWdvbkxpZmU9bnVsbO+8iOWmgiAwOC0yNiDooqvlj6rnu63kuIDlpKnmkZjmjonvvInih5Ig5LiN5aSN5rS744CB5LiN5oql6ZSZJywgZnVuY3Rpb24gKCkgew0KICAgIGNvbnN0IHBsYW4gPSBfcGxhbigpOw0KICAgIHBsYW4ubmV3RHJhZ29uTGlmZSA9IG51bGw7DQogICAgcGxhbi5idXkubmV3RHJhZ29uTGlmZSA9IG51bGw7DQogICAgY29uc3Qgb3V0ID0gYXBwbHlOZXdEcmFnb25MaWZlRGV2aWF0aW9uV2FybmluZyhwbGFuLCBuZXcgTWFwKFsNCiAgICAgIFsn55S156eR572R5a6JJywgeyBvazogdHJ1ZSwgc3RhZ2U6ICduZWFyJywgZGV2MTA6IDkxLjI0LCBkZXYzMDogODIuOTEgfV0NCiAgICBdKSk7DQogICAgZXhwZWN0KG91dCkudG9CZShwbGFuKTsNCiAgICBleHBlY3Qob3V0Lm5ld0RyYWdvbkxpZmUpLnRvQmUobnVsbCk7DQogIH0pOw0KDQogIGl0KCfnu4TlkIjlvI/mjqXnur/lv4XpobvnlKggZGV2RmFjdHMuYXV0b++8iOaBkuernuS7t+WPo+W+hO+8ie+8jOKblCDkuI3og73mi78gZGV2TWFw77yI5Lya6ZqP5pS255uYIHRvZ2dsZSDlj5jvvIknLCBmdW5jdGlvbiAoKSB7DQogICAgY29uc3Qgc3JjID0gcmVhZEZpbGVTeW5jKCdzcmMvY29tcG9zYWJsZXMvdXNlVG9waWNWb2xSYXRpb0JvYXJkLmpzJywgJ3V0ZjgnKTsNCiAgICBleHBlY3Qoc3JjKS50b0NvbnRhaW4oJ2FwcGx5TmV3RHJhZ29uTGlmZURldmlhdGlvbldhcm5pbmcoJyk7DQogICAgZXhwZWN0KHNyYykudG9Db250YWluKCdfZGV2LmRldkZhY3RzLnZhbHVlICYmIF9kZXYuZGV2RmFjdHMudmFsdWUuYXV0bycpOw0KICAgIGV4cGVjdChzcmMpLm5vdC50b0NvbnRhaW4oJ2FwcGx5TmV3RHJhZ29uTGlmZURldmlhdGlvbldhcm5pbmcocGxhbiwgX2Rldi5kZXZNYXAnKTsNCiAgfSk7DQp9KTs=
+// new-dragon-life-dev-warn.test.js — 第三十七条·b（2026-12-15 用户口径）
+// 续命票官方偏离值（9:25 竞价口径）near/severe ⇒ 买点侧黄色警告「竞价出掉」+ 卖点侧【异动卖】。
+// 纯显示层：不改存档、不改选股结论、不改 buyNames / pickCount。
+
+import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { applyNewDragonLifeDeviationWarning } from './new-dragon-life.js';
+import {
+  NEW_DRAGON_LIFE_DEV_WARN_TAG,
+  NEW_DRAGON_LIFE_DEV_WARN_SEVERE_TAG,
+  NEW_DRAGON_LIFE_DEV_WARN_TONE,
+  NEW_DRAGON_LIFE_TAG,
+  NEW_DRAGON_LIFE_TONE
+} from './tvrb-constants.js';
+import { DEVIATION_SELL_TAG, DEVIATION_SELL_TONE } from '../auction/deviation-rule-facts.js';
+
+function _plan() {
+  const buyRow = {
+    name: '电科网安',
+    buyActionTag: NEW_DRAGON_LIFE_TAG,
+    buyActionTone: NEW_DRAGON_LIFE_TONE,
+    holdOnly: true,
+    actionNote: '原续命说明'
+  };
+  return {
+    newDragonLife: { picks: [buyRow], notes: ['原块说明'] },
+    buy: { newDragonLife: { picks: [buyRow], notes: ['原块说明'] } },
+    sell: [{
+      topic: '商业航天',
+      items: [{
+        name: '电科网安',
+        sellActionTag: '竞价卖（先卖后买）',
+        sellActionTone: 'swap',
+        actionNote: '原卖点说明'
+      }]
+    }],
+    notes: []
+  };
+}
+
+describe('第三十七条·b · 续命票逼近红线（2026-12-15 用户口径）', function () {
+  it('near ⇒ 买点黄色警告 + 卖点异动卖，且不改原 plan', function () {
+    const plan = _plan();
+    const out = applyNewDragonLifeDeviationWarning(plan, new Map([
+      ['电科网安', { ok: true, stage: 'near', dev10: 91.24, dev30: 82.91 }]
+    ]));
+    const pick = out.newDragonLife.picks[0];
+    expect(pick.buyActionTag).toBe(NEW_DRAGON_LIFE_DEV_WARN_TAG);
+    expect(pick.buyActionTone).toBe(NEW_DRAGON_LIFE_DEV_WARN_TONE);
+    expect(pick.lifeDevWarn).toBe(true);
+    expect(pick.lifeDevWarnStage).toBe('near');
+    expect(pick.noBuyRowGray).toBe(false);
+    expect(pick.actionNote).toContain('10日偏离 +91.24%');
+    expect(pick.actionNote).toContain('竞价直接出掉');
+    expect(pick.actionNote).toContain('吃大面');
+    expect(out.sell[0].items[0].sellActionTag).toBe(DEVIATION_SELL_TAG);
+    expect(out.sell[0].items[0].sellActionTone).toBe(DEVIATION_SELL_TONE);
+    expect(out.sell[0].items[0].actionNote).toContain('竞价出掉');
+    // 原 plan 一个字不动
+    expect(plan.newDragonLife.picks[0].buyActionTag).toBe(NEW_DRAGON_LIFE_TAG);
+    expect(plan.sell[0].items[0].sellActionTag).toBe('竞价卖（先卖后买）');
+  });
+
+  it('severe ⇒ 用「越红线」标签，说明仍要求竞价出掉', function () {
+    const out = applyNewDragonLifeDeviationWarning(_plan(), new Map([
+      ['电科网安', { ok: true, stage: 'severe', dev10: 101.2, dev30: 205.3 }]
+    ]));
+    expect(out.newDragonLife.picks[0].buyActionTag).toBe(NEW_DRAGON_LIFE_DEV_WARN_SEVERE_TAG);
+    expect(out.newDragonLife.picks[0].actionNote).toContain('已达交易所严重异常波动标准');
+    expect(out.sell[0].items[0].actionNote).toContain('竞价出掉');
+  });
+
+  it('watch / 判不出 ⇒ 原样返回（watch 不是逼近红线）', function () {
+    const plan = _plan();
+    const watch = applyNewDragonLifeDeviationWarning(plan, new Map([
+      ['电科网安', { ok: true, stage: 'watch', dev10: 86.03, dev30: 93.48 }]
+    ]));
+    expect(watch).toBe(plan);
+    expect(watch.newDragonLife.picks[0].buyActionTag).toBe(NEW_DRAGON_LIFE_TAG);
+    const none = applyNewDragonLifeDeviationWarning(plan, null);
+    expect(none).toBe(plan);
+  });
+
+  it('newDragonLife=null（如 08-26 被只续一天摘掉）⇒ 不复活、不报错', function () {
+    const plan = _plan();
+    plan.newDragonLife = null;
+    plan.buy.newDragonLife = null;
+    const out = applyNewDragonLifeDeviationWarning(plan, new Map([
+      ['电科网安', { ok: true, stage: 'near', dev10: 91.24, dev30: 82.91 }]
+    ]));
+    expect(out).toBe(plan);
+    expect(out.newDragonLife).toBe(null);
+  });
+
+  it('组合式接线必须用 devFacts.auto（恒竞价口径），⛔ 不能拿 devMap（会随收盘 toggle 变）', function () {
+    const src = readFileSync('src/composables/useTopicVolRatioBoard.js', 'utf8');
+    expect(src).toContain('applyNewDragonLifeDeviationWarning(');
+    expect(src).toContain('_dev.devFacts.value && _dev.devFacts.value.auto');
+    expect(src).not.toContain('applyNewDragonLifeDeviationWarning(plan, _dev.devMap');
+  });
+});
