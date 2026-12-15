@@ -394,7 +394,7 @@ export const NEW_DRAGON_LIFE_BLOCK_TOPIC = '新龙续命 · 只持有（冲高�
 export const NEW_DRAGON_LIFE_TONE = 'newlifehold';
 /**
  * ★★ 2026-12-15 用户口径：第三十七条续命票的官方偏离值（9:25 竞价口径）
- *   逼近/达到交易所红线 ⇒ 买点侧黄色警告「竞价出掉」，卖点侧同步【异动卖】。
+ *   逼近/达到交易所红线 ⇒ 整框红色 + 感叹号「竞价就出」，卖点侧同步【异动卖】。
  *   用户原话：「官方偏离值竞价口径逼近红线的话，续命规则的UI颜色变成黄色警告，提醒用户竞价出掉，
  *     不然当天会吃大面。像今天的电科网安，竞价口径高达91.2%已经逼近红线，这时买点侧的续命规则
  *     那里就要提醒用户要赶紧卖掉，文案也要说明下。」
@@ -402,9 +402,14 @@ export const NEW_DRAGON_LIFE_TONE = 'newlifehold';
  *     不改选股、不改其它买点/卖点规则。
  */
 export const NEW_DRAGON_LIFE_DEV_WARN_RULE_NO = '三十七·b';
-export const NEW_DRAGON_LIFE_DEV_WARN_TAG = '新龙续命 · 逼近红线竞价出';
-export const NEW_DRAGON_LIFE_DEV_WARN_SEVERE_TAG = '新龙续命 · 越红线竞价出';
+export const NEW_DRAGON_LIFE_DEV_WARN_TAG = '新龙续命 · 逼近红线竞价就出';
+export const NEW_DRAGON_LIFE_DEV_WARN_SEVERE_TAG = '新龙续命 · 越红线竞价就出';
 export const NEW_DRAGON_LIFE_DEV_WARN_TONE = 'newlife-dev-warn';
+/** 整框红色警告标题 / 副标题 / 块头（2026-12-15 UI 反馈：不要蓝紫，要红色 + 感叹号） */
+export const NEW_DRAGON_LIFE_DEV_WARN_TITLE = '❗ 新龙续命 · 逼近红线（竞价就出）';
+export const NEW_DRAGON_LIFE_DEV_WARN_SEVERE_TITLE = '❗ 新龙续命 · 越红线（竞价就出）';
+export const NEW_DRAGON_LIFE_DEV_WARN_SUB = '昨日买过 · 今天绝不买入 · 竞价就出';
+export const NEW_DRAGON_LIFE_DEV_WARN_BLOCK_TOPIC = '新龙续命 · 逼近红线（竞价就出）';
 /**
  * ★★ 2026-12-11 用户口径：续命【只续一天】。
  *   用户原话：「10月28日，上海九百，是新龙续命，10月29日，上海九百也是新龙续命，

@@ -2047,6 +2047,43 @@
     box-shadow: 0 1px 2px rgba(67, 56, 202, 0.12);
 }
 
+/* ★★ [LIFE-DEV-WARN-UI 2026-12-15 用户口径] 续命票 official 偏离 near/severe：
+   整个续命框改成【红色 + 感叹号】，⛔ 不再用蓝/紫；文案统一「竞价就出」。 */
+.tvrb-new-dragon-life-buy.tvrb-new-dragon-life-buy--dev-warn {
+    background: linear-gradient(180deg, #fef2f2 0%, #fee2e2 100%);
+    border: 2px solid #dc2626;
+    border-left-width: 5px;
+    box-shadow: 0 2px 6px rgba(220, 38, 38, 0.25);
+}
+
+.tvrb-new-dragon-life-buy--dev-warn .tvrb-new-dragon-life-rule {
+    background: #dc2626;
+    color: #ffffff;
+}
+
+.tvrb-new-dragon-life-buy--dev-warn .tvrb-new-dragon-life-title {
+    color: #991b1b;
+}
+
+.tvrb-new-dragon-life-buy--dev-warn .tvrb-new-dragon-life-sub {
+    color: #b91c1c;
+    opacity: 1;
+}
+
+.tvrb-new-dragon-life-buy--dev-warn .tvrb-new-dragon-life-note {
+    color: #7f1d1d;
+    background: #fff5f5;
+    border-left: 3px solid #dc2626;
+    padding: 4px 7px;
+    border-radius: 0 6px 6px 0;
+    font-weight: 600;
+}
+
+.tvrb-new-dragon-life-buy--dev-warn .tvrb-new-dragon-life-caveat {
+    color: #b91c1c;
+    font-weight: 700;
+}
+
 .tvrb-new-dragon-life-label {
     display: flex;
     flex-wrap: wrap;
@@ -2104,18 +2141,18 @@
     outline-offset: -2px;
 }
 
-/* ★★ [LIFE-DEV-WARN 2026-12-15 用户口径] 续命票逼近/越红线：黄色警告胶囊。
-   ⛔ 不用橙色底（用户明确不喜欢橙色背景）；用浅黄底 + 黄色左边框 + 深琥珀字，10px/400 与全站一致。 */
+/* ★★ [LIFE-DEV-WARN-UI 2026-12-15 用户口径] 续命票逼近/越红线：红色警告胶囊 + 感叹号。
+   用户原话：「整个续命框应该是红色加感叹号更加醒目些，现在是蓝色或者浅紫色不是很符合这条规则」。 */
 .tvrb-action.tvrb-action-newlife-dev-warn {
-    background: #fef9c3;
-    color: #854d0e;
-    border-left: 3px solid #eab308;
-    font-weight: 400;
+    background: #fee2e2;
+    color: #991b1b;
+    border-left: 4px solid #dc2626;
+    font-weight: 700;
     letter-spacing: 0.3px;
     outline: none;
 }
 .tvrb-action.tvrb-action-newlife-dev-warn::before {
-    content: '⚠ ';
+    content: '❗ ';
     font-weight: 900;
 }
 

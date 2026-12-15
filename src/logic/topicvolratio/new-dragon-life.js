@@ -33,7 +33,11 @@ import {
   NEW_DRAGON_LIFE_DEV_WARN_RULE_NO,
   NEW_DRAGON_LIFE_DEV_WARN_TAG,
   NEW_DRAGON_LIFE_DEV_WARN_SEVERE_TAG,
-  NEW_DRAGON_LIFE_DEV_WARN_TONE
+  NEW_DRAGON_LIFE_DEV_WARN_TONE,
+  NEW_DRAGON_LIFE_DEV_WARN_TITLE,
+  NEW_DRAGON_LIFE_DEV_WARN_SEVERE_TITLE,
+  NEW_DRAGON_LIFE_DEV_WARN_SUB,
+  NEW_DRAGON_LIFE_DEV_WARN_BLOCK_TOPIC
 } from './tvrb-constants.js';
 import { _sameTopicLoose, _num } from './tvrb-utils.js';
 import { formatRangePct, HOLD_TAG } from '../decision/decision-rules.js';
@@ -84,17 +88,32 @@ export function newDragonLifeDevWarnNote(fact) {
     (st === 'severe' ? NEW_DRAGON_LIFE_DEV_WARN_SEVERE_TAG : NEW_DRAGON_LIFE_DEV_WARN_TAG) + '】' +
     '昨日买过、今天仍是所在题材的龙一，但官方偏离值（9:25 竞价口径）' + head +
     (nums ? '：' + nums : '') +
-    ' ⇒ 今天【不要等冲高，竞价直接出掉】；不跑当天容易吃大面。';
+    ' ⇒ 今天【竞价就出】，不要等盘中反抽；不跑当天容易吃大面。';
+}
+
+/** 第37条·b 整框红色警告文案（块头 + 说明，含所有命中票） */
+export function newDragonLifeDevBlockNote(items) {
+  const list = Array.isArray(items) ? items : [];
+  if (list.length === 0) return '';
+  const names = list.map(function (x) { return String((x && x.name) || '').trim(); })
+    .filter(Boolean).join('、');
+  const worst = list.some(function (x) { return x && x.stage === 'severe'; }) ? 'severe' : 'near';
+  const fact = (list.find(function (x) { return x && x.stage === worst; }) || list[0]).fact;
+  const head = deviationStageText(fact) || '已触及交易所偏离红线';
+  const nums = _devNumsText(fact);
+  return '❗【第' + NEW_DRAGON_LIFE_DEV_WARN_RULE_NO + '】' + names +
+    ' 的官方偏离值（9:25 竞价口径）' + head +
+    (nums ? '：' + nums : '') +
+    ' ⇒ 今天【竞价就出】，不要等盘中反抽；不跑当天容易吃大面。';
 }
 
 /** 第37条·b 卖点行文案（与买点侧同源，铁律 4） */
 export function newDragonLifeDevSellNote(fact) {
-
   const head = deviationStageText(fact) || '已触及交易所偏离红线';
   const nums = _devNumsText(fact);
   return '【第' + NEW_DRAGON_LIFE_DEV_WARN_RULE_NO + ' · ' + DEVIATION_SELL_TAG + '】' +
     '续命票官方偏离值（9:25 竞价口径）' + head + (nums ? '：' + nums : '') +
-    ' ⇒ 卖点动作【' + DEVIATION_SELL_TAG + '】= 竞价出掉，不要等收盘；不跑当天容易吃大面。';
+    ' ⇒ 卖点动作【' + DEVIATION_SELL_TAG + '】= 竞价就出，不要等收盘；不跑当天容易吃大面。';
 }
 
 /**
@@ -350,7 +369,7 @@ export function applyNewDragonLifeOverlay(plan, opts) {
 /**
  * ★★ [LIFE-DEV-WARN 2026-12-15 用户口径] 第三十七条·b 的【显示层】叠加：
  *   续命票当天官方偏离值（9:25 竞价口径）为 near / severe ⇒
- *   买点侧续命行改为黄色警告 + 「竞价出掉」，卖点侧同票同步【异动卖】。
+ *   整框红色 + 感叹号「竞价就出」，卖点侧同票同步【异动卖】。
  *
  * ⛔ 仅显示层：不改存档、不改选股结论、不改 buyNames / pickCount；
  *   用 `devFacts.auto`（恒竞价口径），⛔ 不用面板当前展示口径（收盘 toggle 不影响本条）。
@@ -368,6 +387,7 @@ export function applyNewDragonLifeDeviationWarning(plan, devFacts) {
   if (!facts || facts.size === 0) return plan;
 
   const warnNames = new Set();
+  const warnItems = [];
   const picks = src.picks.map(function (p) {
     if (!p || !p.name) return p;
     const nm = String(p.name).trim();
@@ -375,6 +395,7 @@ export function applyNewDragonLifeDeviationWarning(plan, devFacts) {
     const st = deviationRuleStage(f);
     if (!st) return p;
     warnNames.add(nm);
+    warnItems.push({ name: nm, stage: st, fact: f });
     return Object.assign({}, p, {
       buyActionTag: st === 'severe'
         ? NEW_DRAGON_LIFE_DEV_WARN_SEVERE_TAG
@@ -389,13 +410,32 @@ export function applyNewDragonLifeDeviationWarning(plan, devFacts) {
   });
   if (warnNames.size === 0) return plan;
 
-  const notes = (Array.isArray(src.notes) ? src.notes.slice() : []).concat([
-    '⚠️【第' + NEW_DRAGON_LIFE_DEV_WARN_RULE_NO + ' · 新龙续命】' +
-    Array.from(warnNames).join('、') +
-    ' 的官方偏离值（9:25 竞价口径）逼近/达到红线 ⇒ 买点侧黄色警告，' +
-    '卖点侧同步【' + DEVIATION_SELL_TAG + '】= 竞价出掉。'
-  ]);
-  const nb = Object.assign({}, src, { picks: picks, pickCount: picks.length, notes: notes });
+  const worstStage = warnItems.some(function (x) { return x.stage === 'severe'; })
+    ? 'severe'
+    : 'near';
+  const blockNote = newDragonLifeDevBlockNote(warnItems);
+  // ⛔ 警告态不能再留「冲高就出」的旧说明 —— 模板会整框改成竞价就出。
+  const keptNotes = (Array.isArray(src.notes) ? src.notes : []).filter(function (n) {
+    return !String(n || '').includes('冲高');
+  });
+  const notes = [blockNote].concat(keptNotes);
+  const nb = Object.assign({}, src, {
+    picks: picks,
+    pickCount: picks.length,
+    notes: notes,
+    devWarn: true,
+    devWarnStage: worstStage,
+    devWarnTitle: worstStage === 'severe'
+      ? NEW_DRAGON_LIFE_DEV_WARN_SEVERE_TITLE
+      : NEW_DRAGON_LIFE_DEV_WARN_TITLE,
+    devWarnSub: NEW_DRAGON_LIFE_DEV_WARN_SUB,
+    devWarnNote: blockNote,
+    devWarnRuleNo: NEW_DRAGON_LIFE_DEV_WARN_RULE_NO,
+    devWarnNames: Array.from(warnNames),
+    reason: '⚠️ 官方偏离值（9:25 竞价口径）逼近/达到交易所红线 ⇒ 续命票今天【竞价就出】，不再等盘中反抽。',
+    block: Object.assign({}, src.block, { topic: NEW_DRAGON_LIFE_DEV_WARN_BLOCK_TOPIC }),
+    ruleNo: NEW_DRAGON_LIFE_DEV_WARN_RULE_NO
+  });
   const out = Object.assign({}, plan, { newDragonLife: nb });
   if (plan.buy && typeof plan.buy === 'object') {
     out.buy = Object.assign({}, plan.buy, { newDragonLife: nb });

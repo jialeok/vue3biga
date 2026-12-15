@@ -1,5 +1,5 @@
 // new-dragon-life-dev-warn.test.js — 第三十七条·b（2026-12-15 用户口径）
-// 续命票官方偏离值（9:25 竞价口径）near/severe ⇒ 买点侧黄色警告「竞价出掉」+ 卖点侧【异动卖】。
+// 续命票官方偏离值（9:25 竞价口径）near/severe ⇒ 整框红色 + 感叹号「竞价就出」+ 卖点侧【异动卖】。
 // 纯显示层：不改存档、不改选股结论、不改 buyNames / pickCount。
 
 import { describe, it, expect } from 'vitest';
@@ -39,7 +39,7 @@ function _plan() {
 }
 
 describe('第三十七条·b · 续命票逼近红线（2026-12-15 用户口径）', function () {
-  it('near ⇒ 买点黄色警告 + 卖点异动卖，且不改原 plan', function () {
+  it('near ⇒ 整框红色警告 + 卖点异动卖，且不改原 plan', function () {
     const plan = _plan();
     const out = applyNewDragonLifeDeviationWarning(plan, new Map([
       ['电科网安', { ok: true, stage: 'near', dev10: 91.24, dev30: 82.91 }]
@@ -51,23 +51,30 @@ describe('第三十七条·b · 续命票逼近红线（2026-12-15 用户口径�
     expect(pick.lifeDevWarnStage).toBe('near');
     expect(pick.noBuyRowGray).toBe(false);
     expect(pick.actionNote).toContain('10日偏离 +91.24%');
-    expect(pick.actionNote).toContain('竞价直接出掉');
+    expect(pick.actionNote).toContain('竞价就出');
     expect(pick.actionNote).toContain('吃大面');
+    expect(out.newDragonLife.devWarn).toBe(true);
+    expect(out.newDragonLife.devWarnStage).toBe('near');
+    expect(out.newDragonLife.devWarnTitle).toContain('❗');
+    expect(out.newDragonLife.devWarnTitle).toContain('竞价就出');
+    expect(out.newDragonLife.devWarnSub).toContain('竞价就出');
+    expect(out.newDragonLife.block.topic).toContain('竞价就出');
+    expect(out.newDragonLife.notes.join('|')).not.toContain('冲高');
     expect(out.sell[0].items[0].sellActionTag).toBe(DEVIATION_SELL_TAG);
     expect(out.sell[0].items[0].sellActionTone).toBe(DEVIATION_SELL_TONE);
-    expect(out.sell[0].items[0].actionNote).toContain('竞价出掉');
+    expect(out.sell[0].items[0].actionNote).toContain('竞价就出');
     // 原 plan 一个字不动
     expect(plan.newDragonLife.picks[0].buyActionTag).toBe(NEW_DRAGON_LIFE_TAG);
     expect(plan.sell[0].items[0].sellActionTag).toBe('竞价卖（先卖后买）');
   });
 
-  it('severe ⇒ 用「越红线」标签，说明仍要求竞价出掉', function () {
+  it('severe ⇒ 用「越红线」标签，说明仍要求竞价就出', function () {
     const out = applyNewDragonLifeDeviationWarning(_plan(), new Map([
       ['电科网安', { ok: true, stage: 'severe', dev10: 101.2, dev30: 205.3 }]
     ]));
     expect(out.newDragonLife.picks[0].buyActionTag).toBe(NEW_DRAGON_LIFE_DEV_WARN_SEVERE_TAG);
     expect(out.newDragonLife.picks[0].actionNote).toContain('已达交易所严重异常波动标准');
-    expect(out.sell[0].items[0].actionNote).toContain('竞价出掉');
+    expect(out.sell[0].items[0].actionNote).toContain('竞价就出');
   });
 
   it('watch / 判不出 ⇒ 原样返回（watch 不是逼近红线）', function () {

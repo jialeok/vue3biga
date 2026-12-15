@@ -295,19 +295,25 @@
               <div
                 v-if="newDragonLife"
                 class="tvrb-new-dragon-life-buy"
-                :class="{ 'tvrb-abnormal-gray': abnormalGray }"
+                :class="{
+                  'tvrb-abnormal-gray': abnormalGray,
+                  'tvrb-new-dragon-life-buy--dev-warn': newDragonLife.devWarn
+                }"
               >
                 <div class="tvrb-new-dragon-life-label tvrb-selectable">
-                  <span class="tvrb-new-dragon-life-rule">第三十七条</span>
-                  <span class="tvrb-new-dragon-life-title">新龙续命 · 只持有（冲高就出）</span>
-                  <span class="tvrb-new-dragon-life-sub">昨日买过 · 今天绝不买入 · 冲高就卖</span>
+                  <span class="tvrb-new-dragon-life-rule">{{ newDragonLife.devWarn ? newDragonLife.devWarnRuleNo : '第三十七条' }}</span>
+                  <span class="tvrb-new-dragon-life-title">{{ newDragonLife.devWarn ? newDragonLife.devWarnTitle : '新龙续命 · 只持有（冲高就出）' }}</span>
+                  <span class="tvrb-new-dragon-life-sub">{{ newDragonLife.devWarn ? newDragonLife.devWarnSub : '昨日买过 · 今天绝不买入 · 冲高就卖' }}</span>
                 </div>
                 <div class="tvrb-new-dragon-life-note tvrb-selectable">
-                  今天建议空仓（第一题材平均竞价量比 &lt; 25、整段灰化），
-                  但这一只是【昨天买点侧已经买过】、今天【仍然是所在题材龙一】的票 ⇒
-                  龙头还在续命。<b>这一行不是买入信号</b>：今天绝不新开仓，只持有；
-                  竞价或盘中冲高就获利了结 —— 竞价涨停 ≈ +10% 已经到顶【必出】，一般 +5% 左右就可以走。
-                  <span class="tvrb-new-dragon-life-caveat">退潮题材不续命；越红线 / 逼近红线（34 / 36）优先。</span>
+                  <template v-if="newDragonLife.devWarn">{{ newDragonLife.devWarnNote }}</template>
+                  <template v-else>
+                    今天建议空仓（第一题材平均竞价量比 &lt; 25、整段灰化），
+                    但这一只是【昨天买点侧已经买过】、今天【仍然是所在题材龙一】的票 ⇒
+                    龙头还在续命。<b>这一行不是买入信号</b>：今天绝不新开仓，只持有；
+                    竞价或盘中冲高就获利了结 —— 竞价涨停 ≈ +10% 已经到顶【必出】，一般 +5% 左右就可以走。
+                  </template>
+                  <span class="tvrb-new-dragon-life-caveat">{{ newDragonLife.devWarn ? '❗ 只认 near / severe（10日≥90% / 30日≥180%）；watch 不算。' : '退潮题材不续命；越红线 / 逼近红线（34 / 36）优先。' }}</span>
                 </div>
                 <TvrbBuyBlock
                   :block="newDragonLife"
