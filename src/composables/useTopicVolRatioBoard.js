@@ -3730,7 +3730,13 @@ export function useTopicVolRatioBoard() {
    */
   function _manualTopicEditToday() {
     const m = getManualTopicEdit();
-    return !!(m && m.date && m.date === _getLocalTodayStr());
+    if (!m || !m.date || m.date !== _getLocalTodayStr() || !m.stock) return false;
+    // ★ [TOPIC-EDIT-SYNC 2026-12-16 用户口径] 只认【今天早盘竞价看板】里的股票：
+    //   常规组 / 龙头组 / 观察组 / 20日补 / 30日补 全在 boardRowSet.raw 里（与「合计 N 行」同源）；
+    //   ⛔ 不在当天看板里的股票，即使改了题材也不触发当天重算（避免影响大范围/未来日期）。
+    const rows = boardRowSet.value && boardRowSet.value.raw;
+    if (!rows || rows.size === 0) return false;   // 行集还没就绪 ⇒ 等 boardRowSet watch 再判
+    return rows.has(String(m.stock).trim());
   }
 
   /**
@@ -4391,6 +4397,14 @@ export function useTopicVolRatioBoard() {
   watch(currentInputsSig, function(sig) {
     if (!sig) return;             // 输入还判不出 ⇒ 不拿它做决定（§10）
     _recheckPlanSnapshotFreshness('inputs-healed');
+  });
+
+  // ★★ [TOPIC-EDIT-SYNC 2026-12-16 用户口径] 当天看板行集到货后再校验一次：
+  //   手动改题材时行集可能还没装完（尤其 20日/30日补位），此时 `_manualTopicEditToday()` 判不出
+  //   ⇒ 不能提前重算，也不能永久漏掉；行集一就绪就补一次复核。
+  watch(boardRowSet, function() {
+    if (!_manualTopicEditToday()) return;
+    _recheckPlanSnapshotFreshness('topic-edit-board-ready');
   });
 
   /**

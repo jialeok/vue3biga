@@ -797,6 +797,8 @@ describe('tvrb · [TDAY-FREEZE] 当天定稿不被题材库导入戳穿', () => 
     const comp = readFileSync('src/composables/useTopicVolRatioBoard.js', 'utf8');
     expect(comp).toContain('freezeTopicLibraryDay');
     expect(comp).toContain('_manualTopicEditToday()');
+    expect(comp).toContain('boardRowSet');
+    expect(comp).toContain('rows.has');
     expect(comp).toContain('_planHasStaleOtherTopic');
   });
 });
