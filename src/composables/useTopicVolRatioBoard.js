@@ -362,7 +362,7 @@ import { makeCoreTopicResolver } from '../logic/topic/core-category.js';
 // ★★ [BUY-SETTLE-2 2026-10-31 用户口径] 题材库（stock_topics）「就绪了吗」——
 //   买点侧门控的输入之一。判据语义见其 JSDoc：**为空即「题材分类结果不可信」**（§10 读取失败 ≠ 空）。
 //   ⛔ 别用 isCloudTopicsLoaded（那个回答的是「现在写回云端安全吗」，两个判据用途不同）。
-import { isTopicLibraryReady, isCloudTopicsLoaded, getTopicLibraryDigest, getTopicLibraryVersion, lookupTopicsByName, buildTopicCache, isHotDerivedTopicsReady } from '../data/stock-topics.js';
+import { isTopicLibraryReady, isCloudTopicsLoaded, getTopicLibraryDigest, getTopicLibraryVersion, getManualTopicEdit, lookupTopicsByName, buildTopicCache, isHotDerivedTopicsReady } from '../data/stock-topics.js';
 // ★ 分笔：与「分笔买卖」看板【同一份取数编排 + 同一份逐行实现】（§6 单一真相，⛔ 不另写一份）
 import { decorateTickRow } from '../logic/tick/tick-minute.js';
 import {
@@ -2129,6 +2129,7 @@ export function useTopicVolRatioBoard() {
     void getCoreTopicsVersion();                    // 增删改核心词 ⇒ 版本号变 ⇒ 重算指纹
     void getTempCoreTopicsToken();                  // [TEMP-CORE] 临时词新增/关停/恢复 ⇒ 指纹重算
     void getTopicLibraryVersion();                  // ★ [TOPIC-LIB-SIG] 手动改个股题材 ⇒ 指纹最后一段变
+    void getManualTopicEdit();                      // ★ [TOPIC-EDIT-SYNC] 手动纠错信号 ⇒ 允许今天重算
     if (!isCoreTopicsCloudLoaded()) return '';
     // 🔴 [TEMP-CORE] 临时词没读过之前【禁止算指纹】：此刻会退回主流表，指纹与存档不同 ⇒
     //   在数据没齐时把好存档判 stale 覆盖（§10/§11）。读失败也算「读过」，不会永久挂起。
@@ -3715,6 +3716,52 @@ export function useTopicVolRatioBoard() {
   });
   /** 北京「今天」（本地时区 ≈ 北京时间；仅用于判「是不是当天 ⇒ 要不要用竞价口径」） */
   function _bjToday() { return beijingTodayStr(); }
+
+  /**
+   * ★★ [TOPIC-EDIT-SYNC 2026-12-16 用户报障] 今天是否有「手动题材纠错」。
+   *
+   * 背景：12-16 首开股份在 09:28 已定稿时题材串为空 ⇒ 29 条候补把它灰化并写「题材【其它】判不出」；
+   *   用户 09:42 双击竞价量补了「机器人,房地产」⇒ 题材库指纹变了，但 [TDAY-FREEZE] 把今天
+   *   已定稿的结论冻住 ⇒ 页面灰化和文案永远是旧的那一份。
+   *
+   * 口径：**只有双击竞价量的手动纠错**才允许今天重算一次；别的看板/批量导入不置这个信号，
+   *   仍按 TDAY-FREEZE 冻结（11-16 收盘后换票的教训不能重演）。
+   *   是否跨过定稿冻结由 `resolvePlanSnapshotFreshness({ freezeTopicLibraryDay })` 判。
+   */
+  function _manualTopicEditToday() {
+    const m = getManualTopicEdit();
+    return !!(m && m.date && m.date === _getLocalTodayStr());
+  }
+
+  /**
+   * ★★ [TOPIC-EDIT-SYNC 2026-12-16] 兜底修复：定稿时某行题材是【其它】/判不出，
+   *   但现在题材库已经有这只票的真实题材 ⇒ 这份旧结论已经「不实事求是」，允许重算一次。
+   *
+   * 为什么需要兜底：用户 12-16 的这次编辑发生在修复部署之前，没有留下 manual 信号；
+   *   但计划行自己写着「所在题材【其它】」，而当前库已能查到 首开股份=房地产,机器人… ⇒
+   *   说明旧灰化/文案必然过期。⛔ 只修「旧行明确写着其它 + 现在有题材」这一种情况，
+   *   不扩大成「任何题材库变化都改今天」。
+   */
+  function _planHasStaleOtherTopic(plan) {
+    if (!plan) return false;
+    // lookupTopicsByName 依赖主题材缓存；未建好时先建一次（只读内存 / 不新增请求）
+    buildTopicCache();
+    let hit = false;
+    eachBuyBlock(plan, function(b) {
+      ((b && b.picks) || []).forEach(function(p) {
+        if (!p || !p.name) return;
+        const note = String(p.actionNote || '');
+        if (note.indexOf('【其它】') < 0) return;
+        const topics = lookupTopicsByName(String(p.name).trim());
+        if (topics && topics.size > 0) {
+          hit = true;
+          return;
+        }
+      });
+      if (hit) return;
+    });
+    return hit;
+  }
   /**
    * 票名 → 6 位代码。取值顺序（§10：拿不到就认「判不出」，⛔ 不猜）：
    *   ① 买点行自带的 code（最可靠，行本身就是按名册建的）
@@ -4040,14 +4087,24 @@ export function useTopicVolRatioBoard() {
           // 库里还没有 inputs_sig 列（已降级）⇒ ⛔ 不许把「缺字段」当过期，否则每次开页面都重算
           inputsSigSupported: isPlanSnapshotInputsSigSupported(),
           // ★★ [TDAY-FREEZE 2026-11-16 用户口径] 「收盘后也不能变」——
-          //   当天（= 正在看的这一天就是今天）已定稿且输入完整 ⇒ 个股题材串再变也不改今天的票。
+          //   当天（= 正在看的这一天就是今天）已定稿且输入完整 ⇒ 股票池/量比晚到等【输入】变化不改今天的票。
           //   历史日传 false ⇒ 复盘口径不变（用户 11-14：改了题材历史选票也要跟着改）。
-          freezeSettledDay: key === _getLocalTodayStr()
+          freezeSettledDay: key === _getLocalTodayStr(),
+          // ★★ [TOPIC-EDIT-SYNC 2026-12-16 用户口径] 但【手动双击竞价量改题材】是用户主动纠错，
+          //   今天也要允许按新题材重算一次（否则旧灰化 + 旧文案永远不更新）。
+          freezeTopicLibraryDay: key === _getLocalTodayStr() && !_manualTopicEditToday()
           // ★ [RULES-BUMP-ALL 2026-11-14 用户口径] ⛔ 不再传 `allowRulesInvalidation`：
           //   用户明确要求「规则升级后历史日也要重算一遍」（原话「这个和规则没有关吧？你重算一遍」）
           //   ⇒ 历史日与今天走同一条判据。切日期不飘移由内容 hash 指纹 + revision 幂等保证。
         });
-        snap.status = (verdict === 'stale') ? 'stale' : 'hit';
+        // ★★ [TOPIC-EDIT-SYNC 2026-12-16] 兜底：旧存档行写着「题材【其它】」，但当前库已有真实题材
+        //   （用户这次编辑发生在修复部署前，没有 manual 信号）⇒ 旧灰化/文案已过期，允许重算一次。
+        let finalVerdict = verdict;
+        if (finalVerdict === 'hit' && _planHasStaleOtherTopic(dec.plan) &&
+            String(snap.rulesSig || '') !== String(currentRulesSig.value || '')) {
+          finalVerdict = 'stale';
+        }
+        snap.status = (finalVerdict === 'stale') ? 'stale' : 'hit';
         planSnapshot.value = snap;
         if (snap.status === 'hit') {
           // 把定稿闩也占位：否则 buySelSig watch 会再发布一份【重算】结论盖在屏幕上。
@@ -4301,11 +4358,19 @@ export function useTopicVolRatioBoard() {
       inputsSig: currentInputsSig.value,
       // 库里还没有 inputs_sig 列（已降级）⇒ ⛔ 不许把「缺字段」当过期，否则每次开页面都重算
       inputsSigSupported: isPlanSnapshotInputsSigSupported(),
-      // ★★ [TDAY-FREEZE 2026-11-16] 同 `_loadPlanSnapshot`：当天已定稿 ⇒ 题材库变化不改今天的结论
-      freezeSettledDay: d === _getLocalTodayStr()
+      // ★★ [TDAY-FREEZE 2026-11-16] 同 `_loadPlanSnapshot`：股票池/量比晚到等【输入】变化
+      //   不改今天的结论；但手动双击竞价量纠错（TOPIC-EDIT-SYNC 2026-12-16）例外。
+      freezeSettledDay: d === _getLocalTodayStr(),
+      freezeTopicLibraryDay: d === _getLocalTodayStr() && !_manualTopicEditToday()
       // ★ [RULES-BUMP-ALL 2026-11-14] 同上：历史日也按新规则重算（该选项已删除）
     });
-    if (verdict !== 'stale' || s.status === 'stale') return;
+    // ★★ [TOPIC-EDIT-SYNC 2026-12-16] 旧存档里的「题材【其它】」现在有真实题材 ⇒ 允许重算一次。
+    let finalVerdict = verdict;
+    if (finalVerdict !== 'stale' && _planHasStaleOtherTopic(s.plan) &&
+        String(s.rulesSig || '') !== String(currentRulesSig.value || '')) {
+      finalVerdict = 'stale';
+    }
+    if (finalVerdict !== 'stale' || s.status === 'stale') return;
     planSnapshot.value = Object.assign({}, s, { status: 'stale', reason: reason || 'rules-changed' });
     _buyPublished.value = null;   // 解冻：让 data.plan 按新核心词 / 新输入重算
     _buyRelease.value = '';       // 放行闩也清掉，保证重新定稿并写入新指纹

@@ -773,6 +773,32 @@ describe('tvrb · [TDAY-FREEZE] 当天定稿不被题材库导入戳穿', () => 
       expect(line).not.toMatch(/freezeSettledDay:\s*true\b/);      // ⛔ 写死 true 会把历史日也冻住
     });
   });
+
+  it('⑦ 🔴 手动题材纠错（freezeTopicLibraryDay=false）⇒ 今天已定稿也 stale', () => {
+    const snap = { status: 'hit', rulesSig: SIG_A, inputsSig: 'v1:111' };
+    expect(resolvePlanSnapshotFreshness(snap, {
+      rulesSig: SIG_B, coreTopicsLoaded: true, inputsSig: 'v1:111',
+      freezeSettledDay: true, freezeTopicLibraryDay: false
+    })).toBe('stale');
+    // 规则段也变时仍 stale（用户主动改规则）
+    expect(resolvePlanSnapshotFreshness(snap, {
+      rulesSig: SIG_RULE, coreTopicsLoaded: true, inputsSig: 'v1:111',
+      freezeSettledDay: true, freezeTopicLibraryDay: false
+    })).toBe('stale');
+  });
+
+  it('⑧ 🔴 接线锁：双击竞价量保存必须写入 manual 信号 + 日期，题材库必须暴露手动信号', () => {
+    const auction = readFileSync('src/composables/useAuctionBoard.js', 'utf8');
+    expect(auction).toContain('manual: true');
+    expect(auction).toContain('date: uiStore.currentDate');
+    const topics = readFileSync('src/data/stock-topics.js', 'utf8');
+    expect(topics).toContain('getManualTopicEdit');
+    expect(topics).toContain('state._manualTopicEdit');
+    const comp = readFileSync('src/composables/useTopicVolRatioBoard.js', 'utf8');
+    expect(comp).toContain('freezeTopicLibraryDay');
+    expect(comp).toContain('_manualTopicEditToday()');
+    expect(comp).toContain('_planHasStaleOtherTopic');
+  });
 });
 
 // ══════════════════════════════════════════════════════════════════════════════════════════

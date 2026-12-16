@@ -2130,7 +2130,13 @@ export function useAuctionBoard() {
     // ── ① 写共享题材库（replace：本次传入即最终结果，可真删题材）──────────────────
     const stockCode = getStockCode(stockName) || item.code || '';
     try {
-      const res = await pushStockTopicsToCloud(stockName, topicsArr, stockCode, { mode: 'replace' });
+      const res = await pushStockTopicsToCloud(stockName, topicsArr, stockCode, {
+        mode: 'replace',
+        // ★ [TOPIC-EDIT-SYNC 2026-12-16] 双击竞价量的手动纠错：写成功后允许题材量比
+        //   重新计算【今天】已定稿的 29 条候补；其它看板/批量导入不传，仍遵守 TDAY-FREEZE。
+        manual: true,
+        date: uiStore.currentDate
+      });
       if (res && res.skipped === 'empty-topics-guard') {
         showWarningToast('⚠️ 题材已清空，但未写入共享题材库：共享库不允许整只清空（会影响三个看板与全部历史日期）。', 6000);
       }

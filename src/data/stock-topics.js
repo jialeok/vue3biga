@@ -117,6 +117,31 @@ import { state } from '../logic/app-state.js';
             return state._topicLibVersion || 0;
         }
 
+        /**
+         * ★★ [TOPIC-EDIT-SYNC 2026-12-16 用户报障] 手动题材编辑信号（双击竞价量保存）。
+         *
+         * 为什么需要单独信号：`getTopicLibraryVersion()` 只说明「题材库变过」，分不清是
+         *   · 用户在早盘竞价看板手动纠错（双击竞价量 → 保存）；还是
+         *   · 别的看板 / 批量导入静默写了题材库。
+         * 前者是用户主动改错，**当天题材量比已定稿也应该重算**；
+         * 后者仍遵守 [TDAY-FREEZE]（当天结论只出一次，避免 11-16 那种收盘后换票）。
+         *
+         * 本字段由 `pushStockTopicsToCloud(..., { manual:true, date })` 在写库成功后置位；
+         * 是响应式 state 字段，`useTopicVolRatioBoard` 的 rulesSig 会 `void` 它建立依赖。
+         *
+         * @returns {{token:number,date:string,stock:string,at:string}|null}
+         */
+        export function getManualTopicEdit() {
+            const m = state._manualTopicEdit;
+            if (!m || !m.token) return null;
+            return {
+                token: Number(m.token) || 0,
+                date: String(m.date || '').trim(),
+                stock: String(m.stock || '').trim(),
+                at: String(m.at || '')
+            };
+        }
+
         /** 仅供测试 / 诊断 */
         export function _resetStockTopicsMemo() {
             _topicsMemo.reset();
@@ -204,6 +229,17 @@ import { state } from '../logic/app-state.js';
             // ★ [TOPIC-LIB-SIG 2026-11-12] 用户手动改题材 ⇒ 版本号 +1（指纹随之变 ⇒ 选股存档判过期、
             //   连历史日期一起重算 —— 用户口径「之前那些选票也要根据我手动改的题材变化」）
             state._topicLibVersion = (state._topicLibVersion || 0) + 1;
+            // ★ [TOPIC-EDIT-SYNC 2026-12-16] 双击竞价量的手动纠错 ⇒ 单独记一笔
+            //   （useTopicVolRatioBoard 据此允许【今天】已定稿的 29 条候补重算一次）。
+            if (opts && opts.manual === true) {
+                const prev = state._manualTopicEdit || {};
+                state._manualTopicEdit = {
+                    token: (Number(prev.token) || 0) + 1,
+                    date: String(opts.date || '').trim(),
+                    stock: trimmedName,
+                    at: new Date().toISOString()
+                };
+            }
             if (state._topicCacheBuilt && state._topicCache) {
                 state._topicCache[trimmedName] = new Set(mergedTopics);
                 if (replaceMode) {

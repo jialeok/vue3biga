@@ -756,10 +756,13 @@ function _frozenOk(sig) {
  * @param {object} snap { status, rulesSig, inputsSig }
  * @param {object} opts { rulesSig, coreTopicsLoaded, inputsSig }
  *        ★ [TDAY-FREEZE 2026-11-16] `freezeSettledDay`：本存档是不是【今天】的（`date === 今天`）。
- *          为 true 且存档输入完整 ⇒ **当天的结论只出一次**：
- *            · 个股题材串（`stock_topics` 手动导入 / 别的看板同步）变了 ⇒ 不重算；
- *            · 「股票池 / 量比后来补齐」导致输入完整度变了 ⇒ 也不重算；
+ *          为 true 且存档输入完整 ⇒ **当时段结论只出一次**：
+ *            · 「股票池 / 量比后来补齐」导致输入完整度变了 ⇒ 不重算；
  *            · 唯一例外 = 存档当时竞价榜就没就绪（`v?:0xx` → `v?:1xx`）⇒ 仍重算（11-11 那类残缺自愈）。
+ *        ★ [TOPIC-EDIT-SYNC 2026-12-16] `freezeTopicLibraryDay`：只控制【题材库段】。
+ *          缺省 = 跟随 `freezeSettledDay`（保持旧调用方行为）；
+ *          用户双击竞价量手动纠错后传 false ⇒ 即使今天已定稿，也允许按新题材重算一次；
+ *          其它看板 / 批量导入不传 ⇒ 仍按 TDAY-FREEZE 冻结，避免收盘后换票。
  *          规则段（版本 / 核心词）变化一律仍判 stale（用户主动改规则必须立即生效）。
  *          历史日传 false ⇒ 行为与原来逐字一致。
  * @returns {'hit'|'stale'|'unknown'} unknown = 不是有效存档状态，本判据不管
@@ -767,6 +770,10 @@ function _frozenOk(sig) {
 export function resolvePlanSnapshotFreshness(snap, opts) {
   const s = snap || {};
   const o = opts || {};
+  // ★ [TOPIC-EDIT-SYNC] 题材库段是否冻结：未显式传时沿用旧的 freezeSettledDay 语义。
+  const freezeTopicLibraryDay = (o.freezeTopicLibraryDay === undefined)
+    ? (o.freezeSettledDay === true)
+    : (o.freezeTopicLibraryDay === true);
   if (s.status !== 'hit' && s.status !== 'stale') return 'unknown';
   if (o.coreTopicsLoaded !== true) return 'hit';
   // ★★ [NEW-CYCLE-PENDING 2026-12-02 用户报障] 第四十条的判定事实必须随结论一起存档：
@@ -845,11 +852,12 @@ export function resolvePlanSnapshotFreshness(snap, opts) {
     //   ⛔ 也不冻结「规则版本 / 核心词」：那是用户主动改规则，必须立即生效（base 段照旧比）。
     //   §10：存档输入不完整（不是 v1:111）⇒ **不冻结** —— 残缺结论允许数据补齐后自动纠错一次。
     if (curTop && oldTop !== curTop) {
-      if (o.freezeSettledDay === true && _frozenOk(s.inputsSig)) {
-        if (oldBase === curBase) return 'hit';      // 规则没变 ⇒ 今天的结论就是定稿，不许再动
+      if (freezeTopicLibraryDay === true && _frozenOk(s.inputsSig)) {
+        if (oldBase === curBase) return 'hit';      // 规则没变 + 非手动纠错 ⇒ 今天的结论就是定稿
         return 'stale';                             // 规则变了（用户主动）⇒ 仍然重算
       }
-      return 'stale';                               // ★ 历史日：按用户口径一律重算
+      // ★ [TOPIC-EDIT-SYNC] 手动纠错（freezeTopicLibraryDay=false）或历史日 ⇒ 按新题材重算
+      return 'stale';
     }
     if (oldBase === curBase) return 'hit';             // 题材库没变、规则也没变
     // ★★ [RULES-BUMP-ALL 2026-11-14 用户口径 · 推翻 [RULES-BUMP-GUARD]] 规则升级（bump
