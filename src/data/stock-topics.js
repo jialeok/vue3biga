@@ -640,12 +640,18 @@ import { state } from '../logic/app-state.js';
             if (!stockName) return null;
             const key = String(stockName).trim();
             if (!key) return null;
-            if (!state._topicCacheBuilt || !state._topicCache) return null;
-            const exact = state._topicCache[key];
-            if (exact && exact.size > 0) return exact;
-            const nk = normalizeStockName(key);
-            const norm = (nk && state._topicCacheNorm) ? state._topicCacheNorm[nk] : null;
-            if (norm && norm.size > 0) return norm;
+            if (state._topicCacheBuilt && state._topicCache) {
+                const exact = state._topicCache[key];
+                if (exact && exact.size > 0) return exact;
+                const nk = normalizeStockName(key);
+                const norm = (nk && state._topicCacheNorm) ? state._topicCacheNorm[nk] : null;
+                if (norm && norm.size > 0) return norm;
+            }
+            // ★ [TOPIC-EDIT-SYNC 2026-12-16] 主题材缓存还没建好时，直接回退云端库缓存：
+            //   手动改题材后的兜底判断（旧存档行写着「其它」）必须能读到刚写入的题材，
+            //   ⛔ 不能因为 _topicCacheBuilt=false 就误判「没有题材」。
+            const cloud = (state._cloudTopicsCache && state._cloudTopicsCache[key]) || null;
+            if (cloud && cloud.size > 0) return cloud;
             return null;
         }
 
