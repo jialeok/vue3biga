@@ -1189,6 +1189,13 @@ describe('[DEV-BASIS-TOGGLE] 竞价口径 toggle 的全链路（源码锁：断�
     expect(body).not.toContain('load(');
   });
 
+  it('卖点侧票的 code 也必须参与偏离值解析（否则 sell-only 票永远显示 —）', () => {
+    const block = board.slice(board.indexOf('const _devPickCode'), board.indexOf('function _bjToday'));
+    expect(block).toContain('plan.sell');
+    expect(block).toContain('it.code');
+    expect(block).toContain('m.set(String(it.name).trim(), String(it.code).trim())');
+  });
+
   it('收盘后必须绕过 9:25 的读缓存，否则切到收盘口径还是旧数', () => {
     // ★ [PERF-DEV] 但只绕到「第一次确认今天收盘腿已入库」为止（见 [PERF-DEV] 那组）
     expect(comp).toContain('const fresh = isToday && hhmm >= DEV_CLOSE_HHMM && !_closeSeen.has(asOf)');

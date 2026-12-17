@@ -3711,6 +3711,16 @@ export function useTopicVolRatioBoard() {
           if (p && p.name && p.code) m.set(String(p.name).trim(), String(p.code).trim());
         });
       });
+      // ★★ [DEV-SELL-CODE 2026-12-17 用户报障 首开股份官方偏离值显示「-」] 
+      //   卖点侧（昨日买过、今天要决定怎么卖）的 code 也必须参与解析：
+      //   `deviationUniverse` 明明收了卖点票，但这里只扫买点块 ⇒ sell-only 票取不到 code
+      //   ⇒ pickBaseIndexForCode('') 为空 ⇒ 整个 fact ok:false ⇒ 面板写「—」。
+      //   12-17 首开股份就是典型：它只在 plan.sell 里，plan.sell.item.code=600376。
+      (Array.isArray(plan.sell) ? plan.sell : []).forEach(function (g) {
+        ((g && g.items) || []).forEach(function (it) {
+          if (it && it.name && it.code) m.set(String(it.name).trim(), String(it.code).trim());
+        });
+      });
     }
     return m;
   });
