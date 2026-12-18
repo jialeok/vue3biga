@@ -2237,6 +2237,17 @@ export function useTopicVolRatioBoard() {
   const _ncWindowPhase = computed(function() {
     const d = String(currentDate.value || '').trim();
     if (!d) return null;
+    // ★★ [NC-REACTIVE 2026-12-18 事故：9:26 结论没落库 ⇒ 导入题材后重算变票]
+    //   本 computed 读的 `getRecentMultiData()`（全表内存缓存）与 `computeAuctionBoardTotal`
+    //   （app-core 的 getTodayGroupList）都是【非响应式内存】；不挂下面两个信号，冷启动首帧
+    //   若数据还没装载，就会把 `{ok:false, 今天的计数未到}` 缓存到切日期为止 ——
+    //   结果：`plan.newCycleWindow.ok=false` ⇒ `_persistPlanSnapshot` 整轮拒绝落库
+    //   ⇒ 9:26 屏幕上的结论没有存档 ⇒ 之后重新进入（如导入题材后回来）没有存档可命中，
+    //   按新题材库重算并首次落库 ⇒ 用户看到「选股结果变了」。
+    //   · version：数据装载 / 刷新信号（与 `data` computed 同一条依赖，见下方 `void version.value`）
+    //   · isRecentMultiHydrated：recent_multi_data 是否已尝试拉取（reactive ref，hydrate 完成自动重算）
+    void version.value;
+    void isRecentMultiHydrated();
     const rm = getRecentMultiData() || {};
     const scanned = scanNewCycleCountsBackward({
       today: d,
@@ -4491,6 +4502,17 @@ export function useTopicVolRatioBoard() {
     //   「判不出 ⇒ 旧规则照常出票」⇒ 一旦定稿/存档就永久错。⇒ 与 buyPending / divergePending
     //   同一位置、同一语义：**输入没齐，不许定稿**。硬兜底（netHardStalled）可穿透。
     if (plan && plan.newCyclePending && !netHardStalled.value) return;
+    // ★★ [NC-REACTIVE 2026-12-18] 第四十/四十一/四十二/四十三条依赖的计数事实没就绪（ok !== true）
+    //   ⇒ 与 newCyclePending 同一语义：**不许放行**。
+    //   否则屏幕冻结的是一份「判不出 ⇒ 旧规则」的结论，而 `_persistPlanSnapshot` 又会因
+    //   `ok !== true` 整轮拒绝落库 ⇒ 9:26 看到的结论没有存档；之后重新进入页面（例如导入题材后
+    //   回来）没有存档可命中，就会用新题材库重算并首次落库 ⇒ 用户看到「选股结果变了」。
+    //   硬兜底（netHardStalled）仍可穿透，避免上游真的算不出来时永久停在占位。
+    if (plan && !netHardStalled.value && (
+      !plan.newCycle || plan.newCycle.ok !== true ||
+      !plan.afterFirst100 || plan.afterFirst100.ok !== true ||
+      !plan.newCycleWindow || plan.newCycleWindow.ok !== true
+    )) return;
     _buyRelease.value = key;
     // ★★★ [BUY-PUBLISH 2026-10-31 · 第五版] **放行 = 定稿**：把这一刻的 plan 冻结成屏幕的唯一来源。
     //   ⛔ 同一天只发布一次 —— 之后再怎么放行、指纹再怎么变都不覆盖（覆盖就等于「又变了」）。
@@ -4507,6 +4529,34 @@ export function useTopicVolRatioBoard() {
     }
     _dbgLog('[TVRB-BUY-SETTLE] ' + currentDate.value + ' 选股结果定稿 ⇒ 放行（放行时在途 ' +
       netInflight.value + (netHardStalled.value ? '，硬兜底' : (netStalled.value ? '，名单已就绪' : '')) + '）');
+  });
+  // ★★ [PERSIST-RETRY 2026-12-18] 屏幕已定稿但存档还没写成（例如定稿那一刻存档状态仍是 loading /
+  //   empty 尚未落定，或某条事实刚翻 true）⇒ 条件一满足立刻补写一次。
+  //   目的：杜绝「屏幕上有结论、库里没存档」—— 否则重新进入页面读不到存档就会重算，结果可能变票。
+  //   ⛔ 只补写【已经定稿的那一份 `_buyPublished.plan`】，不重算、不改屏。
+  watch(function() {
+    const p = data.value && data.value.plan;
+    const s = planSnapshot.value;
+    if (!p || !s || s.date !== currentDate.value) return '';
+    return [
+      s.status,
+      !!(p.newCycle && p.newCycle.ok),
+      !!(p.afterFirst100 && p.afterFirst100.ok),
+      !!(p.newCycleWindow && p.newCycleWindow.ok),
+      p.buyPending ? 1 : 0,
+      p.divergePending ? 1 : 0,
+      p.buyDataGate && p.buyDataGate.blocked ? 1 : 0
+    ].join('|');
+  }, function(sig) {
+    const pub = _buyPublished.value;
+    if (!pub || !pub.date || pub.date !== currentDate.value) return;
+    const snap = planSnapshot.value;
+    if (snap && snap.date === pub.date && snap.status === 'hit') return;
+    if (!sig) return;
+    const parts = sig.split('|');
+    if (parts[1] !== 'true' || parts[2] !== 'true' || parts[3] !== 'true') return;
+    if (parts[4] === '1' || parts[5] === '1' || parts[6] === '1') return;
+    _persistPlanSnapshot(pub.date, pub.plan);
   });
   watch(buySelSig, function(sig) {
     const wasLocked = _buyQuiesce.locked.value;

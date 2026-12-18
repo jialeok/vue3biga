@@ -64,7 +64,7 @@
 //   §32 幂等：任何时候重跑都不会产生重复行或错值。
 // ============================================================================
 
-const VERSION = 'r30-edge-2026-12-11';
+const VERSION = 'r30-edge-2026-12-18';
 
 const TOKEN = 'range30-cron-2026'; // 与 db/create_range30_cron.sql 一致
 
@@ -86,7 +86,7 @@ const GAP_MS = 250; // 批间最小间隔（上游瞬时高并发会 429 / code=
 const REQ_TIMEOUT_MS = 25000;
 const ATTEMPTS = 3;
 
-const TOTAL_BUDGET_MS = 120000; // 总预算：超时就停手，已写部分保留（§11）
+const TOTAL_BUDGET_MS = 105000; // 总预算：超时就停手，已写部分保留（§11）；留 15s 给 pg_net 的 120s 超时
 const WATCHLIST_WAIT_MS = 40000; // 仅「09:25 之后」的 open 跑才等名单落库（09:05/09:20 那两趟不等）
 const WATCHLIST_POLL_MS = 5000;
 const PAGE = 1000; // PostgREST 单次响应上限（静默截断，必须分页）
@@ -203,14 +203,27 @@ function barsOf(items: unknown): Bar[] {
   return out;
 }
 
+/** 从上游错误文案里取「Retry after N ms」（fuyao-proxy 限流时会给精确等待时长） */
+function retryAfterMsOf(msg: string): number {
+  const m = /Retry after\s+(\d+)\s*ms/i.exec(msg || '');
+  const n = m ? Number(m[1]) : 0;
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
 /** 调 fuyao-proxy（超时 + 重试 + 退避）；信封 code !== 0 视为失败 */
 async function fyGet(path: string, params: Record<string, string>): Promise<Record<string, unknown>> {
   const url = new URL(FUYAO_PROXY);
   url.searchParams.set('path', path);
   for (const k of Object.keys(params)) url.searchParams.set(k, params[k]);
   let lastErr: unknown = null;
-  for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
-    if (attempt > 0) await sleep(300 * attempt);
+  // ★ [R30-RATE 2026-12-18] 上游限流（实测：`Rate limit exceeded … Retry after 37184ms`）必须按它给的
+  //   Retry after 等待再重试；旧版只有 300ms 退避 ⇒ 12-18 只算成 290/702 只、宽池大面积缺失。
+  //   额外给 3 次机会专供限流重试；普通错误仍按 ATTEMPTS 次。
+  const maxAttempts = ATTEMPTS + 3;
+  let pause = 0;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    if (pause > 0) { await sleep(pause); pause = 0; }
+    else if (attempt > 0) await sleep(300 * attempt);
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), REQ_TIMEOUT_MS);
     try {
@@ -226,6 +239,9 @@ async function fyGet(path: string, params: Record<string, string>): Promise<Reco
       return (json.data ?? {}) as Record<string, unknown>;
     } catch (e) {
       lastErr = e;
+      const msg = e instanceof Error ? e.message : String(e);
+      const wait = retryAfterMsOf(msg);
+      if (wait > 0 && attempt < maxAttempts - 1) pause = Math.min(wait + 300, 45000);
     } finally {
       clearTimeout(timer);
     }

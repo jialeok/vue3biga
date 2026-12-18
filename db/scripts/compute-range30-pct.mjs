@@ -170,11 +170,31 @@ async function fyGet(path, params) {
   for (const k in params) {
     if (params[k] !== undefined && params[k] !== null) url.searchParams.set(k, params[k]);
   }
-  const r = await fetch(url.toString(), { headers: sbHeaders, signal: AbortSignal.timeout(FY_TIMEOUT_MS) });
-  if (!r.ok) throw new Error('fuyao-proxy HTTP ' + r.status);
-  const j = await r.json();
-  if (!j || j.code !== 0) throw new Error('fuyao code=' + (j && j.code) + ' ' + ((j && j.message) || ''));
-  return j.data || {};
+  // ★ [R30-RATE 2026-12-18] 上游限流会回「Rate limit exceeded … Retry after N ms」；
+  //   必须按它给的等待时长重试（最多 4 次），⛔ 直接抛错会让整批票缺 30 日涨幅。
+  let lastErr = null;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const r = await fetch(url.toString(), { headers: sbHeaders, signal: AbortSignal.timeout(FY_TIMEOUT_MS) });
+    if (!r.ok) {
+      lastErr = new Error('fuyao-proxy HTTP ' + r.status);
+      await new Promise((res) => setTimeout(res, 400 * (attempt + 1)));
+      continue;
+    }
+    const j = await r.json();
+    if (!j || j.code !== 0) {
+      const msg = 'fuyao code=' + (j && j.code) + ' ' + ((j && j.message) || '');
+      lastErr = new Error(msg);
+      const m = /Retry after\s+(\d+)\s*ms/i.exec(msg);
+      const wait = m ? Number(m[1]) : 0;
+      if (wait > 0 && attempt < 4) {
+        await new Promise((res) => setTimeout(res, Math.min(wait + 300, 45000)));
+        continue;
+      }
+      break;
+    }
+    return j.data || {};
+  }
+  throw lastErr || new Error('fuyao 调用失败');
 }
 
 /** 同花顺 item 数组 → [{ymd, close}]（只要 close>0 的合法 bar） */
