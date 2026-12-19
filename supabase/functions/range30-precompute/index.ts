@@ -725,6 +725,10 @@ async function runRange30Precompute(o: RunOpts): Promise<Record<string, unknown>
   // ④.5 [R30-R20WIDE 2026-12-19] 20 日宽池（近 20 交易日名单并集）：close 轮顺手补 leg='close'
   //   只补缺、⛔ 不覆盖（已有行由 range20-precompute / 本函数先前写过，值同口径）。
   let need20 = new Set<string>();
+  // [R20AUC-OPEN 2026-12-19] 20 日宽池的 auc 腿与 close 腿只差 T 腿（open/昨收-1）⇒ close 轮
+  //   用同一批日线顺手把缺的 auc 腿也补上（⛔ 否则只扩 close 腿 ⇒ 竞价成员榜 cover-low 回落收盘口径，
+  //   12-18 补位成员会从「…北特科技…」变成「…格尔软件…」）。
+  let need20auc = new Set<string>();
   if (o.mode === 'close' && !o.skip20) {
     try {
       const pool20 = await buildUniverse(o.date, cal, logs, UNIVERSE20_TRADING_DAYS);
@@ -733,10 +737,15 @@ async function runRange30Precompute(o: RunOpts): Promise<Record<string, unknown>
       pool20.forEach((t) => {
         if (!have20.has(t.stock) && /^\d{6}$/.test(t.code)) need20.add(t.stock);
       });
+      const have20auc = await existingStocks20(o.date, 'auc');
+      pool20.forEach((t) => {
+        if (!have20auc.has(t.stock) && /^\d{6}$/.test(t.code)) need20auc.add(t.stock);
+      });
       stat.r20Targets = pool20.length;
       stat.r20Existing = have20.size;
       stat.r20Need = need20.size;
-      logs.push('[range20-wide] 池 ' + pool20.length + ' 已有 close ' + have20.size + ' 待补 ' + need20.size);
+      logs.push('[range20-wide] 池 ' + pool20.length + ' 已有 close ' + have20.size + ' 待补 ' + need20.size
+        + ' ｜已有 auc ' + have20auc.size + ' 待补 ' + need20auc.size);
     } catch (e) {
       logs.push('20 日宽池读取失败（本次只算 30 日）: ' + (e instanceof Error ? e.message : String(e)));
     }
@@ -756,17 +765,17 @@ async function runRange30Precompute(o: RunOpts): Promise<Record<string, unknown>
     todo = targets.filter((t) => !have.has(t.stock));
   }
   // 20 日宽池待补的票也要进 todo（它可能已经有 30 日行 ⇒ 上面的过滤会把它漏掉）
-  if (need20.size > 0) {
+  if (need20.size > 0 || need20auc.size > 0) {
     const inTodo = new Set(todo.map((t) => t.stock));
     targets.forEach((t) => {
-      if (need20.has(t.stock) && !inTodo.has(t.stock)) {
+      if ((need20.has(t.stock) || need20auc.has(t.stock)) && !inTodo.has(t.stock)) {
         todo.push(t);
         inTodo.add(t.stock);
       }
     });
   }
   // skip30（heal 第②趟）：只算 20 日宽池待补的票，⛔ 不白烧 30 日的取价
-  if (o.skip30) todo = todo.filter((t) => need20.has(t.stock));
+  if (o.skip30) todo = todo.filter((t) => need20.has(t.stock) || need20auc.has(t.stock));
   stat.need = todo.length;
   if (todo.length === 0) {
     stat.ok = true;
@@ -860,6 +869,22 @@ async function runRange30Precompute(o: RunOpts): Promise<Record<string, unknown>
               pct: r20.pct.toFixed(2),
               days: r20.days,
               leg: 'close',
+              updated_at: nowIso,
+            });
+          }
+        }
+        // [R20AUC-OPEN 2026-12-19] 20 日竞价腿（同一批日线，T 腿 = 开盘价/昨收-1）⇒ 与 close 腿同步补齐
+        if (need20auc.has(stock)) {
+          const r20a = range20Auc(bars, o.date, null);
+          if (!r20a) {
+            stat.r20Undecidable++;
+          } else {
+            r20rows.push({
+              date: o.date,
+              stock,
+              pct: r20a.pct.toFixed(2),
+              days: r20a.days,
+              leg: 'auc',
               updated_at: nowIso,
             });
           }
