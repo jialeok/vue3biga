@@ -38,6 +38,10 @@
 //     所以不影响「屏幕序号 == 文案第 N 名」这件事；若把它们也留空，列表尾部会是一串空号，
 //     看着像渲染坏了。想改成「缺值也空号」的话，在这里加一个 hasValueOf 入参即可（⛔ 别在 UI 侧改）。
 
+// [BOARD-RANK-TABLE 2026-12-19] 主板判据收归 board-rank-table.js（唯一实现，§6）：
+//   序号 / 市龙标签 / 规则扫描都用同一把尺子（代码缺失=未知=按主板），⛔ 不再各处各写一份。
+import { isMainForRank } from './board-rank-table.js';
+
 /** 区间涨幅模式判定（唯一一处，⛔ 别在调用方各写一份） */
 export function isRangeRankMode(sortState) {
   const s = sortState || {};
@@ -67,8 +71,11 @@ export function buildMainBoardSeq(items, sortState) {
       out[i] = { seqNo: 0, seqBlank: false };
       continue;
     }
-    // 非主板 ⇒ 位置不动、只是不占号（⚠️ 判据见文件头，与规则层排名同一条）
-    if (it && it.isHighLimitBoard === true) {
+    // 非主板 ⇒ 位置不动、只是不占号（判据唯一实现：board-rank-table#isMainForRank，§6）
+    //   行上有 code 时按 code 判（与名次表同一链）；老调用方只给 isHighLimitBoard 时沿用旧标记。
+    const _hasCode = !!(it && it.code !== undefined && String(it.code || '').trim() !== '');
+    const _nonMain = _hasCode ? !isMainForRank(it.code) : !!(it && it.isHighLimitBoard === true);
+    if (_nonMain) {
       out[i] = { seqNo: 0, seqBlank: true };
       continue;
     }

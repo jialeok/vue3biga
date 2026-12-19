@@ -70,13 +70,19 @@ describe('[R30-FIRSTPAINT] 首帧必须比粗筛先发出来', () => {
     expect(norm(SRC)).toContain('⇒ 跳过粗筛/精算');
   });
 
-  it('排名口径必须与最终结论一致：门槛 RANGE30_MIN_LEGS + 只主板', () => {
+  it('排名口径必须与最终结论一致：门槛 RANGE30_MIN_LEGS + 只主板（单一实现 board-rank-table）', () => {
+    // [BOARD-RANK-TABLE 2026-12-19] 排序/门槛/只主板已收归 board-rank-table.js#selectRange30Leaders，
+    //   _rankFromCloud 只委托调用（口径唯一，不再在两条路径各写一份 rankLeaders）。
     const i = SRC.indexOf('function _rankFromCloud(');
     expect(i).toBeGreaterThan(-1);
     const body = norm(SRC.slice(i, i + 2000));
+    expect(body).toContain('selectRange30Leaders(');
     expect(body).toContain('minDays: RANGE30_MIN_LEGS,');
-    expect(body).toContain('mainBoardOnly: true');
     expect(body).toContain('limit: limit');
+    const MOD = norm(fs.readFileSync(path.join(ROOT, 'src/logic/auction/board-rank-table.js'), 'utf8'));
+    expect(MOD).toContain('export function selectRange30Leaders(');
+    expect(MOD).toContain('isMainForSelection(');
+    expect(MOD).toContain('days < minDays');
   });
 });
 

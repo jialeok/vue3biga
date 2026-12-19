@@ -36,7 +36,7 @@ export const MARKET_DRAGON_TOP_N = 5;
 
 // [MAIN-BOARD-RANK 2026-10-24 用户口径] 「市龙N」与「总龙N」同一条纪律：只发给主板，
 //   非主板（创业板/科创板/北交所）**不占名次**。判据走 limit-up.js 的唯一实现（§6），⛔ 不手写前缀。
-import { isMainBoardRankEligible } from './limit-up.js';
+import { isMainForRank } from './board-rank-table.js';
 
 /**
  * 名次文案。顺序即语义：第 1 名 = 市龙一（30 日涨幅第一）。
@@ -84,7 +84,7 @@ export function assignMarketDragonRanks(items, topN) {
     // §10：没有值 ⇒ 不参与名次（既不占位、也不补 0），且显式清零。
     // 非主板同理：仍按 30 日涨幅待在列表原位（排序未变），但「市龙一~五」的名额只数主板。
     // ⚠️ 代码缺失 = 未知板块 ⇒ 有资格（§10：判不出 ≠ 判出非主板）。
-    if (rank >= cap || v === null || v === undefined || isNaN(v) || !isMainBoardRankEligible(it.code)) {
+    if (rank >= cap || v === null || v === undefined || isNaN(v) || !isMainForRank(it.code)) {
       it.marketDragonRank = 0;
       it.marketDragonLabel = '';
       continue;
@@ -124,7 +124,7 @@ export function assignMarketDragonRanksByPct(items, topN) {
     if (!it) continue;
     const v = it.rangePct30;
     if (v === null || v === undefined || isNaN(v)) continue;
-    if (!isMainBoardRankEligible(it.code)) continue;
+    if (!isMainForRank(it.code)) continue;
     cand.push({ it: it, v: Number(v), i: i });
   }
   cand.sort(function(a, b) { return (b.v - a.v) || (a.i - b.i); });

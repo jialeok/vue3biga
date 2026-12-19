@@ -78,6 +78,10 @@ import {
   ensureRange30,
   getRange30Pct
 } from './range30.js';
+// [BOARD-RANK-TABLE 2026-12-19] 30日补位名册的唯一纯函数实现（§6）：
+//   权威值排序 / 只主板 / 腿数门槛 / 同值定序 全部收归 board-rank-table.js，
+//   本模块只负责「取池 + 取数 + 发布」，⛔ 不再自己写一份 rankLeaders 口径。
+import { selectRange30Leaders } from './board-rank-table.js';
 
 /** 补位只数（用户：「取前五进行补位」） */
 export const RANGE30_LEADER_TOP_N = 5;
@@ -229,24 +233,12 @@ function _formalRowsByDate(dates) {
  * @returns {Array<{stock:string, code:string, pct:number, days:number}>} 空 = 判不出（§10 不造数）
  */
 function _rankFromCloud(pool, cloudMap, limit) {
-  if (!cloudMap || typeof cloudMap.get !== 'function' || cloudMap.size === 0) return [];
-  const rows = [];
-  for (let i = 0; i < pool.length; i++) {
-    const t = pool[i];
-    if (!t || !t.stock) continue;
-    const v = cloudMap.get(t.stock);
-    if (!v || v.pct === null || v.pct === undefined) continue;   // §10 缺值不参与（⛔ 不补 0）
-    rows.push({
-      stock: t.stock,
-      code: t.code || codeOfRow({ stock: t.stock }),
-      pct: Number(v.pct),
-      days: Number(v.days) || 0
-    });
-  }
-  return rankLeaders(rows, {
-    limit: limit,
+  // 名册口径唯一实现：board-rank-table.js#selectRange30Leaders（§6 不在这里重写排序/主板/腿数门槛）
+  return selectRange30Leaders({
+    pool: pool,
+    closeMap: cloudMap,
     minDays: RANGE30_MIN_LEGS,
-    mainBoardOnly: true
+    limit: limit
   });
 }
 
@@ -431,10 +423,13 @@ export async function ensureRange30Leaders(date, opts) {
       //   ⛔ 不因为「没精算成功」就把强票换成弱票 —— 这正是 range20 在 2026-10-20 的病）。
       return { stock: t.stock, code: t.code, pct: t.pct, days: t.days, approx: true };
     });
-    const top = rankLeaders(rankPool, {
-      limit: RANGE30_LEADER_TOP_N,
+    // 粗筛兜底路径同样走唯一名册函数（rankPool 已把「精算真值 / 粗筛近似」选好）
+    const _rankMap = new Map(rankPool.map(function(r) { return [r.stock, { pct: r.pct, days: r.days }]; }));
+    const top = selectRange30Leaders({
+      pool: rankPool,
+      closeMap: _rankMap,
       minDays: RANGE30_MIN_LEGS,
-      mainBoardOnly: true
+      limit: RANGE30_LEADER_TOP_N
     });
     _dbgLog('[RANGE30-TOP5-PUB] ' + d + ' 真值=' + (truth ? truth.size : 0)
       + ' 前五=' + top.map(function(t) {
