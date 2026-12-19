@@ -69,7 +69,9 @@ jobs:
             *) echo "::error::本 workflow 只部署 range30-precompute（收到: $FN）"; exit 1 ;;
           esac
           # verify_jwt 由 supabase/config.toml 决定（默认 true：pg_cron 带 anon 的 Bearer token，能过）。
-          supabase functions deploy "$FN" --project-ref "$PROJECT_REF"
+          # [CLI-YES 2026-12-19] 新版 supabase CLI 在非交互（stdout 不是终端）下必须带 --yes，
+          #   否则直接报 Confirmation required … Re-run with --yes to confirm（实测 12-19 部署失败原因）。
+          supabase functions deploy "$FN" --project-ref "$PROJECT_REF" --yes
 
       - name: 连通性自检（?ping=1，不打上游、不写库）
         run: |
