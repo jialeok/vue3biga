@@ -12,7 +12,7 @@
 //   ⛔ 两条路径二选一（`if (cloudUsable) { ... return; }` 之后才是兜底），⛔ 不许先后发两份前五。
 //   ⛔ 也不存在 `fastTop` / `cloudCoverageOk` / `_rankFromCloud` 这类第二条发布路径（出现即漂移回归）。
 //   兜底路径的粗筛仍是「固定 30 日窗口 + 数据完整才排名」（[RANK-COMPLETE] 缺腿票不进近似排名）。
-//   常量别动：前五 5 / 预选 20 / 粗筛门槛 3 根腿 / 云端覆盖门槛 0.5。
+//   常量别动：前五 5 / 预选 20 / 粗筛门槛 3 根腿 / 云端覆盖门槛 0.98。
 
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
@@ -110,10 +110,10 @@ describe('[R30-RATIO] 兜底路径必须保留（云端表不可用时仍要能�
     expect(s).toContain('selectRange30LeadersByCoarse({');
   });
 
-  it('常量别动：前五 5 / 预选 20 / 粗筛门槛 3 根腿 / 云端覆盖门槛 0.5', () => {
+  it('常量别动：前五 5 / 预选 20 / 粗筛门槛 3 根腿 / 云端覆盖门槛 0.98', () => {
     expect(RANGE30_LEADER_TOP_N).toBe(5);
     expect(RANGE30_LEADER_PRESELECT).toBe(20);
     expect(RANGE30_LEADER_COARSE_MIN_LEGS).toBe(3);
-    expect(RANGE30_CLOUD_MIN_COVER).toBe(0.5);
+    expect(RANGE30_CLOUD_MIN_COVER).toBe(0.98);
   });
 });
