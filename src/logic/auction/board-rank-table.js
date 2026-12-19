@@ -17,7 +17,8 @@
 //     4. 单一编号语义：只给主板编号，非主板位置不变、不占名次，下一只主板顺延；
 //     5. 单一市龙一口径：排序后第一个「有值且主板」的行；
 //     6. 单一排名变化口径：可比集合（今日有值 ∩ 昨日收盘口径有值）内今/昨各自重排，delta = 昨名次 − 今名次；
-//     7. 单一补位名册口径：30日补位 = 近30交易日正式名单并集里、按权威 30 日涨幅（收盘口径）排名前五的主板票；
+//     7. 单一补位名册口径：30日补位 = 近30交易日正式名单并集里两级筛选（粗筛前20 → 权威 30 日涨幅
+//        （收盘口径）重排前五·主板，`selectRange30LeadersByCoarse`）；
 //        20日补位 = 近20交易日并集、竞价口径成员榜前五（auc 覆盖 ≥80% 才用 auc，否则回落 close）。
 //
 // ⛔ 红线
@@ -81,6 +82,37 @@ export function hasRankValue(v) {
   return v !== null && v !== undefined && v !== '' && isFinite(Number(v));
 }
 
+/**
+ * 【纯函数】按**显示顺序**给一批行编「主板名次」（唯一编号实现，§6）。
+ *
+ * 语义（用户口径）：只给「有值且主板」的行编号；非主板 / 缺值的行**位置不变、不占号**，
+ * 下一只主板票顺延。屏幕序号（board-seq）、名次表（buildBoardRankTable）、
+ * 市龙/总龙标签全部走这一份实现，⛔ 不许各自再写一遍循环。
+ *
+ * ⚠️ `pct === undefined` 视为「调用方没提供涨幅」（例如 board-seq 只按显示顺序编号）⇒ 照常占号；
+ *     `pct === null`（明确判不出）⇒ 不占号（§10）。
+ *
+ * @param {Array<{main?:boolean, code?:string, pct?:number|null}>} list 已按显示顺序排好的行
+ * @returns {Array<{pos:number, rank:number|null}>} 与 list 一一对应；pos 1 起，rank 1 起或 null
+ */
+export function assignBoardRanks(list) {
+  const out = [];
+  let rank = 0;
+  const arr = list || [];
+  for (let i = 0; i < arr.length; i++) {
+    const r = arr[i] || {};
+    const main = (r.main !== undefined) ? !!r.main : isMainForRank(r.code);
+    const noValue = (r.pct === null) || (r.pct !== undefined && !hasRankValue(r.pct));
+    if (main && !noValue) {
+      rank += 1;
+      out.push({ pos: i + 1, rank: rank });
+    } else {
+      out.push({ pos: i + 1, rank: null });
+    }
+  }
+  return out;
+}
+
 /** 单一排序比较器：pct 降序 → 股票名中文升序；缺值一律置底（彼此仍按名字稳定排序） */
 export function compareBoardRows(a, b) {
   const av = a && hasRankValue(a.pct) ? Number(a.pct) : null;
@@ -140,14 +172,10 @@ export function buildBoardRankTable(input) {
 
   list.sort(compareBoardRows);
 
-  // 主板编号：只给「有值且主板」的行；非主板 / 缺值位置不变、不占号
-  let rank = 0;
-  list.forEach(function(r, i) {
-    r.pos = i + 1;
-    if (r.pct !== null && r.main) {
-      rank += 1;
-      r.rank = rank;
-    }
+  // 主板编号：只给「有值且主板」的行；非主板 / 缺值位置不变、不占号（唯一编号实现 assignBoardRanks）
+  assignBoardRanks(list).forEach(function(x, i) {
+    list[i].pos = x.pos;
+    list[i].rank = x.rank;
   });
 
   // 排名变化（用户口径，与 rank-align 对账一致）：今日名次 / 昨名次都在【全市场】里数，
@@ -230,6 +258,58 @@ export function selectRange30Leaders(o) {
 }
 
 /**
+ * 【纯函数】30日补位名册（早盘竞价看板口径 · 两级筛选，**唯一名册口径**）。
+ *
+ * ══════════════════════════════════════════════════════════════════════════════════════
+ * ★★ [RANGE30-TWO-STAGE 2026-12-19 用户口径] 为什么是「两级」而不是「全池直接排」
+ * ══════════════════════════════════════════════════════════════════════════════════════
+ *   用户对账（12-18，30日涨幅竞价口径）：**第五名是二六三**；北特科技 #6、国光电器 #10、
+ *   电科芯片 #11。屏幕第 4 行是 **常山北明（30天补位）** —— 它来自 30 日补位的两级筛选：
+ *     ① 粗筛：用 `stock_daily_pct` 逐日腿做 30 日复利近似（只主板、≥ coarseMinDays 根腿）取前 `preselect` 只；
+ *     ② 精排：只对这 `preselect` 只用权威值 `stock_range30_pct`（缺值回落粗筛近似）重排，取前 `limit` 只。
+ *   ⇒ 12-18 的粗筛前 20 里 西安饮食 因 `stock_daily_pct` 缺 11-30/12-01/12-02 三根涨停腿，
+ *     近似值只有 53.22%（真值 71.55%，全池第 2）⇒ 排第 22 被截在 20 之外 ⇒ 前五第 5 位顺延给常山北明。
+ *   ⚠️ 这条口径**以用户屏幕为准**（用户：「12月18日第五名是二六三」「以我看到的为准」）。
+ *     全池直排（`selectRange30Leaders`）会得到 电科网安/西安饮食/二六三/新疆火炬/铁流股份，
+ *     少一只常山北明 ⇒ 二六三变第 4 名，与用户口径不符（⛔ 别再改回全池直排）。
+ *   ⛔ 也别再另加一条「云端表直出」的快捷路径：两条路径会给出两份不同的前五 ⇒ 屏幕漂移。
+ * ══════════════════════════════════════════════════════════════════════════════════════
+ *
+ * @param {Object} o
+ * @param {Array<{stock:string, code?:string}>} o.pool 候选池（粗筛后的行，含 code）
+ * @param {Map<string,{pct:number,days:number}>|null} o.coarseMap 粗筛近似值表
+ * @param {Map<string,{pct:number,days:number}>|null} o.closeMap 权威 30 日涨幅表（收盘口径）
+ * @param {number} [o.preselect] 粗筛留几只，缺省 20
+ * @param {number} [o.coarseMinDays] 粗筛腿数门槛，缺省 3
+ * @param {number} [o.minDays] 精排腿数门槛，缺省 10
+ * @param {number} [o.limit] 取前几只，缺省 5
+ * @returns {Array<{stock:string, code:string, pct:number, days:number}>}
+ */
+export function selectRange30LeadersByCoarse(o) {
+  const opt = o || {};
+  const preselect = hasRankValue(opt.preselect) ? Number(opt.preselect) : 20;
+  const coarseMinDays = hasRankValue(opt.coarseMinDays) ? Number(opt.coarseMinDays) : 3;
+  const minDays = hasRankValue(opt.minDays) ? Number(opt.minDays) : RANGE30_LEADER_MIN_DAYS;
+  const limit = hasRankValue(opt.limit) ? Number(opt.limit) : RANGE30_LEADER_LIMIT;
+  // ① 粗筛：只主板 + 腿数够（与最终名册同一条主板判据 isMainForSelection）
+  const stage1 = selectRange30Leaders({
+    pool: opt.pool,
+    closeMap: opt.coarseMap,
+    minDays: coarseMinDays,
+    limit: preselect
+  });
+  if (stage1.length === 0) return [];
+  // ② 精排：权威值优先，缺值如实回落粗筛近似（§10 不补 0、不丢票）
+  const merged = new Map();
+  stage1.forEach(function(r) {
+    const v = opt.closeMap && typeof opt.closeMap.get === 'function' ? opt.closeMap.get(r.stock) : null;
+    if (v && hasRankValue(v.pct)) merged.set(r.stock, { pct: Number(v.pct), days: Number(v.days) || 0 });
+    else merged.set(r.stock, { pct: r.pct, days: r.days });
+  });
+  return selectRange30Leaders({ pool: stage1, closeMap: merged, minDays: minDays, limit: limit });
+}
+
+/**
  * 【纯函数】20日补位名册（早盘竞价看板专用 · 竞价口径成员榜）。
  *
  * 口径：
@@ -279,15 +359,19 @@ export function selectRange20Leaders(o) {
 }
 
 /**
- * 【纯函数】当日展示集合 = 正式名单 ∪ 龙头组(昨) ∪ 观察组(昨竞昨高光) ∪ 30日补位 ∪ 20日补位。
- * 按上述顺序去重（先到先得：正式 > 龙头 > 观察 > 30日补 > 20日补），每行带 src 标记来源。
+ * 【纯函数】当日展示集合 = 正式名单 ∪ 观察组 ∪ 龙头组(昨) ∪ 20日补位 ∪ 30日补位。
+ * 按**注入登记器的真实认领顺序**去重（先到先得：正式 > 观察 > 龙头 > 20日补 > 30日补），
+ * 每行带 src 标记来源。
+ *
+ * ⚠️ 顺序必须与 `row-groups/index.js#collectRowGroups` 的注入顺序（观察 → 龙头 → 20日补 → 30日补）
+ *   逐字一致 —— 之前这里写成了「龙头 > 观察」「30日补 > 20日补」，与屏幕实际归属相反（§6 两把尺子）。
  *
  * @param {Object} o
  * @param {Array<{stock:string, code?:string, obsAutoAdded?:boolean}>} [o.formalRows]
+ * @param {Array<{stock:string, code?:string}>} [o.obsRows]
  * @param {Array<{stock:string, code?:string}>} [o.dragonRows]
- * @param {Array<string|{stock:string, code?:string}>} [o.obsRows]
- * @param {Array<{stock:string, code?:string}>} [o.range30Leaders]
  * @param {Array<{stock:string, code?:string}>} [o.range20Leaders]
+ * @param {Array<{stock:string, code?:string}>} [o.range30Leaders]
  * @returns {Array<{stock:string, code:string, src:string}>}
  */
 export function mergeBoardDisplayRows(o) {
@@ -305,9 +389,9 @@ export function mergeBoardDisplayRows(o) {
     });
   };
   add(opt.formalRows, 'formal', true);
-  add(opt.dragonRows, 'dragon', false);
   add(opt.obsRows, 'obs', false);
-  add(opt.range30Leaders, 'range30', false);
+  add(opt.dragonRows, 'dragon', false);
   add(opt.range20Leaders, 'range20', false);
+  add(opt.range30Leaders, 'range30', false);
   return out;
 }

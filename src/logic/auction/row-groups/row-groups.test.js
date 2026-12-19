@@ -19,6 +19,7 @@ const src = vi.hoisted(() => ({
   jingYest: null,       // Set | null
   dragon: null,         // Map | null
   range20: null,        // Array | null
+  r20Verdict: true,     // 20日补位「结论到了没有」（30日补位注入的确定性闸门）
   throwJing: false,
   throwDragon: false,
   throwRange20: false,
@@ -48,6 +49,8 @@ vi.mock('../range20-leaders.js', () => ({
     if (src.throwRange20) throw new Error('mock boom');
     return src.range20;
   },
+  // ★ [RANGE-LABEL-DRIFT 2026-12-19] 30日补位只在 20日补位结论到达后才注入（认领顺序恒定）
+  hasRange20LeadersVerdictForDate: () => src.r20Verdict,
 }));
 
 import { collectRowGroups } from './index.js';
@@ -70,6 +73,7 @@ beforeEach(() => {
   src.jingYest = null;
   src.dragon = null;
   src.range20 = null;
+  src.r20Verdict = true;
   src.throwJing = false;
   src.throwDragon = false;
   src.throwRange20 = false;

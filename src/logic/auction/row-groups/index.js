@@ -37,6 +37,8 @@ import { resolveDragonGroup, injectDragonRows } from './dragon-group-rows.js';
 import { resolveRange20Group, injectRange20Rows } from './range20-group-rows.js';
 // ★ [RANGE30 2026-11-18] 第五组：30 天补位（与 20 日补位同构、独立名册、独立区块）
 import { resolveRange30Group, injectRange30Rows } from './range30-group-rows.js';
+// ★★ [RANGE-LABEL-DRIFT 2026-12-19] 20 日补位的「结论到没到」——30 日补位注入的确定性闸门（见下方）。
+import { hasRange20LeadersVerdictForDate } from '../range20-leaders.js';
 
 /**
  * 装配四组行。
@@ -86,7 +88,19 @@ export function collectRowGroups(opts) {
   injectObsRows(obs, reg);
   injectDragonRows(dragon, reg);
   const r20 = injectRange20Rows(range20, reg);
-  const r30 = injectRange30Rows(range30, reg);
+  // ★★ [RANGE-LABEL-DRIFT 2026-12-19 用户口径「不要现在一样漂移」]
+  //   30 日补位只在【20 日补位的结论已到】时才注入 —— 否则「谁认领这只票」由两个名册的
+  //   **到货先后**决定：电科网安 同时在 20 日补位与 30 日补位名册里，20 日补位先到 ⇒ 打「20天」，
+  //   30 日补位先到 ⇒ 打「30天」，同一天两次打开标签不同（实测 12-18 就是这个漂移）。
+  //   闸门只延迟、不改变结论：20 日补位发布后指纹（r20top5）变化 ⇒ 视图重算 ⇒ 这里按固定顺序
+  //   认领（20日补 > 30日补），标签恒定为「20天」。
+  //   §10：20 日补位**还没结论**（null）≠「20 日补位是空的」⇒ 此时不注入 30 日补位，等结论到了再来。
+  const _r20Settled = (typeof hasRange20LeadersVerdictForDate === 'function')
+    ? hasRange20LeadersVerdictForDate(date)
+    : true;
+  const r30 = (range30 && _r20Settled)
+    ? injectRange30Rows(range30, reg)
+    : { injected: 0, meta: new Map() };
 
   const injectedRows = reg.rows;
   return {

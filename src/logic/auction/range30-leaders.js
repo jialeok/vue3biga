@@ -31,14 +31,14 @@
 //   ★ 粗筛门槛 `>= 3 根腿`：少于 3 根的是次新股 / 长期停牌，30 日窗口根本算不出来（§10 不补 0）。
 //   ★ 粗筛留 20 而不是 5：复利近似与比值真值会有出入，留 4 倍余量吸收误差。
 //
-// ★★ [RANGE30-LEADERS-FIRSTPAINT 2026-11-18] 上面那两级只是**兜底路径**了。
-//   用户报障：「有30天补标签的票很久才出现……20天补的票出来更快，基本打开就出来了」
-//   实测：粗筛那一跳是 9 个串行请求 / 8566 行 / **6800ms**，之后还要打腾讯精算，
-//        且**全部跑完才第一次 `_publish`** ⇒ 区块很久才出现。
-//   现在主路径是【阶段⓪ 首帧直出】：直接拿云端结果表 `stock_range30_pct`（读一天 409ms，
-//        实测对候选池「池内缺 0」）排序并立即发布 ⇒ 打开就有。粗筛 + 精算降级为
-//        「云端表覆盖不完整时才跑」的修正路径（§10：缺票仍然要去补，只是不再阻塞首屏）。
-//   ⛔ 别再改回「等粗筛跑完才发布」——那正是本次要修的问题。
+// ★★ [RANGE30-TWO-STAGE 2026-12-19 用户口径] 两级筛选是【唯一路径】，⛔ 不再有「云端表直出」捷径。
+//   12-18 用户对账（30日涨幅竞价口径）：第五名 = 二六三（屏幕第 4 行 = 常山北明 · 30天补位）。
+//   常山北明之所以进前五，正是因为粗筛（`stock_daily_pct` 复利近似）取前 20 后再用权威值重排：
+//   西安饮食 在原料表里缺 11-30/12-01/12-02 三根涨停腿 ⇒ 近似 53.22%（真值 71.55%）⇒ 排第 22 被截在 20 之外。
+//   ⛔ 之前同时存在「阶段⓪ 云端表直出 fastTop」与「粗筛路径」两份口径：首帧先发一份、随后被另一份覆盖
+//     ⇒ 30 天补位成员/名次在加载过程中漂移（云端覆盖完整时还会直接跳过粗筛，永远给出另一份前五）。
+//   ⇒ 现在只有一条路径：粗筛前 20 → 权威值重排前五（口径唯一实现 board-rank-table#selectRange30LeadersByCoarse）。
+//   ⚠️ 精算（ensureRange30）降级为「进选行在云端表里缺值时才跑」的补齐步骤（§32 不做无效请求）。
 //
 // 【额度红线（用户反复强调）】
 //   ⛔ 零猫抓额度：只用库内表（Supabase）+ 腾讯日线（免费）。本模块不 import 任何猫抓通道。
@@ -62,7 +62,6 @@ import { _getLocalTodayStr } from '../tagTitles/rules.js';
 // ── 复用 range20-leaders 的**纯工具**（见文件头「刻意不共用实现」的说明：共用的不是业务口径）
 import {
   unionPoolFromDates,
-  rankLeaders,
   codeOfRow
 } from './range20-leaders.js';
 import {
@@ -81,7 +80,7 @@ import {
 // [BOARD-RANK-TABLE 2026-12-19] 30日补位名册的唯一纯函数实现（§6）：
 //   权威值排序 / 只主板 / 腿数门槛 / 同值定序 全部收归 board-rank-table.js，
 //   本模块只负责「取池 + 取数 + 发布」，⛔ 不再自己写一份 rankLeaders 口径。
-import { selectRange30Leaders } from './board-rank-table.js';
+import { selectRange30Leaders, selectRange30LeadersByCoarse, hasRankValue } from './board-rank-table.js';
 
 /** 补位只数（用户：「取前五进行补位」） */
 export const RANGE30_LEADER_TOP_N = 5;
@@ -212,37 +211,6 @@ function _formalRowsByDate(dates) {
 }
 
 /**
- * 【纯函数】用「云端结果表」直接排出补位前五（0 网络请求、0 逐日腿查询）。
- *
- * ★★ [RANGE30-LEADERS-FIRSTPAINT 2026-11-18 用户口径]
- *   用户原话：「有30天补标签的票很久才出现，优化下响应速度……20天补的票出来更快，基本打开就出来了，
- *   30日补的票为什么那么慢」
- *
- *   实测病根（本地跑真实 Supabase，⛔ 不是推测）：
- *     · 粗筛那一跳 `readDailyPctRowsFor(池, 60天前, T)` = **9 个串行请求 / 8566 行 / 6800ms**；
- *     · 之后还要 `await ensureRange30()` 打腾讯精算，**全部跑完才第一次 `_publish`**
- *       ⇒ 用户看到的「区块很久才出现」就是这个 await 链的总时长。
- *     · 而 `stock_range30_pct` 读一天只要 **409ms**，且云端定时任务（09:40 / 16:45 / 18:30）
- *       与回填已经把它写满：实测 11-18 候选池 286 只「池内缺 0」、11-17 池 281 只「缺 0」。
- *   ⇒ 云端表就是**真值本身**（与精算同一个算式、同一张表），拿它排序既最快又最准 ——
- *     比原来「先复利近似挑 20 只、再精算」还多一层好处：⛔ 不会因为近似误差把真龙头挡在前 20 之外。
- *
- * @param {Array<{stock:string, code?:string}>} pool 候选池（近 30 个交易日名单并集）
- * @param {Map<string,{pct:number, days:number}>|null} cloudMap 云端结果表（null = 加速层不可用）
- * @param {number} limit 取几只
- * @returns {Array<{stock:string, code:string, pct:number, days:number}>} 空 = 判不出（§10 不造数）
- */
-function _rankFromCloud(pool, cloudMap, limit) {
-  // 名册口径唯一实现：board-rank-table.js#selectRange30Leaders（§6 不在这里重写排序/主板/腿数门槛）
-  return selectRange30Leaders({
-    pool: pool,
-    closeMap: cloudMap,
-    minDays: RANGE30_MIN_LEGS,
-    limit: limit
-  });
-}
-
-/**
  * 确保某日的「30日涨幅前五（30天补位）」已就绪（幂等 / 单飞 / 会话缓存）。
  *
  * @param {string} date 展示日 T
@@ -318,52 +286,15 @@ export async function ensureRange30Leaders(date, opts) {
       return _state.value.list;
     }
 
-    // ── 阶段⓪ 首帧直出（0 网络请求）：云端结果表覆盖完整就【立刻出块】，6.8 秒的粗筛直接跳过 ──
-    //   ★★ [RANGE30-LEADERS-FIRSTPAINT 2026-11-18] 详见 `_rankFromCloud` 的注释（含实测数字）。
-    //   ⚠️ `readRange30Rows` 带按日会话缓存 + 单飞 ⇒ 30日涨幅 toggle 刚读过的话这里是 **0 请求**；
-    //     最坏也只是那 409ms 的一次读表，仍然远快于「粗筛 6800ms + 精算」。
-    //   ⚠️ 读失败 ⇒ 返回 null ⇒ 不发布、落回老路径（§10：加速层不可用 ≠ 这天没有补位）。
-    let cloudMap = null;
-    try {
-      cloudMap = await readRange30Rows(d);
-    } catch (e) {
-      cloudMap = null;
-    }
-    // 覆盖是否完整：池内还有没有云端没给值的票（次新 / 长时间停牌天然没有 ⇒ 也算「缺」）。
-    let cloudMissing = 0;
-    for (let i = 0; i < pool.length; i++) {
-      if (!cloudMap || !cloudMap.has(pool[i].stock)) cloudMissing++;
-    }
-    // 🔴 [RANGE30-FIRSTPAINT-GUARD 2026-11-18] 覆盖太差时 ⛔ 不许拿残缺名单抢发首帧 ——
-    //   云端表可能只写了一半（上游批量中途限流 / 当天云端任务还没跑完）。那时按剩下的票排名，
-    //   得到的「前五」是真值算出来的**错名单**（漏掉最强的那批），比空白更有害：用户会照着买。
-    //   ⇒ 覆盖率达到 95%（且至少容忍 5 只天然的次新/停牌缺口）才允许直出；
-    //     达不到就老实走粗筛 + 精算（慢，但结论是全池的）。
-    const cloudCoverageOk = cloudMissing <= Math.max(5, Math.ceil(pool.length * 0.05));
-    const fastTop = cloudCoverageOk ? _rankFromCloud(pool, cloudMap, RANGE30_LEADER_TOP_N) : [];
-    if (fastTop.length > 0) {
-      _dbgLog('[RANGE30-TOP5-FAST] ' + d + ' 云端表直出前五（云端 ' + cloudMap.size
-        + ' 行 · 池 ' + pool.length + ' 只 · 缺 ' + cloudMissing + ' 只）：'
-        + fastTop.map(function(t) {
-          return t.stock + ' ' + Number(t.pct).toFixed(2) + '%/' + t.days + 'd';
-        }).join(' , '));
-      _publish(d, fastTop);
-    }
-    // ★ 覆盖完整 ⇒ 云端表就是真值，老路径（粗筛 + 精算）跑完也是同一个答案
-    //   ⇒ 直接结束，§32 不浪费请求。
-    if (cloudMissing === 0 && fastTop.length > 0) {
-      _dbgLog('[RANGE30-TOP5-FAST] ' + d + ' 云端表已覆盖候选池全部 ' + pool.length
-        + ' 只 ⇒ 跳过粗筛/精算（原路径约 8~15 秒）');
-      _poolSig.set(d, poolSig);
-      return _state.value.list;
-    }
-    if (!cloudCoverageOk) {
-      _dbgLog('[RANGE30-TOP5-FAST] ' + d + ' 云端表覆盖不足（池 ' + pool.length
-        + ' 只 · 缺 ' + cloudMissing + ' 只）⇒ ⛔ 不用残缺名单直出，走粗筛+精算');
-    } else if (cloudMap && cloudMap.size > 0) {
-      _dbgLog('[RANGE30-TOP5-FAST] ' + d + ' 云端表基本覆盖（池 ' + pool.length
-        + ' 只 · 缺 ' + cloudMissing + ' 只）⇒ 先出块，再走粗筛+精算修正');
-    }
+    // ══════════════════════════════════════════════════════════════════════════════
+    // ★★ [RANGE30-TWO-STAGE 2026-12-19 用户口径] 唯一路径 = 粗筛 → 权威值重排（两级筛选）。
+    //   ⛔ 已删除原「阶段⓪ 云端表直出 fastTop」：它与粗筛路径会给出**两份不同的前五**
+    //     （12-18：云端直出把 西安饮食 排第 2 ⇒ 前五含西安饮食、不含常山北明；粗筛路径
+    //      西安饮食 因 `stock_daily_pct` 缺 3 根涨停腿被截在 20 之外 ⇒ 前五第 5 位是常山北明）
+    //     ⇒ 首帧先发一份、随后被另一份覆盖，屏幕上的 30 天补位成员与名次就会漂移。
+    //   ⇒ 口径唯一实现收在 `board-rank-table.js#selectRange30LeadersByCoarse`（§6），
+    //     本函数只负责「取池 + 取数 + 发布」。
+    // ══════════════════════════════════════════════════════════════════════════════
 
     // ── 阶段① 粗筛（0 网络请求：只读逐日腿原料表）──────────────────────────────
     const poolNames = pool.map(function(t) { return t.stock; });
@@ -388,59 +319,76 @@ export async function ensureRange30Leaders(date, opts) {
     const coarseAll = coarseAllRaw.map(function(r) {
       return { stock: r.stock, code: poolCode.get(r.stock) || codeOfRow({ stock: r.stock }), pct: r.pct, days: r.days };
     });
-    const coarseTop = rankLeaders(coarseAll, {
-      limit: RANGE30_LEADER_PRESELECT,
+    const coarseMap = new Map();
+    coarseAll.forEach(function(r) { coarseMap.set(r.stock, { pct: r.pct, days: r.days }); });
+    // 粗筛前 20（只主板 + ≥3 根腿）—— 与最终名册同一条主板判据（selectRange30Leaders 单一实现）
+    const coarseTop = selectRange30Leaders({
+      pool: coarseAll,
+      closeMap: coarseMap,
       minDays: RANGE30_LEADER_COARSE_MIN_LEGS,
-      mainBoardOnly: true
+      limit: RANGE30_LEADER_PRESELECT
     });
     _dbgLog('[RANGE30-TOP5] ' + d + ' 候选池=' + pool.length + ' 有腿=' + coarseAll.length
       + ' 进精算=' + coarseTop.length + '（只主板）');
     if (coarseTop.length === 0) {
-      // ★★ [RANGE30-LEADERS-FIRSTPAINT 2026-11-18] 首帧已经出块时 ⛔ 不许拿粗筛的空结论把它抹掉。
-      //   粗筛读的是 `stock_daily_pct` 原料表，那张表可能只覆盖一部分票（甚至整天没灌）；
-      //   而云端表已经给出真值前五 ⇒ 「粗筛 0 只」只说明**这个兜底路径没数据**，不是「今天没有补位」（§10）。
-      if (fastTop.length === 0) _publish(d, []);
+      _publish(d, []);
       _poolSig.set(d, poolSig);
       return _state.value.list;
     }
 
-    // ── 阶段② 精算（≤20 请求 · 腾讯日线批量）──────────────────────────────────
-    // 复用 `ensureRange30`：与「30日涨幅 toggle」同一个算子、同一张结果表（§6 单一真相）。
-    // 它内部幂等 + 单飞 + `_tried` 登记 ⇒ 与 toggle 那条链并发时不会打两份请求。
+    // ── 阶段② 权威值重排（云端结果表；缺值如实回落粗筛近似 §10）──────────────────
+    let cloudMap = null;
     try {
-      await ensureRange30(d, coarseTop, { force: force });
+      cloudMap = await readRange30Rows(d);
     } catch (e) {
-      _dbgLog('[RANGE30-TOP5] ' + d + ' 精算失败，退化为粗筛近似排名: ' + ((e && e.message) || e));
+      cloudMap = null;
     }
-    let truth = null;
-    try { truth = getRange30Pct(d); } catch (e) { truth = null; }
-    const rankPool = coarseTop.map(function(t) {
-      const v = (truth && truth.get(t.stock)) || null;
-      if (v && v.pct !== null && v.pct !== undefined && !isNaN(Number(v.pct))) {
-        return { stock: t.stock, code: t.code, pct: Number(v.pct), days: Number(v.days) || 0 };
-      }
-      // §10 如实降级：精算没拿到 ⇒ 用粗筛近似值参与排名（成员仍是全池最强的一批，
-      //   ⛔ 不因为「没精算成功」就把强票换成弱票 —— 这正是 range20 在 2026-10-20 的病）。
-      return { stock: t.stock, code: t.code, pct: t.pct, days: t.days, approx: true };
-    });
-    // 粗筛兜底路径同样走唯一名册函数（rankPool 已把「精算真值 / 粗筛近似」选好）
-    const _rankMap = new Map(rankPool.map(function(r) { return [r.stock, { pct: r.pct, days: r.days }]; }));
-    const top = selectRange30Leaders({
-      pool: rankPool,
-      closeMap: _rankMap,
+    const top = selectRange30LeadersByCoarse({
+      pool: coarseTop,
+      coarseMap: coarseMap,
+      closeMap: cloudMap,
+      preselect: RANGE30_LEADER_PRESELECT,
+      coarseMinDays: RANGE30_LEADER_COARSE_MIN_LEGS,
       minDays: RANGE30_MIN_LEGS,
       limit: RANGE30_LEADER_TOP_N
     });
-    _dbgLog('[RANGE30-TOP5-PUB] ' + d + ' 真值=' + (truth ? truth.size : 0)
+    _dbgLog('[RANGE30-TOP5-PUB] ' + d + ' 云端表=' + (cloudMap ? cloudMap.size : 0)
       + ' 前五=' + top.map(function(t) {
-        return t.stock + ' ' + Number(t.pct).toFixed(2) + '%/' + t.days + 'd'
-          + (rankPool.filter(function(x) { return x.stock === t.stock && x.approx; }).length ? '(近似)' : '');
+        return t.stock + ' ' + Number(t.pct).toFixed(2) + '%/' + t.days + 'd';
       }).join(' , '));
+    if (top.length > 0) _publish(d, top);
+
+    // ── 阶段③ 精算补齐（仅当进选行在云端表里缺值时才跑：与 toggle 同一算子、同一张结果表 §6）──
+    let missingTop = 0;
+    coarseTop.forEach(function(t) {
+      const v = cloudMap && typeof cloudMap.get === 'function' ? cloudMap.get(t.stock) : null;
+      if (!v || !hasRankValue(v.pct)) missingTop++;
+    });
+    if (missingTop > 0) {
+      try {
+        await ensureRange30(d, coarseTop, { force: force });
+      } catch (e) {
+        _dbgLog('[RANGE30-TOP5] ' + d + ' 精算失败，沿用云端/粗筛排名: ' + ((e && e.message) || e));
+      }
+      let truth = null;
+      try { truth = getRange30Pct(d); } catch (e) { truth = null; }
+      const top2 = selectRange30LeadersByCoarse({
+        pool: coarseTop,
+        coarseMap: coarseMap,
+        closeMap: truth,
+        preselect: RANGE30_LEADER_PRESELECT,
+        coarseMinDays: RANGE30_LEADER_COARSE_MIN_LEGS,
+        minDays: RANGE30_MIN_LEGS,
+        limit: RANGE30_LEADER_TOP_N
+      });
+      if (top2.length > 0) {
+        _dbgLog('[RANGE30-TOP5-PUB] ' + d + ' 精算后前五=' + top2.map(function(t) {
+          return t.stock + ' ' + Number(t.pct).toFixed(2) + '%/' + t.days + 'd';
+        }).join(' , '));
+        _publish(d, top2);
+      }
+    }
     _poolSig.set(d, poolSig);
-    // ★★ [RANGE30-LEADERS-FIRSTPAINT 2026-11-18] 同上：首帧已有真值前五时，⛔ 不许被这一轮的
-    //   空结论覆盖（能走到这里说明云端表覆盖不完整，精算却没算出来 —— 那是「这一轮没算出来」，
-    //   不是「今天没有补位」（§10）。首帧那份云端真值仍然更可信 ⇒ 保留，等下一轮再修正。
-    if (top.length > 0 || fastTop.length === 0) _publish(d, top);
     return _state.value.list;
   })().finally(function() {
     if (_inflight.get(d) === p) _inflight.delete(d);
