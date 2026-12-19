@@ -606,6 +606,9 @@ interface RunOpts {
   mode: 'open' | 'close';
   overwrite: boolean;
   dry: boolean;
+  // [R30-HEAL 2026-12-19] heal 分两趟用：skip20=只查 30 日；skip30=只补 20 日 close 宽池
+  skip20?: boolean;
+  skip30?: boolean;
 }
 
 async function runRange30Precompute(o: RunOpts): Promise<Record<string, unknown>> {
@@ -697,7 +700,7 @@ async function runRange30Precompute(o: RunOpts): Promise<Record<string, unknown>
   // ④.5 [R30-R20WIDE 2026-12-19] 20 日宽池（近 20 交易日名单并集）：close 轮顺手补 leg='close'
   //   只补缺、⛔ 不覆盖（已有行由 range20-precompute / 本函数先前写过，值同口径）。
   let need20 = new Set<string>();
-  if (o.mode === 'close') {
+  if (o.mode === 'close' && !o.skip20) {
     try {
       const pool20 = await buildUniverse(o.date, cal, logs, UNIVERSE20_TRADING_DAYS);
       await fillCodes(pool20, logs);
@@ -737,6 +740,8 @@ async function runRange30Precompute(o: RunOpts): Promise<Record<string, unknown>
       }
     });
   }
+  // skip30（heal 第②趟）：只算 20 日宽池待补的票，⛔ 不白烧 30 日的取价
+  if (o.skip30) todo = todo.filter((t) => need20.has(t.stock));
   stat.need = todo.length;
   if (todo.length === 0) {
     stat.ok = true;
@@ -803,18 +808,20 @@ async function runRange30Precompute(o: RunOpts): Promise<Record<string, unknown>
           if (need20.has(stock)) stat.r20Undecidable++;
           return;
         }
-        const r = range30InWindow(bars, win);
-        if (!r) {
-          stat.undecidable++;
-        } else {
-          rows.push({
-            date: o.date,
-            stock,
-            pct: r.pct.toFixed(2),
-            days: r.days,
-            leg: 'close',
-            updated_at: nowIso,
-          });
+        if (!o.skip30) {
+          const r = range30InWindow(bars, win);
+          if (!r) {
+            stat.undecidable++;
+          } else {
+            rows.push({
+              date: o.date,
+              stock,
+              pct: r.pct.toFixed(2),
+              days: r.days,
+              leg: 'close',
+              updated_at: nowIso,
+            });
+          }
         }
         // 20 日宽池（close 轮）：同一批日线顺手算，⛔ 零额外上游请求
         if (need20.has(stock)) {
@@ -1104,8 +1111,11 @@ async function runRange20Auc(o: { date: string; dry: boolean }): Promise<Record<
 // [R30-HEAL 2026-12-19] 自动检测 + 自动补：最近 HEAL_DAYS 个交易日里，宽池缺行的日子逐日补
 //   用户口径：「放在云端自动检测，自动运行补就可以了，按照之前的思路没错」。
 //   场景：限流 / 漏跑导致某天宽池只有几十行（实测 12-14 只有 98 行，正常 ≈700）。
-//   做法：逐日 `overwrite=false`（只补缺）重跑同一个 runRange30Precompute ⇒ 顺带把 20 日宽池
-//     close 腿也补上；每天幂等，总预算用尽就停下，下一趟接着补。
+//   做法：**分两趟**（2026-12-19 修：原来一趟同时补 30 日 + 20 日，20 日宽池一补就是几百只，
+//     会把总预算吃光 ⇒ 后面几天的 30 日体检永远轮不到）：
+//       ① skip20：逐日只查/只补 30 日缺行（最重要）；
+//       ② skip30：预算还有剩才补 20 日 close 宽池（扩补位池）。
+//     两趟都 `overwrite=false`（只补缺）、每天幂等；总预算用尽就停，下一趟接着补。
 // ════════════════════════════════════════════════════════════════════════════
 async function runHeal(o: { date: string; dry: boolean }): Promise<Record<string, unknown>> {
   const t0 = Date.now();
@@ -1128,30 +1138,49 @@ async function runHeal(o: { date: string; dry: boolean }): Promise<Record<string
   }
   const days = cal.filter((d) => d <= o.date).slice(-HEAL_DAYS).reverse();
   let errors = 0;
+  const pushDay = (d: string, sub: Record<string, unknown>, pass: string) => {
+    (stat.days as Array<Record<string, unknown>>).push({
+      date: d,
+      pass,
+      ok: sub.ok === true,
+      targets: sub.targets,
+      existing: sub.existing,
+      need: sub.need,
+      written: sub.written,
+      r20Need: sub.r20Need,
+      r20Written: sub.r20Written,
+      ms: sub.ms,
+    });
+    if (sub.ok !== true) errors++;
+    logs.push('[range30-heal][' + pass + '] ' + d + ' 待补 ' + String(sub.need) + ' 写 ' + String(sub.written)
+      + ' ｜20日 待补 ' + String(sub.r20Need) + ' 写 ' + String(sub.r20Written));
+  };
+  // 第 ① 趟：只查/只补 30 日缺行（最重要：漏天会让 30 日补位整块缺票）
   for (const d of days) {
     if (Date.now() - t0 > TOTAL_BUDGET_MS) {
-      logs.push('[range30-heal] ⏱️ 总预算用尽 ⇒ 剩余日期留到下一趟');
+      logs.push('[range30-heal] ⏱️ 总预算用尽 ⇒ 30 日剩余日期留到下一趟');
       break;
     }
     try {
-      const sub = await runRange30Precompute({ date: d, mode: 'close', overwrite: false, dry: o.dry });
-      (stat.days as Array<Record<string, unknown>>).push({
-        date: d,
-        ok: sub.ok === true,
-        targets: sub.targets,
-        existing: sub.existing,
-        need: sub.need,
-        written: sub.written,
-        r20Need: sub.r20Need,
-        r20Written: sub.r20Written,
-        ms: sub.ms,
-      });
-      if (sub.ok !== true) errors++;
-      logs.push('[range30-heal] ' + d + ' 待补 ' + String(sub.need) + ' 写 ' + String(sub.written)
-        + ' ｜20日 待补 ' + String(sub.r20Need) + ' 写 ' + String(sub.r20Written));
+      const sub = await runRange30Precompute({ date: d, mode: 'close', overwrite: false, dry: o.dry, skip20: true });
+      pushDay(d, sub, 'r30');
     } catch (e) {
       errors++;
-      logs.push('[range30-heal] ' + d + ' 异常: ' + (e instanceof Error ? e.message : String(e)));
+      logs.push('[range30-heal][r30] ' + d + ' 异常: ' + (e instanceof Error ? e.message : String(e)));
+    }
+  }
+  // 第 ② 趟：预算还有剩才补 20 日 close 宽池（扩补位池；⛔ 不挤占第 ① 趟的 30 日体检）
+  for (const d of days) {
+    if (Date.now() - t0 > TOTAL_BUDGET_MS) {
+      logs.push('[range30-heal] ⏱️ 总预算用尽 ⇒ 20 日剩余日期留到下一趟');
+      break;
+    }
+    try {
+      const sub = await runRange30Precompute({ date: d, mode: 'close', overwrite: false, dry: o.dry, skip30: true });
+      pushDay(d, sub, 'r20');
+    } catch (e) {
+      errors++;
+      logs.push('[range30-heal][r20] ' + d + ' 异常: ' + (e instanceof Error ? e.message : String(e)));
     }
   }
   stat.ok = errors === 0;
