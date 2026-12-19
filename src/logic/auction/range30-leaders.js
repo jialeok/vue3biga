@@ -80,7 +80,7 @@ import {
 // [BOARD-RANK-TABLE 2026-12-19] 30日补位名册的唯一纯函数实现（§6）：
 //   权威值排序 / 只主板 / 腿数门槛 / 同值定序 全部收归 board-rank-table.js，
 //   本模块只负责「取池 + 取数 + 发布」，⛔ 不再自己写一份 rankLeaders 口径。
-import { selectRange30Leaders, selectRange30LeadersByCoarse, hasRankValue } from './board-rank-table.js';
+import { selectRange30Leaders, selectRange30LeadersByCoarse, hasRankValue, isMainForSelection } from './board-rank-table.js';
 
 /** 补位只数（用户：「取前五进行补位」） */
 export const RANGE30_LEADER_TOP_N = 5;
@@ -91,6 +91,12 @@ export const RANGE30_LEADER_PRESELECT = 20;
  * ⚠️ 只有 1~2 根腿的票压根算不出 30 日涨幅（多半是次新股），放进精算纯属白烧请求。
  */
 export const RANGE30_LEADER_COARSE_MIN_LEGS = 3;
+/**
+ * ★★ [RANGE30-RATIO 2026-12-19] 云端宽池 `stock_range30_pct` 至少覆盖候选池的这么多比例，
+ * 才认「云端股价比值」为主路径；否则回落逐日腿粗筛兜底（§10 覆盖不足 ≠ 全池没有值）。
+ * 实测：正常交易日 700 行 / 候选池 ≈300 只 ⇒ 覆盖 ≈100%；漏天（12-14 只 98 行）⇒ ≈30% ⇒ 走兜底。
+ */
+export const RANGE30_CLOUD_MIN_COVER = 0.5;
 
 // ===== 状态（模块级 ref，与 range20-leaders / range30 同款范式，§7 不进 Pinia）=====
 const _state = ref({ date: '', list: [], ready: false, version: 0 });
@@ -287,16 +293,88 @@ export async function ensureRange30Leaders(date, opts) {
     }
 
     // ══════════════════════════════════════════════════════════════════════════════
-    // ★★ [RANGE30-TWO-STAGE 2026-12-19 用户口径] 唯一路径 = 粗筛 → 权威值重排（两级筛选）。
-    //   ⛔ 已删除原「阶段⓪ 云端表直出 fastTop」：它与粗筛路径会给出**两份不同的前五**
-    //     （12-18：云端直出把 西安饮食 排第 2 ⇒ 前五含西安饮食、不含常山北明；粗筛路径
-    //      西安饮食 因 `stock_daily_pct` 缺 3 根涨停腿被截在 20 之外 ⇒ 前五第 5 位是常山北明）
-    //     ⇒ 首帧先发一份、随后被另一份覆盖，屏幕上的 30 天补位成员与名次就会漂移。
-    //   ⇒ 口径唯一实现收在 `board-rank-table.js#selectRange30LeadersByCoarse`（§6），
-    //     本函数只负责「取池 + 取数 + 发布」。
+    // ★★ [RANGE30-RATIO 2026-12-19 用户口径] 主路径 = 云端「股价比值」直接排名。
+    //   用户原话：「你说的那个西安缺腿情况，能不能算出来，而不是拉所有拉出来（好像他们之前用
+    //     股价算的）」「30 日补位按 A（粗筛改用云端股价比值 + 缺值才现算）改吗？……都要的，
+    //     放在云端自动检测，自动运行补就可以了」。
+    //   · 30 日涨幅的真相源是云端 `stock_range30_pct`（range30-precompute 09:05/09:20/16:40
+    //     用同花顺前复权收盘价算的「期末收盘 / 期初前收盘 − 1」，**不读逐日腿**），宽池
+    //     ≈700 只（当天名单 ∪ 近 40 交易日名单）已经覆盖 30 天补位候选池（近 30 交易日并集）。
+    //   · 它与「30日涨幅 toggle」显示的是同一张表、同一份值（§6 同源）⇒ 名次与屏幕数值不会漂移。
+    //   · 缺腿票（12-18 西安饮食缺 11-30/12-01/12-02 三根涨停腿）在这里天然不受影响。
+    //   · 云端偶尔缺行（限流 / 漏天）⇒ 只对缺值的票现算（ensureRange30，有界 ≤ 20 只）。
+    //   · 云端表读失败 / 覆盖不足一半 ⇒ 回落原「逐日腿粗筛 → 权威值重排」兜底（§11 加法不破坏）。
+    //   ⛔ 不再有第二条并行发布路径：要么走本路径、要么走兜底，二选一，不会先后发两份前五。
+    // ══════════════════════════════════════════════════════════════════════════════
+    const poolCode = new Map();
+    pool.forEach(function(t) { if (t && t.stock && t.code) poolCode.set(t.stock, t.code); });
+    let cloudMap = null;
+    try {
+      cloudMap = await readRange30Rows(d);
+    } catch (e) {
+      cloudMap = null;
+    }
+    const cloudInPool = new Map();
+    if (cloudMap && typeof cloudMap.get === 'function') {
+      pool.forEach(function(t) {
+        const nm = String((t && t.stock) || '').trim();
+        if (!nm) return;
+        const v = cloudMap.get(nm);
+        if (v && hasRankValue(v.pct)) cloudInPool.set(nm, { pct: Number(v.pct), days: Number(v.days) || 0 });
+      });
+    }
+    const cloudUsable = pool.length > 0
+      && cloudInPool.size >= Math.max(1, Math.ceil(pool.length * RANGE30_CLOUD_MIN_COVER));
+    if (cloudUsable) {
+      // 缺值票现算：只主板（与名册同一条判据 isMainForSelection）+ 有 6 位代码；有界 ≤ 20 只
+      const missing = [];
+      pool.forEach(function(t) {
+        const nm = String((t && t.stock) || '').trim();
+        if (!nm || cloudInPool.has(nm)) return;
+        const code = poolCode.get(nm) || codeOfRow(t);
+        if (!isMainForSelection(code)) return;
+        missing.push({ stock: nm, code: code });
+      });
+      if (missing.length > 0) {
+        const take = missing.slice(0, RANGE30_LEADER_PRESELECT);
+        try {
+          await ensureRange30(d, take, { force: force });
+        } catch (e) {
+          _dbgLog('[RANGE30-TOP5-RATIO] ' + d + ' 缺值现算失败（按现有云端值排名）: ' + ((e && e.message) || e));
+        }
+        let live = null;
+        try { live = getRange30Pct(d); } catch (e) { live = null; }
+        if (live && typeof live.get === 'function') {
+          take.forEach(function(t) {
+            const v = live.get(t.stock);
+            if (v && hasRankValue(v.pct)) cloudInPool.set(t.stock, { pct: Number(v.pct), days: Number(v.days) || 0 });
+          });
+        }
+      }
+      const top = selectRange30Leaders({
+        pool: pool,
+        closeMap: cloudInPool,
+        minDays: RANGE30_MIN_LEGS,
+        limit: RANGE30_LEADER_TOP_N
+      });
+      _dbgLog('[RANGE30-TOP5-RATIO] ' + d + ' 云端股价比值 覆盖=' + cloudInPool.size + '/' + pool.length
+        + ' 缺值现算=' + missing.length + ' 前五=' + top.map(function(t) {
+          return t.stock + ' ' + Number(t.pct).toFixed(2) + '%/' + t.days + 'd';
+        }).join(' , '));
+      if (top.length > 0) _publish(d, top);
+      _poolSig.set(d, poolSig);
+      return _state.value.list;
+    }
+    _dbgLog('[RANGE30-TOP5-RATIO] ' + d + ' 云端表覆盖不足（' + cloudInPool.size + '/' + pool.length
+      + '）⇒ 回落逐日腿粗筛兜底');
+
+    // ══════════════════════════════════════════════════════════════════════════════
+    // 兜底路径（云端表不可用时才走）：逐日腿粗筛 → 权威值重排（两级筛选）。
+    //   ⚠️ 2026-12-19 之前这是唯一路径；现在降级为兜底（§11 加法不破坏）。
+    //   ⛔ 已删除原「阶段⓪ 云端表直出 fastTop」：它与粗筛路径会给出两份不同的前五 ⇒ 屏幕漂移。
     // ══════════════════════════════════════════════════════════════════════════════
 
-    // ── 阶段① 粗筛（0 网络请求：只读逐日腿原料表）──────────────────────────────
+    // ── 兜底·阶段① 粗筛（0 网络请求：只读逐日腿原料表）──────────────────────────
     const poolNames = pool.map(function(t) { return t.stock; });
     let dailyMap = null;
     try {
@@ -322,8 +400,6 @@ export async function ensureRange30Leaders(date, opts) {
     // 🔴 [RANGE30-COARSE-CODE] `compound20` 只产 {stock,pct,days}，**不含 code**；
     //   而「只主板」闸门靠 code 判 ⇒ 不回填会把 300 只候选一刀切光（range20 在 2026-10-20 踩过，
     //   表现成「区块整块消失」而日志里 daysMax 却正常）。code 来自候选池行（同一套解析，§6）。
-    const poolCode = new Map();
-    pool.forEach(function(t) { if (t && t.stock && t.code) poolCode.set(t.stock, t.code); });
     const coarseAll = coarseAllRaw.map(function(r) {
       return { stock: r.stock, code: poolCode.get(r.stock) || codeOfRow({ stock: r.stock }), pct: r.pct, days: r.days };
     });
@@ -344,13 +420,8 @@ export async function ensureRange30Leaders(date, opts) {
       return _state.value.list;
     }
 
-    // ── 阶段② 权威值重排（云端结果表；缺值如实回落粗筛近似 §10）──────────────────
-    let cloudMap = null;
-    try {
-      cloudMap = await readRange30Rows(d);
-    } catch (e) {
-      cloudMap = null;
-    }
+    // ── 兜底·阶段② 权威值重排（云端结果表；缺值如实回落粗筛近似 §10）──────────────
+    //    ⚠️ cloudMap 已在主路径入口读过一次（同一次 readRange30Rows），⛔ 不再重复请求。
     const top = selectRange30LeadersByCoarse({
       pool: coarseTop,
       coarseMap: coarseMap,

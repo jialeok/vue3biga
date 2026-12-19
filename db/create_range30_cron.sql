@@ -139,8 +139,85 @@ select cron.schedule(
   $job$
 );
 
+-- ⑥ 任务四：[R30-R20AUC 2026-12-19 用户口径] 20 日宽池 · 竞价口径（北京 09:26）
+--    用户原话：「20 日那边要不要同一批做（需要扩云端补位池）？都要的，放在云端自动检测，
+--      自动运行补就可以了」。
+--    20 日补位候选池 = 近 20 交易日名单并集（≈225 只），原来 `stock_range20_pct` 只有
+--    「当天名单 + 最强 40 只」⇒ 池里大半票没云端值 ⇒ 前端退回逐日腿近似（缺腿就错）。
+--    本趟：历史腿 = 同花顺前复权日线（批量 10 只/次），T 腿 = 9:25 竞价涨幅
+--    （当天名单 change_pct / 其余票竞价终态快照 stage=final）⇒ 只补缺的 auc 行。
+--    为什么是 09:26：09:25 竞价终态刚出（快照 data_status=final），且 09:05/09:20 那两趟已结束。
+do $$
+begin
+  perform cron.unschedule('range30-r20auc');
+exception when others then null;
+end $$;
+select cron.schedule(
+  'range30-r20auc',
+  '26 1 * * 1-5',  -- UTC 01:26 周一~周五 = 北京 09:26
+  $job$
+  select net.http_post(
+    url := 'https://tonqfgeyxnnwicjopshn.supabase.co/functions/v1/range30-precompute?token=range30-cron-2026&range20auc=1',
+    headers := jsonb_build_object(
+      'Content-Type', 'application/json',
+      'Authorization', 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRvbnFmZ2V5eG5ud2ljam9wc2huIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg2NjY3NzEsImV4cCI6MjA5NDI0Mjc3MX0.el-W10JIjr9iQXEKNxV7nLNdhZfOQp6waTY7ZSH27Jg'
+    ),
+    body := '{}'::jsonb,
+    timeout_milliseconds := 120000
+  );
+  $job$
+);
+
+-- ⑦ 任务五：20 日宽池竞价口径 · 补漏（北京 09:40）—— 09:26 那趟被限流/没跑完时补上；已齐就秒退
+do $$
+begin
+  perform cron.unschedule('range30-r20auc-retry');
+exception when others then null;
+end $$;
+select cron.schedule(
+  'range30-r20auc-retry',
+  '40 1 * * 1-5',  -- UTC 01:40 周一~周五 = 北京 09:40
+  $job$
+  select net.http_post(
+    url := 'https://tonqfgeyxnnwicjopshn.supabase.co/functions/v1/range30-precompute?token=range30-cron-2026&range20auc=1',
+    headers := jsonb_build_object(
+      'Content-Type', 'application/json',
+      'Authorization', 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRvbnFmZ2V5eG5ud2ljam9wc2huIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg2NjY3NzEsImV4cCI6MjA5NDI0Mjc3MX0.el-W10JIjr9iQXEKNxV7nLNdhZfOQp6waTY7ZSH27Jg'
+    ),
+    body := '{}'::jsonb,
+    timeout_milliseconds := 120000
+  );
+  $job$
+);
+
+-- ⑧ 任务六：[R30-HEAL 2026-12-19] 自动检测 + 自动补（北京 17:10）
+--    最近 HEAL_DAYS(6) 个交易日逐日检查：宽池缺 `stock_range30_pct` 行 / 缺 20 日 close 行就补
+--    （只补缺、不覆盖）。场景：限流 / 漏跑导致某天宽池只有几十行（实测 12-14 只有 98 行，正常 ≈700）。
+--    16:40 收盘轮之后跑，不影响当天主流程；幂等，可重复触发。
+do $$
+begin
+  perform cron.unschedule('range30-heal');
+exception when others then null;
+end $$;
+select cron.schedule(
+  'range30-heal',
+  '10 9 * * 1-5',  -- UTC 09:10 周一~周五 = 北京 17:10
+  $job$
+  select net.http_post(
+    url := 'https://tonqfgeyxnnwicjopshn.supabase.co/functions/v1/range30-precompute?token=range30-cron-2026&heal=1',
+    headers := jsonb_build_object(
+      'Content-Type', 'application/json',
+      'Authorization', 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRvbnFmZ2V5eG5ud2ljam9wc2huIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg2NjY3NzEsImV4cCI6MjA5NDI0Mjc3MX0.el-W10JIjr9iQXEKNxV7nLNdhZfOQp6waTY7ZSH27Jg'
+    ),
+    body := '{}'::jsonb,
+    timeout_milliseconds := 120000
+  );
+  $job$
+);
+
 -- ============ 部署后自检（在 SQL Editor 里逐条跑）============
--- 三条任务是否已登记（应看到 range30-open / range30-retry / range30-close 三条，active=t）：
+-- 六条任务是否已登记（range30-open / range30-retry / range30-close / range30-r20auc /
+--   range30-r20auc-retry / range30-heal，应全部 active=t）：
 --   select jobname, schedule, active from cron.job where jobname like 'range30-%' order by jobname;
 -- 最近触发记录（status 应为 succeeded）：
 --   select jobname, status, start_time from cron.job_run_details

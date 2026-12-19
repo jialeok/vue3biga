@@ -1,0 +1,81 @@
+name: 云端自愈 · 30/20 日宽池补缺（工作日 17:10 北京）
+
+# ════════════════════════════════════════════════════════════════════════════════════════
+# ★★ [R30-HEAL 2026-12-19 用户口径] 自动检测 + 自动补（只补缺、不覆盖）。
+#   用户原话：「都要的，放在云端自动检测，自动运行补就可以了，按照之前的思路没错」。
+#
+#   主路径：Supabase pg_cron `range30-heal`（db/create_range30_cron.sql ⑧，北京 17:10）
+#            → Edge Function `range30-precompute?heal=1`
+#   本文件：**独立兜底**（pg_cron 被误删 / 函数部署失败时仍能补）。
+#
+#   它做什么：检查最近 6 个交易日，若某天宽池缺 `stock_range30_pct` 行（限流 / 漏跑导致
+#   只有几十行，实测 12-14 只有 98 行、正常 ≈700）或 `stock_range20_pct` 缺 close 行，
+#   就用同花顺批量日线补上（10 只/次，只补缺，幂等）。
+#
+#   ⚠️ 时间必须晚于 16:40 收盘轮：16:30 之前同花顺日线可能还没有当天那根 ⇒ 会把「截至昨收」
+#     写进当天收盘口径（⛔ 那就错了）。
+# ════════════════════════════════════════════════════════════════════════════════════════
+
+on:
+  schedule:
+    - cron: '10 9 * * 1-5'   # UTC 09:10 = 北京 17:10（周一~五）
+  workflow_dispatch:
+    inputs:
+      date:
+        description: '可选：检查到哪一天 YYYY-MM-DD（留空=北京今天）'
+        required: false
+        default: ''
+      dry:
+        description: '1 = 只检查不写库'
+        required: false
+        default: ''
+
+concurrency:
+  group: range30-heal
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  heal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 调用 range30-precompute?heal=1
+        env:
+          EDGE_URL: https://tonqfgeyxnnwicjopshn.supabase.co/functions/v1/range30-precompute
+          # anon public key 已公开在前端 bundle / SQL 文件里，属公开钥匙，不是机密
+          ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRvbnFmZ2V5eG5ud2ljam9wc2huIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg2NjY3NzEsImV4cCI6MjA5NDI0Mjc3MX0.el-W10JIjr9iQXEKNxV7nLNdhZfOQp6waTY7ZSH27Jg
+          EDGE_TOKEN: range30-cron-2026
+          TARGET_DATE: ${{ inputs.date }}
+          DRY: ${{ inputs.dry }}
+        run: |
+          set -euo pipefail
+          URL="${EDGE_URL}?token=${EDGE_TOKEN}&heal=1"
+          if [ -n "${TARGET_DATE}" ]; then URL="${URL}&date=${TARGET_DATE}"; fi
+          if [ "${DRY}" = "1" ]; then URL="${URL}&dry=1"; fi
+          echo "POST ${EDGE_URL}?token=***&heal=1 (date=${TARGET_DATE:-今天} dry=${DRY:-0})"
+          BODY=$(curl -sS -X POST "${URL}" \
+            -H "Authorization: Bearer ${ANON_KEY}" \
+            -H 'Content-Type: application/json' \
+            -d '{}' --max-time 300 -w '\n%{http_code}')
+          CODE=$(printf '%s' "${BODY}" | tail -n1)
+          JSON=$(printf '%s' "${BODY}" | sed '$d')
+          echo "HTTP ${CODE}"
+          printf '%s\n' "${JSON}" | head -c 4000
+          if [ "${CODE}" != "200" ]; then
+            echo "::error::云端补缺返回 HTTP ${CODE}"
+            exit 1
+          fi
+          printf '%s' "${JSON}" > /tmp/r30heal.json
+          node -e '
+            const fs = require("node:fs");
+            const j = JSON.parse(fs.readFileSync("/tmp/r30heal.json", "utf8"));
+            if (j.ok !== true) {
+              console.error("::error::补缺未返回 ok:true，reason=" + (j.reason || ""));
+              process.exit(1);
+            }
+            console.log("✅ 补缺完成 days=" + (j.days || []).map(d =>
+              d.date + "(30日补" + (d.written ?? 0) + "/20日补" + (d.r20Written ?? 0) + ")").join(", "));
+          '
