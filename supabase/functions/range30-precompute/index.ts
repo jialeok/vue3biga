@@ -388,9 +388,21 @@ function range20Close(bars: Bar[], T: string): { pct: number; days: number } | n
   return range20FromBars(bars, T, tLeg);
 }
 
-/** 【纯函数】20 日涨幅 · 竞价口径：T 腿 = 9:25 竞价涨幅（由调用方给） */
+/** 【纯函数】20 日涨幅 · 竞价口径：T 腿 = 9:25 竞价涨幅
+ *  [R20AUC-OPEN 2026-12-19] 取数顺序（与 db/edge/range20-precompute#computeRange20 同口径）：
+ *    ① 调用方给的竞价涨幅（今天 9:26 的终态快照 / 名单 change_pct）；
+ *    ② 没给 ⇒ 用日线当天 bar 的 open / 前一根 close − 1（开盘价就是 9:25 竞价成交价）。
+ *       ⇒ 历史日也能补 auc 腿（否则 20 日宽池只有 close 腿，竞价成员榜会 cover-low 回落收盘口径）。
+ */
 function range20Auc(bars: Bar[], T: string, aucPct: number | null): { pct: number; days: number } | null {
-  return range20FromBars(bars, T, aucPct);
+  if (aucPct !== null && Number.isFinite(aucPct)) return range20FromBars(bars, T, aucPct);
+  const series = normalizeBars(bars);
+  const idx = series.findIndex((b) => b.ymd === T);
+  if (idx <= 0) return null;
+  const prev = series[idx - 1].close;
+  const open = series[idx].open;
+  if (!(prev > 0) || open === null || open === undefined || !(open > 0)) return null;
+  return range20FromBars(bars, T, (open / prev - 1) * 100);
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -982,7 +994,9 @@ async function runRange20Auc(o: { date: string; dry: boolean }): Promise<Record<
   //     名单的 change_pct 盘中/收盘会被覆盖成当时涨幅，09:40 重试那一趟若把它当竞价涨幅 ⇒
   //     写进去的是「盘中涨幅冒充竞价」。⇒ 快照为主，名单只在「今天 + 09:32 之前 + 快照没给值」兜底。
   const aucOf = new Map<string, number>();
-  {
+  // ⛔ 只有「今天」才打竞价终态快照：历史日的 T 腿由日线当天 bar 的 open / 前收 − 1 给出
+  //   （见 range20Auc；快照只反映当下，拿它冒充历史竞价就是错数据）。
+  if (o.date === todayYmd()) {
     const codeToStock = new Map<string, string>();
     todo.forEach((t) => codeToStock.set(t.code, t.stock));
     const codes = todo.map((t) => t.code);
@@ -1028,14 +1042,9 @@ async function runRange20Auc(o: { date: string; dry: boolean }): Promise<Record<
       logs.push('[range20auc] 名单兜底读取失败: ' + (e instanceof Error ? e.message : String(e)));
     }
   }
-  const withAuc = todo.filter((t) => aucOf.has(t.stock));
-  stat.noAuc = todo.length - withAuc.length;
-  if (withAuc.length === 0) {
-    stat.ok = true;
-    stat.reason = '没有任何票拿到 9:25 竞价涨幅 ⇒ 0 写入';
-    stat.ms = Date.now() - t0;
-    return stat;
-  }
+  // 全部待补票都进计算：今天靠快照（拿不到且日线无当天 bar ⇒ 判不出、不写）；历史日靠日线 open
+  const withAuc = todo;
+  stat.noAuc = 0;
 
   // 取历史日线（批量 10 只/次）
   const barsStartMs = Date.parse(shiftYmd(o.date, -70) + 'T00:00:00Z');
