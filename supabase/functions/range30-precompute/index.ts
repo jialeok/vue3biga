@@ -102,6 +102,9 @@ const WINDOW20_DAYS = 20; // = RANGE20_WINDOW_DAYS
 const MIN_LEGS20 = 6; // = RANGE20_LEADER_MIN_LEGS（20日补位门槛）
 const UNIVERSE20_TRADING_DAYS = 20; // 20 日补位候选池 = 近 20 个交易日名单并集
 const HEAL_DAYS = 6; // heal 轮检查最近几个交易日（含今天）
+// [R30-HEAL-BUDGET 2026-12-19] heal 总预算 70s（比主路径 105s 小）：heal 逐日串行 + 写库，
+//   实测 105s 预算实跑会被 Edge 运行时长限制掐掉（HTTP 546 WORKER_RESOURCE_LIMIT）⇒ 留足余量。
+const HEAL_BUDGET_MS = 70000;
 const BAR_BUFFER_DAYS = 20; // 取日线时向前多留的自然日（要拿到 baseDate 那根，长假也够）
 
 const BATCH_MAX = 10; // 同花顺批量上限
@@ -609,10 +612,14 @@ interface RunOpts {
   // [R30-HEAL 2026-12-19] heal 分两趟用：skip20=只查 30 日；skip30=只补 20 日 close 宽池
   skip20?: boolean;
   skip30?: boolean;
+  // [R30-HEAL-BUDGET 2026-12-19] 本次调用的总预算（毫秒）。heal 用更小的预算，避免 105s + 写库
+  //   超过 Edge 函数最长运行时间（实测 12-19 实跑 heal → HTTP 546 WORKER_RESOURCE_LIMIT）。
+  budgetMs?: number;
 }
 
 async function runRange30Precompute(o: RunOpts): Promise<Record<string, unknown>> {
   const t0 = Date.now();
+  const BUDGET = (typeof o.budgetMs === 'number' && o.budgetMs > 0) ? o.budgetMs : TOTAL_BUDGET_MS;
   const logs: string[] = [];
   const stat = {
     ok: false,
@@ -779,8 +786,8 @@ async function runRange30Precompute(o: RunOpts): Promise<Record<string, unknown>
 
   let done = 0;
   for (let i = 0; i < chunks.length; i += CONCURRENCY) {
-    if (Date.now() - t0 > TOTAL_BUDGET_MS) {
-      stat.stopped = '总预算 ' + Math.round(TOTAL_BUDGET_MS / 1000) + 's 用尽 ⇒ 停止取价（已算部分已落库，下一趟接着补）';
+    if (Date.now() - t0 > BUDGET) {
+      stat.stopped = '总预算 ' + Math.round(BUDGET / 1000) + 's 用尽 ⇒ 停止取价（已算部分已落库，下一趟接着补）';
       logs.push('[range30-precompute] ⏱️ ' + stat.stopped);
       break;
     }
@@ -1157,12 +1164,13 @@ async function runHeal(o: { date: string; dry: boolean }): Promise<Record<string
   };
   // 第 ① 趟：只查/只补 30 日缺行（最重要：漏天会让 30 日补位整块缺票）
   for (const d of days) {
-    if (Date.now() - t0 > TOTAL_BUDGET_MS) {
-      logs.push('[range30-heal] ⏱️ 总预算用尽 ⇒ 30 日剩余日期留到下一趟');
+    const left = HEAL_BUDGET_MS - (Date.now() - t0);
+    if (left < 5000) {
+      logs.push('[range30-heal] ⏱️ 预算用尽 ⇒ 30 日剩余日期留到下一趟');
       break;
     }
     try {
-      const sub = await runRange30Precompute({ date: d, mode: 'close', overwrite: false, dry: o.dry, skip20: true });
+      const sub = await runRange30Precompute({ date: d, mode: 'close', overwrite: false, dry: o.dry, skip20: true, budgetMs: left });
       pushDay(d, sub, 'r30');
     } catch (e) {
       errors++;
@@ -1171,12 +1179,13 @@ async function runHeal(o: { date: string; dry: boolean }): Promise<Record<string
   }
   // 第 ② 趟：预算还有剩才补 20 日 close 宽池（扩补位池；⛔ 不挤占第 ① 趟的 30 日体检）
   for (const d of days) {
-    if (Date.now() - t0 > TOTAL_BUDGET_MS) {
-      logs.push('[range30-heal] ⏱️ 总预算用尽 ⇒ 20 日剩余日期留到下一趟');
+    const left = HEAL_BUDGET_MS - (Date.now() - t0);
+    if (left < 8000) {
+      logs.push('[range30-heal] ⏱️ 预算用尽 ⇒ 20 日剩余日期留到下一趟');
       break;
     }
     try {
-      const sub = await runRange30Precompute({ date: d, mode: 'close', overwrite: false, dry: o.dry, skip30: true });
+      const sub = await runRange30Precompute({ date: d, mode: 'close', overwrite: false, dry: o.dry, skip30: true, budgetMs: left });
       pushDay(d, sub, 'r20');
     } catch (e) {
       errors++;

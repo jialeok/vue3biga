@@ -77,7 +77,10 @@ jobs:
         run: |
           set -euo pipefail
           URL="https://${PROJECT_REF}.supabase.co/functions/v1/range30-precompute?token=range30-cron-2026&ping=1"
-          BODY=$(curl -sS --max-time 30 "$URL" -w '\n%{http_code}')
+          # [PING-AUTH 2026-12-19] 函数开了 verify_jwt ⇒ 裸 curl 会 401（实测部署成功但自检红）：
+          #   必须带 anon 的 apikey / Authorization 头（anon key 是前端公开钥匙，非机密）。
+          ANON_KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRvbnFmZ2V5eG5ud2ljam9wc2huIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg2NjY3NzEsImV4cCI6MjA5NDI0Mjc3MX0.el-W10JIjr9iQXEKNxV7nLNdhZfOQp6waTY7ZSH27Jg"
+          BODY=$(curl -sS --max-time 30 -H "apikey: ${ANON_KEY}" -H "Authorization: Bearer ${ANON_KEY}" "$URL" -w '\n%{http_code}')
           CODE=$(printf '%s' "$BODY" | tail -n1)
           JSON=$(printf '%s' "$BODY" | sed '$d')
           echo "HTTP ${CODE}"
