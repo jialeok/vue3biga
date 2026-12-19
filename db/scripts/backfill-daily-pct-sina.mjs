@@ -108,7 +108,7 @@ async function upsert(rows) {
 }
 
 // 1) 真实交易日（周一~周五 且 非 is_holiday）
-const ov = await all(`trading_day_overrides?select=date,is_holiday&date=gte.${FROM}&date=lte.${TO}`);
+const ov = await all(`trading_day_overrides?select=date,is_holiday&date=gte.${FROM}&date=lte.${TO}&order=date.asc`);
 const holidays = new Set(ov.filter(r => r.is_holiday === true).map(r => r.date));
 const dates = [];
 for (let t = Date.parse(FROM + 'T00:00:00Z'); t <= Date.parse(TO + 'T00:00:00Z'); t += 86400000) {
@@ -116,14 +116,15 @@ for (let t = Date.parse(FROM + 'T00:00:00Z'); t <= Date.parse(TO + 'T00:00:00Z')
   if (w === 0 || w === 6) continue; if (holidays.has(d)) continue; dates.push(d);
 }
 // 2) 池 = 区间内 auction_watchlist 并集（= 20/30 日补位的候选池口径）；code 来源 watchlist → stockcodemap
-const wl = await all(`auction_watchlist?select=date,stock,code&date=gte.${FROM}&date=lte.${TO}`);
+// ⚠️ 分页必须带稳定排序（order）：PostgREST 无 order 时分页顺序不稳定，会跳行/重复
+const wl = await all(`auction_watchlist?select=date,stock,code&date=gte.${FROM}&date=lte.${TO}&order=date.asc,stock.asc`);
 const pool = Array.from(new Set(wl.map(r => r.stock).filter(Boolean)));
 const codeMap = new Map();
 wl.forEach(r => { const c = String(r.code || '').replace(/\D/g, ''); if (c.length === 6 && !codeMap.has(r.stock)) codeMap.set(r.stock, c); });
-const scm = await all(`stockcodemap?select=stock,code&limit=5000`);
+const scm = await all(`stockcodemap?select=stock,code&order=stock.asc`);
 scm.forEach(r => { const c = String(r.code || '').replace(/\D/g, ''); if (c.length === 6 && !codeMap.has(r.stock)) codeMap.set(r.stock, c); });
 // 3) 现有腿
-const legs = await all(`stock_daily_pct?select=date,stock,pct,src&date=gte.${FROM}&date=lte.${TO}`);
+const legs = await all(`stock_daily_pct?select=date,stock,pct,src&date=gte.${FROM}&date=lte.${TO}&order=date.asc,stock.asc`);
 const have = new Map(); legs.forEach(r => { if (!have.has(r.stock)) have.set(r.stock, new Set()); have.get(r.stock).add(r.date); });
 const existPct = new Map(); const existRaw = new Map();
 legs.forEach(r => {
