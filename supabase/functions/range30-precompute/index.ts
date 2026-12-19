@@ -121,6 +121,8 @@ const PAGE = 1000; // PostgREST 单次响应上限（静默截断，必须分页
 interface Bar {
   ymd: string;
   close: number;
+  // [R20AUC-OPEN 2026-12-19] 开盘价（9:25 竞价成交价）：20 日竞价口径的 T 腿要用
+  open?: number | null;
 }
 
 interface Win {
@@ -225,7 +227,9 @@ function barsOf(items: unknown): Bar[] {
     if (!it || it.date_ms === null || it.date_ms === undefined) continue;
     const close = Number(it.close_price);
     if (!Number.isFinite(close) || close <= 0) continue;
-    out.push({ ymd: msToYmd(Number(it.date_ms)), close });
+    const openRaw = it.open_price === null || it.open_price === undefined ? null : Number(it.open_price);
+    const open = openRaw !== null && Number.isFinite(openRaw) && openRaw > 0 ? openRaw : null;
+    out.push({ ymd: msToYmd(Number(it.date_ms)), close, open });
   }
   return out;
 }
@@ -289,7 +293,9 @@ function normalizeBars(bars: Bar[]): Bar[] {
     if (!YMD_RE.test(ymd)) return;
     const close = Number(b.close);
     if (!Number.isFinite(close) || close <= 0) return;
-    byDate.set(ymd, { ymd, close });
+    const openRaw = b.open === null || b.open === undefined ? null : Number(b.open);
+    const open = openRaw !== null && Number.isFinite(openRaw) && openRaw > 0 ? openRaw : null;
+    byDate.set(ymd, { ymd, close, open });
   });
   return Array.from(byDate.values()).sort((a, b) => (a.ymd < b.ymd ? -1 : a.ymd > b.ymd ? 1 : 0));
 }
