@@ -4,7 +4,7 @@
 // 【这一段在干什么】
 //   `computeAuctionViewData` 把 `items` 组装好（顺序 = 最终渲染顺序 fullOrder）之后，
 //   还要给每一行「贴标签」。这些标签**只影响显示**，不改变归属、不改变顺序：
-//     · 20日涨幅模式下的「占比列 → 名次变化（+6 / -7）」        → applyRange20RankDelta
+//     · 10日 / 20日 / 30日涨幅模式下的「占比列 → 名次变化（+6 / -7）」 → applyRangeRankDelta
 //     · 题材统计条（数量/一字/平均竞价量比/封单合计）+ 组内序号 → applyTopicStatsAndSeqNo
 //     · 非题材模式下的「主板名次」序号                        → applyTopicStatsAndSeqNo（else 支）
 //
@@ -18,10 +18,10 @@
 // 【红线】
 //   §6  「谁算正式成员 / 谁在名单里」不在这里判 —— 只读 `it.isFormalMember`（由 enrich 阶段写）。
 //       本文件⛔ 绝不自己去查 auction_watchlist / getTodayGroupList。
-//   §10 数据没到 ⇒ 不给标签（`topicStats=null` / `range20RankDeltaText='—'`），
+//   §10 数据没到 ⇒ 不给标签（`topicStats=null` / `rangeRankDeltaText='—'`），
 //       ⛔ 绝不用 0 或空串冒充「已算出且为 0」。
 //   §21 模板零计算：文案（"今·9:26竞价口径 vs 昨·收盘口径 ⇒ +6"）在这里拼好，
-//       模板只做 `{{ it.range20RankDeltaTitle }}`。
+//       模板只做 `{{ it.rangeRankDeltaTitle }}`。
 //   §32 本文件不发请求、不读 store：所需数据全部由调用方（view-helpers）从会话缓存取好传进来。
 // ══════════════════════════════════════════════════════════════════════════
 
@@ -30,26 +30,31 @@ import { getAucVolRatio } from '../../data/watchlist-helpers.js';
 import { buildTopicStatsMap } from './topic-stats.js';
 import { buildMainBoardSeq } from './board-seq.js';
 import { sealLotsOf } from './seal-volume.js';
-import { getPrevRankTable, resolvePrevRankLeg, resolveTodayLeg, PREV_LEG_AUC } from './prev-rank-table.js';
-import { buildRange20RankDelta, RANGE20_DELTA_UNKNOWN_TEXT } from './range20-rank-delta.js';
+import { getPrevRankTable, resolvePrevRankLeg, resolveTodayLeg, PREV_LEG_AUC, PREV_RANK_KIND_10, PREV_RANK_KIND_20, PREV_RANK_KIND_30 } from './prev-rank-table.js';
+import { buildRangeRankDelta, RANGE_DELTA_UNKNOWN_TEXT } from './range-rank-delta.js';
 
 /**
- * [R20-DELTA 2026-10-28 用户口径] 「20日涨幅」模式：把占比列换成【名次变化】（对比昨日排名）。
+ * [RANGE-DELTA 2026-10-28 / 2026-12-19 用户口径] 「10日 / 20日 / 30日涨幅」模式：
+ * 把占比列换成【名次变化】（对比昨日排名）。
  *
- * 用户原话：「你把20日涨幅toggle的占比列改成排名变化，对比昨天，排名上升就用红色+数字，
- *   比如+6，排名下降就用绿色，比如-7……这个数值变化，也很重要，可以看出个股突破。」
+ * 用户原话（2026-10-28，20日）：「你把20日涨幅toggle的占比列改成排名变化，对比昨天，
+ *   排名上升就用红色+数字，比如+6，排名下降就用绿色，比如-7……这个数值变化，也很重要，可以看出个股突破。」
+ * 用户原话（2026-12-19，10日/30日）：「单独打开30日涨幅或者10日涨幅toggle时，我希望竞价占比那里
+ *   变成排名变化和20日涨幅toggle一样显示排名变化情况（变化数值），竞价口径和收盘口径分开，其它不变。」
  *
- * ⛔ 只在【20日涨幅单独排序】时生效：
- *   · `sortState.byRangePct20` 关闭 ⇒ 一行都不赋（走 _enrichAuctionItem 的默认 null/''）；
+ * ⛔ 只在【三个区间涨幅 toggle 之一单独生效】时生效（三者互斥，见 useAuctionBoard#toggleSort）：
+ *   · 三个开关都关闭 ⇒ 一行都不赋（走 _enrichAuctionItem 的默认 null/''）；
  *   · 题材单独模式（顺序是按题材分组，不是涨幅降序）⇒ 名次没有意义 ⇒ 不赋（§10 宁可没有）。
  *
- * ★★ [R20-DELTA 2026-10-28 15:49 口径终版 —— 用户口述举例定死]
+ * ★★ [R20-DELTA 2026-10-28 15:49 口径终版 —— 用户口述举例定死；10日/30日沿用同一口径]
  *   基准腿【恒为昨日收盘口径】，与今天那一列是竞价还是收盘无关（见 prev-rank-table.js 头注释）。
  *   用户举例：10-27 早上看到襄阳轴承「竞价口径」的排名，比的是 **10-26 襄阳轴承的【收盘】口径**
  *   名次（62.39% 那一版），⛔ 不是 10-26 的竞价口径（58.37% 那一版）。
  *   ⇒ 今天竞价 vs 昨收；今天收盘 vs 昨收。收盘后只是「今天那列」换成收盘值，基准不变。
+ *   ⇒ 竞价口径与收盘口径【分开】：今日 Map 由调用方按当前口径取好（`*MapOf`），
+ *     昨日名次表恒取收盘口径，⛔ 绝不混口径。
  *
- * §10：昨日收盘口径下判不出（该票昨天只有 auc 腿 / 名次表还没到货）⇒ 显示 '—'
+ * §10：昨日收盘口径下判不出（该票昨天没有收盘口径数值 / 名次表还没到货）⇒ 显示 '—'
  *   （⛔ 绝不用 0 冒充「没变化」，也⛔ 绝不拿竞价口径的表顶替）。
  *
  * @param {Array} items 已组装好的行（顺序 = 最终渲染顺序）
@@ -57,19 +62,31 @@ import { buildRange20RankDelta, RANGE20_DELTA_UNKNOWN_TEXT } from './range20-ran
  * @param {Object} o.sortState
  * @param {boolean} o.topicOnlyMode
  * @param {string} o.currentDate
- * @param {Function} o.range20MapOf () => Map（**惰性**：只在生效分支里调）
+ * @param {Function} [o.range10MapOf] () => Map（**惰性**：只在 10日涨幅 生效分支里调）
+ * @param {Function} [o.range20MapOf] () => Map（**惰性**：只在 20日涨幅 生效分支里调）
+ * @param {Function} [o.range30MapOf] () => Map（**惰性**：只在 30日涨幅 生效分支里调）
  * @returns {boolean} 是否真的执行了标注（false = 本模式下不该有这一列）
  */
-export function applyRange20RankDelta(items, o) {
-  if (!o || !o.sortState || !o.sortState.byRangePct20 || o.topicOnlyMode) return false;
+export function applyRangeRankDelta(items, o) {
+  if (!o || !o.sortState) return false;
+  const _s = o.sortState;
+  let _kind = '';
+  let _label = '';
+  let _mapOf = null;
+  // 三个主排序 toggle 互斥；万一同时为真按固定优先级（与 view-helpers 的取值顺序一致）
+  if (_s.byRangePct20) { _kind = PREV_RANK_KIND_20; _label = '20日涨幅'; _mapOf = o.range20MapOf; }
+  else if (_s.byRangePct30) { _kind = PREV_RANK_KIND_30; _label = '30日涨幅'; _mapOf = o.range30MapOf; }
+  else if (_s.byRangePct) { _kind = PREV_RANK_KIND_10; _label = '10日涨幅'; _mapOf = o.range10MapOf; }
+  if (!_kind || o.topicOnlyMode) return false;
+
   const currentDate = o.currentDate;
-  const _r20Map = typeof o.range20MapOf === 'function' ? o.range20MapOf() : null;
+  const _todayMap = typeof _mapOf === 'function' ? _mapOf() : null;
   const _prevDate = getPreviousTradingDay(currentDate);
   // 基准恒 close；今天这列的口径【只用来拼文案】，两个语义别合并（见 prev-rank-table.js）
   const _prevLeg = resolvePrevRankLeg();
-  const _todayLeg = resolveTodayLeg(currentDate, o.sortState.byAuctionLeg);
-  const _prevRec = _prevDate ? getPrevRankTable(_prevDate, _prevLeg) : null;
-  const _deltaMap = buildRange20RankDelta(_r20Map, _prevRec);
+  const _todayLeg = resolveTodayLeg(currentDate, _s.byAuctionLeg);
+  const _prevRec = _prevDate ? getPrevRankTable(_prevDate, _prevLeg, _kind) : null;
+  const _deltaMap = buildRangeRankDelta(_todayMap, _prevRec);
   // 文案在这里拼好（§21 模板零计算）：两边各写清是哪把尺子，用户才能【一眼分辨】
   //   （原话「这样才能分辨出来」「不要搞混了」）。
   const _todayText = _todayLeg === PREV_LEG_AUC ? '今·9:26竞价口径' : '今·收盘口径';
@@ -78,13 +95,14 @@ export function applyRange20RankDelta(items, o) {
     const _nm = String(it.stock || '').trim();
     if (!_nm) return;
     const _d = _deltaMap.get(_nm) || null;
-    it.range20RankDelta = _d;
-    it.range20RankDeltaText = _d ? _d.text : RANGE20_DELTA_UNKNOWN_TEXT;
-    it.range20RankDeltaTone = _d ? _d.tone : '';
-    it.range20RankDeltaLeg = _todayLeg;
-    it.range20RankDeltaTitle = _d
-      ? '20日涨幅排名 ' + _todayText + ' vs ' + _prevText + ' ⇒ ' + _d.text + '（正数=上升，负数=下降）'
-      : '昨日收盘口径名次未判出（该票昨天只有竞价腿 / 名次表还没到货）';
+    it.rangeRankDelta = _d;
+    it.rangeRankDeltaKind = _kind;
+    it.rangeRankDeltaText = _d ? _d.text : RANGE_DELTA_UNKNOWN_TEXT;
+    it.rangeRankDeltaTone = _d ? _d.tone : '';
+    it.rangeRankDeltaLeg = _todayLeg;
+    it.rangeRankDeltaTitle = _d
+      ? _label + '排名 ' + _todayText + ' vs ' + _prevText + ' ⇒ ' + _d.text + '（正数=上升，负数=下降）'
+      : '昨日收盘口径名次未判出（该票昨天没有收盘口径数值 / 名次表还没到货）';
   });
   return true;
 }

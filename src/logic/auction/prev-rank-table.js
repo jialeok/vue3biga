@@ -1,4 +1,14 @@
-// prev-rank-table.js — 「昨日 20日涨幅名次表」的唯一装配处（Logic 层，§2 / §5 / §6）
+// prev-rank-table.js — 「昨日区间涨幅名次表」的唯一装配处（Logic 层，§2 / §5 / §6）
+//
+// ★★ [RANGE-DELTA 2026-12-19 用户口径] 名次变化从「只服务 20日涨幅」扩到【10日 / 20日 / 30日】
+//   用户原话：「单独打开30日涨幅或者10日涨幅toggle时，我希望竞价占比那里变成排名变化和
+//   20日涨幅toggle一样显示排名变化情况（变化数值），竞价口径和收盘口径分开，其它不变。」
+//   ⇒ 三个区间涨幅共用本模块的 buildRankTable / 同一套基准腿规则，按 `kind` 区分昨日数据源：
+//     · kind='r10' → `stock_range_pct`（十日涨幅表，只有收盘口径；昨日收盘口径 = 该日表值）
+//     · kind='r20' → `stock_range20_pct`（20日表，有 auc / close 两腿，收盘口径只取 close 腿）
+//     · kind='r30' → `stock_range30_pct`（30日表，只落 leg='close'）
+//   ⛔ 三个 kind 的基准腿都恒为「昨日收盘口径」（见下方 resolvePrevRankLeg 的用户口述）；
+//     「今天那列」的口径（竞价 / 收盘）仍由 resolveTodayLeg 决定，二者分开、不混用。
 //
 // ══════════════════════════════════════════════════════════════════════════════════════
 // 用户口径（2026-10-28，原话）：
@@ -42,6 +52,8 @@
 
 import { ref } from 'vue';
 import { readRange20PctRowsForDate } from '../../data/range20-prev-rank.js';
+import { readRangePctForDate } from '../../data/stock-range-pct.js';
+import { readRange30Rows } from '../../data/stock-range30-cache.js';
 import { readAuctionLegRange20Pct } from './range20-auction-leg.js';
 import { resolveT20LegMode, isAfterCloseOf } from './range20.js';
 import { _getLocalTodayStr } from '../tagTitles/rules.js';
@@ -51,11 +63,16 @@ import { _dbgLog } from '../../data/debug-log.js';
 export const PREV_LEG_CLOSE = 'close';
 export const PREV_LEG_AUC = 'auc';
 
-/** date|leg -> { ranks: Map<name, number>, pcts: Map<name, number>, count: number } | null */
+/** 名次变化支持的三个区间涨幅（与三个 toggle 一一对应；缺省 = 20日，保持旧调用兼容） */
+export const PREV_RANK_KIND_10 = 'r10';
+export const PREV_RANK_KIND_20 = 'r20';
+export const PREV_RANK_KIND_30 = 'r30';
+
+/** kind|date|leg -> { ranks: Map<name, number>, pcts: Map<name, number>, count: number } | null */
 const _cache = new Map();
-/** date|leg -> Promise（单飞） */
+/** kind|date|leg -> Promise（单飞） */
 const _inflight = new Map();
-const CACHE_MAX = 24;
+const CACHE_MAX = 48;
 
 /**
  * 数据版本号（每次发布 +1）。
@@ -174,8 +191,15 @@ export function pickCloseLegRows(rows) {
   return out;
 }
 
-/** date|leg -> 缓存 key */
-function _key(date, leg) { return date + '|' + leg; }
+/** kind -> 合法值（缺省 / 非法一律按 20日，保持旧调用语义） */
+function _normKind(kind) {
+  if (kind === PREV_RANK_KIND_10) return PREV_RANK_KIND_10;
+  if (kind === PREV_RANK_KIND_30) return PREV_RANK_KIND_30;
+  return PREV_RANK_KIND_20;
+}
+
+/** kind|date|leg -> 缓存 key */
+function _key(date, leg, kind) { return _normKind(kind) + '|' + date + '|' + leg; }
 
 function _put(key, rec) {
   _cache.set(key, rec);
@@ -193,12 +217,13 @@ function _put(key, rec) {
  *
  * @param {string} date YYYY-MM-DD（= 上一交易日）
  * @param {'auc'|'close'} leg
+ * @param {'r10'|'r20'|'r30'} [kind] 区间涨幅种类（缺省 'r20'）
  * @returns {{ranks: Map<string,number>, pcts: Map<string,number>, count:number}|null}
  */
-export function getPrevRankTable(date, leg) {
+export function getPrevRankTable(date, leg, kind) {
   const d = String(date || '').trim();
   if (!d) return null;
-  return _cache.get(_key(d, leg === PREV_LEG_AUC ? PREV_LEG_AUC : PREV_LEG_CLOSE)) || null;
+  return _cache.get(_key(d, leg === PREV_LEG_AUC ? PREV_LEG_AUC : PREV_LEG_CLOSE, kind)) || null;
 }
 
 /**
@@ -206,37 +231,67 @@ export function getPrevRankTable(date, leg) {
  *
  * @param {string} date YYYY-MM-DD（= 上一交易日）
  * @param {'auc'|'close'} leg
+ * @param {'r10'|'r20'|'r30'} [kind] 区间涨幅种类（缺省 'r20'）
  * @returns {Promise<{ranks:Map,pcts:Map,count:number}|null>} null = 判不出（该口径没有可信数据）
  * @throws 读取失败时抛错（§10；调用方走 apiStatus 让用户看见）
  */
-export async function ensurePrevRankTable(date, leg) {
+export async function ensurePrevRankTable(date, leg, kind) {
   const d = String(date || '').trim();
   const L = leg === PREV_LEG_AUC ? PREV_LEG_AUC : PREV_LEG_CLOSE;
+  const K = _normKind(kind);
   if (!d) return null;
-  const key = _key(d, L);
+  const key = _key(d, L, K);
   if (_cache.has(key)) return _cache.get(key);
   if (_inflight.has(key)) return _inflight.get(key);
 
   const task = (async function() {
     try {
       let rec = null;
-      if (L === PREV_LEG_AUC) {
-        // 竞价口径：与「今天那一列」同一个读取器、同一次反解（§6 一把尺子）
-        const map = await readAuctionLegRange20Pct(d);
-        if (map && typeof map.forEach === 'function') {
+      let cacheable = true;
+      if (K === PREV_RANK_KIND_20) {
+        if (L === PREV_LEG_AUC) {
+          // 竞价口径：与「今天那一列」同一个读取器、同一次反解（§6 一把尺子）
+          const map = await readAuctionLegRange20Pct(d);
+          if (map && typeof map.forEach === 'function') {
+            const list = [];
+            map.forEach(function(v, name) { list.push({ stock: name, pct: v && v.pct }); });
+            rec = buildRankTable(list);
+          }
+        } else {
+          const rows = await readRange20PctRowsForDate(d);
+          rec = buildRankTable(pickCloseLegRows(rows));
+        }
+      } else if (K === PREV_RANK_KIND_10) {
+        // 10日：`stock_range_pct` 只有收盘口径（竞价腿不落库、只做实时反解）；
+        // 基准腿恒 close（见 resolvePrevRankLeg）⇒ 只支持 L==='close'。
+        if (L === PREV_LEG_CLOSE) {
+          const map = await readRangePctForDate(d);
           const list = [];
-          map.forEach(function(v, name) { list.push({ stock: name, pct: v && v.pct }); });
+          if (map && typeof map.forEach === 'function') {
+            map.forEach(function(v, name) { list.push({ stock: name, pct: v && v.pct }); });
+          }
           rec = buildRankTable(list);
         }
       } else {
-        const rows = await readRange20PctRowsForDate(d);
-        rec = buildRankTable(pickCloseLegRows(rows));
+        // 30日：`stock_range30_pct` 只落 leg='close'（竞价腿由 range30-auction-leg 实时反解）；
+        // 基准腿恒 close ⇒ 只支持 L==='close'。
+        if (L === PREV_LEG_CLOSE) {
+          const map = await readRange30Rows(d);
+          if (!map || map.size === 0) {
+            // 读取失败 / 数据还没落库（readRange30Rows 失败返回 null，不缓存）⇒ 这里也不写缓存，留待下次重试
+            cacheable = false;
+          } else {
+            const list = [];
+            map.forEach(function(v, name) { list.push({ stock: name, pct: v && v.pct }); });
+            rec = buildRankTable(list);
+          }
+        }
       }
-      _put(key, rec);              // null 也缓存：同一口径同一天别反复问（缓存有 TTL，见 Data 层）
-      if (!rec) _dbgLog('[R20-PREV] ' + d + ' 的 ' + L + ' 口径名次表判不出');
+      if (cacheable) _put(key, rec);   // null 也缓存：同一口径同一天别反复问（缓存有 TTL，见 Data 层）
+      if (!rec) _dbgLog('[R-PREV] ' + K + ' ' + d + ' 的 ' + L + ' 口径名次表判不出');
       return rec;
     } catch (e) {
-      _dbgLog('[R20-PREV] 读 ' + d + '（' + L + '）名次表失败: ' + ((e && e.message) || e));
+      _dbgLog('[R-PREV] 读 ' + K + ' ' + d + '（' + L + '）名次表失败: ' + ((e && e.message) || e));
       throw e;                     // §10：失败不写缓存
     } finally {
       _inflight.delete(key);

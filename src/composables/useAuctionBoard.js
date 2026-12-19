@@ -88,7 +88,7 @@ import { ensurePresence } from '../data/auction-presence.js';
 //   ⛔ 不随「竞价口径」toggle 变 —— 今天竞价也比昨收，今天收盘也比昨收（见 prev-rank-table.js 头注释）。
 //   装配在 Logic 层 prev-rank-table.js（读 stock_range20_pct 的 close 腿 → buildRankTable）。
 //   ⛔ 只在 20日涨幅开关打开时才读（关着时一条请求都不发，§11 默认零行为）。
-import { ensurePrevRankTable, getPrevRankTable, resolvePrevRankLeg } from '../logic/auction/prev-rank-table.js';
+import { ensurePrevRankTable, getPrevRankTable, resolvePrevRankLeg, PREV_RANK_KIND_10, PREV_RANK_KIND_20, PREV_RANK_KIND_30 } from '../logic/auction/prev-rank-table.js';
 // [TREND-PATCH-STORE 2026-10-23] 趋势「同花顺补缺值」的合并语义（纯函数，Logic 层，§3/§4）。
 //   抽到 Logic 层是为了用测试锁死三条语义：只填 null 位 / 今天整天替换 / 四腿任一缺即补。
 //   背景见 trend-patch-merge.js 头注释（新华传媒 600825 当天五条线全空 = paint 互相覆盖）。
@@ -522,42 +522,57 @@ export function useAuctionBoard() {
       { immediate: true }
     );
   }
-  // [R20-DELTA 2026-10-28 用户口径] 「20日涨幅」toggle 占比列 → 【名次变化（对比昨日）】的取数入口。
+  // [RANGE-DELTA 2026-10-28 / 2026-12-19 用户口径] 「10日 / 20日 / 30日涨幅」toggle 占比列 →
+  //   【名次变化（对比昨日）】的取数入口（三个区间涨幅共用同一套；昨日基准腿恒为收盘口径）。
   //
-  // 用户原话：「你把20日涨幅toggle的占比列改成排名变化，对比昨天，排名上升就用红色+数字，比如+6，
-  //   排名下降就用绿色，比如-7，也就是按照20日涨幅的排序，对比昨日排名情况进行标注，其它不变。
-  //   这个数值变化，也很重要，可以看出个股突破。」
+  // 用户原话（2026-10-28，20日）：「你把20日涨幅toggle的占比列改成排名变化，对比昨天，排名上升就用红色+数字，
+  //   比如+6，排名下降就用绿色，比如-7，也就是按照20日涨幅的排序，对比昨日排名情况进行标注，其它不变。」
   //   「排名变化列那里，收盘是否重新算过一次，我希望重新算过一次，早上可以用竞价口径，收盘时，
   //     用收盘口径，因为竞价时和收盘时会不同，不要搞混了，这样才能分辨出来。」
+  // 用户原话（2026-12-19，10日/30日）：「单独打开30日涨幅或者10日涨幅toggle时，我希望竞价占比那里
+  //   变成排名变化和20日涨幅toggle一样显示排名变化情况（变化数值），竞价口径和收盘口径分开，其它不变。」
   //
-  // 依赖 = 【20日涨幅开关 + 当前日期 + range20 的换腿信号】：
-  //   · 只在 20日涨幅开关打开时才读（关着时一条请求都不发，§11 默认零行为）；
+  // 依赖 = 【三个区间涨幅开关 + 当前日期 + range20 的换腿信号】：
+  //   · 只在对应 toggle 打开时才读（全关着时一条请求都不发，§11 默认零行为）；
   //   · 基准腿【恒为昨日收盘】⇒ 「竞价口径」toggle 不再影响这里要读哪张表，故不入依赖；
   //   · range20 指纹仍要进：15:00 后今天那列换腿 ⇒ 名次差要重算（本 watch 幂等短路，不会白打请求）。
-  // 数据到货 ⇒ version + 1 ⇒ incremental-view 的 `r20delta=` 指纹变化 ⇒ 视图重算 ⇒ 数值出现。
+  //   ⚠️ 必须用「数组源 + 每项一个 getter」（见上方 WATCH-ARRAY-SRC 注释）：getter 返回数组字面量
+  //     会让 Vue 3.4 的比较恒真 ⇒ 每次 viewData 重算都触发本 watch。
+  // 数据到货 ⇒ version + 1 ⇒ incremental-view 的 `rdelta=` 指纹变化 ⇒ 视图重算 ⇒ 数值出现。
   // ⚠️ 失败必须可见（§10 禁止静默失败）：⛔ 不能把「没读到」显示成「所有票都没变化」。
   if (!_r20DeltaWatchBound) {
     _r20DeltaWatchBound = true;
     watch(
-      () => [sortState.byRangePct20, uiStore.currentDate, getRange20FingerprintToken()],
+      [
+        () => sortState.byRangePct,
+        () => sortState.byRangePct20,
+        () => sortState.byRangePct30,
+        () => uiStore.currentDate,
+        () => getRange20FingerprintToken()
+      ],
       async () => {
-        if (!sortState.byRangePct20) return;
+        // 三个主排序 toggle 互斥；优先级与 view-decorate / view-helpers 一致：20日 > 30日 > 10日
+        const _kind = sortState.byRangePct20
+          ? PREV_RANK_KIND_20
+          : (sortState.byRangePct30 ? PREV_RANK_KIND_30 : (sortState.byRangePct ? PREV_RANK_KIND_10 : ''));
+        if (!_kind) return;
         const _date = uiStore.currentDate;
         if (!_date) return;
         const _prev = getPreviousTradingDay(_date);
         if (!_prev) return;
         const _leg = resolvePrevRankLeg();   // 恒 'close'（昨日收盘口径）
         // 幂等短路：同一口径已经装好了就不再发请求（令牌频繁变化时这条是必需的）
-        if (getPrevRankTable(_prev, _leg)) return;
+        if (getPrevRankTable(_prev, _leg, _kind)) return;
         try {
-          await ensurePrevRankTable(_prev, _leg);
+          await ensurePrevRankTable(_prev, _leg, _kind);
         } catch (e) {
           const _code = (e && e.code) ? String(e.code) : '';
-          const _missingTable = _code === '42P01' || /stock_range20_pct/i.test(String((e && e.message) || ''));
+          const _tbl = _kind === PREV_RANK_KIND_10 ? 'stock_range_pct' : (_kind === PREV_RANK_KIND_30 ? 'stock_range30_pct' : 'stock_range20_pct');
+          const _missingTable = _code === '42P01' || new RegExp(_tbl, 'i').test(String((e && e.message) || ''));
           const _msg = _missingTable
-            ? '⚠️ 名次变化：20日涨幅表不可用（stock_range20_pct 未建/无权限）'
+            ? '⚠️ 名次变化：区间涨幅表不可用（' + _tbl + ' 未建/无权限）'
             : '❌ 名次变化加载失败：' + ((e && e.message) || e);
-          console.warn('[R20-DELTA] 昨日名次加载失败:', (e && e.message) || e);
+          console.warn('[RANGE-DELTA] 昨日名次加载失败:', (e && e.message) || e);
           setApiStatus('numcatApiStatus', _msg, false);
         }
       },

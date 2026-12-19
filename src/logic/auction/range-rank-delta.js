@@ -1,21 +1,32 @@
-// range20-rank-delta.js — 「20日涨幅」模式下的【名次变化】计算（Logic 层，纯函数、可单测）
+// range-rank-delta.js — 「10日 / 20日 / 30日涨幅」模式下的【名次变化】计算（Logic 层，纯函数、可单测）
 //
 // ══════════════════════════════════════════════════════════════════════════════════════
-// 用户口径（2026-10-28 原话）：
-//   「还有20日涨幅，你把20日涨幅toggle的占比列改成排名变化，对比昨天，排名上升就用红色+数字，
-//     比如+6，排名下降就用绿色，比如-7，也就是按照20日涨幅的排序，对比昨日排名情况进行标注，
-//     其它不变。这个数值变化，也很重要，可以看出个股突破。」
+// 用户口径：
+//   · 2026-10-28（20日涨幅）：「还有20日涨幅，你把20日涨幅toggle的占比列改成排名变化，对比昨天，
+//     排名上升就用红色+数字，比如+6，排名下降就用绿色，比如-7，也就是按照20日涨幅的排序，
+//     对比昨日排名情况进行标注，其它不变。这个数值变化，也很重要，可以看出个股突破。」
+//   · 2026-12-19（10日 / 30日涨幅）：「早盘竞价看板，单独打开30日涨幅或者10日涨幅toggle时，
+//     我希望竞价占比那里变成排名变化和20日涨幅toggle一样显示排名变化情况（变化数值），
+//     竞价口径和收盘口径分开，其它不变。」
+//   ⇒ 三个区间涨幅 toggle（10日 byRangePct / 20日 byRangePct20 / 30日 byRangePct30）共用本模块
+//     【同一套】算法，⛔ 不要给 10日 / 30日 再抄一份公式（§6 一把尺子）。
 //
 // 【口径定义】（这是本条最容易做歪的地方，先写死再实现）
-//   · 集合 = 【今天屏幕上有 20日涨幅、且昨天也有落库名次】的那批股票（= 可比集合）。
+//   · 集合 = 【今天屏幕上有该区间涨幅、且昨天也有落库名次】的那批股票（= 可比集合）。
 //     ⛔ 不拿「今天的名次」和「昨天全表的名次」直接相减 —— 两天名单长度不同，那样得到的位移
 //        有一半是「名单换了」造成的假信号，看不出「个股突破」。所以两天都在【同一集合内】重排。
-//   · 今日名次 = 可比集合内按今日 20日涨幅降序的位置（1 起）；
-//   · 昨日名次 = 同一集合内按昨日 20日涨幅降序的位置（1 起）；
+//   · 今日名次 = 可比集合内按今日涨幅降序的位置（1 起）；
+//   · 昨日名次 = 同一集合内按昨日涨幅降序的位置（1 起）；
 //   · 变化 = 昨日名次 − 今日名次 ⇒ 正数 = 上升（红），负数 = 下降（绿），0 = 不变。
-//   · 判不出（今天没值 / 昨天没名次）⇒ delta = null，行上显示 '—'（§10：判不出 ≠ 没变化）。
+//   · 判不出（今天没值 / 昨天没名次）⇒ 不在返回 Map 里，行上显示 '—'（§10：判不出 ≠ 没变化）。
 //
-// ⛔ 本模块【不发请求、不碰 DOM】：数据由 data/range20-prev-rank.js 提供，渲染由视图/组件负责。
+// 【竞价口径 / 收盘口径分开】
+//   今日 Map 与昨日名次表由调用方按口径各自取好（见 prev-rank-table.js）：
+//     · 今天 = 竞价口径（9:26 盘中 / 「竞价口径」toggle 打开）或收盘口径（15:00 后 / 历史日）；
+//     · 昨天基准 = 恒为【昨日收盘口径】（2026-10-28 15:49 用户口述定死）。
+//   ⛔ 本模块不做任何口径选择，只对传入的两份数据算差值。
+//
+// ⛔ 本模块【不发请求、不碰 DOM】：数据由调用方（view-decorate ← view-helpers / useAuctionBoard）提供。
 // ══════════════════════════════════════════════════════════════════════════════════════
 
 /** 数值解析：null / '' / 非数字 ⇒ null（⛔ 不返回 0） */
@@ -26,14 +37,14 @@ function _num(v) {
 }
 
 /**
- * 计算「20日涨幅」名次变化表。
+ * 计算「区间涨幅」名次变化表（10日 / 20日 / 30日 共用）。
  *
- * @param {Map<string, {pct:number|null, days:number}>|null} todayMap 今日屏幕各行（range20.js 的会话 Map）
- * @param {{ranks: Map<string, number>, pcts: Map<string, number>}|null} prevRec 昨日名次表（Data 层）
+ * @param {Map<string, {pct:number|null, days:number}>|null} todayMap 今日该区间涨幅的会话 Map
+ * @param {{ranks: Map<string, number>, pcts: Map<string, number>}|null} prevRec 昨日名次表（prev-rank-table）
  * @returns {Map<string, {delta:number, dir:'up'|'down'|'flat', text:string, tone:'up'|'down'|'flat'}>}
  *          只包含【比得出来】的股票；判不出的股票不在 Map 里（调用方按 '—' 处理）
  */
-export function buildRange20RankDelta(todayMap, prevRec) {
+export function buildRangeRankDelta(todayMap, prevRec) {
   const out = new Map();
   if (!todayMap || typeof todayMap.forEach !== 'function') return out;
   if (!prevRec || !prevRec.ranks || !prevRec.pcts || prevRec.ranks.size === 0) return out;
@@ -78,4 +89,4 @@ export function buildRange20RankDelta(todayMap, prevRec) {
 }
 
 /** 行上「判不出」时统一显示这个（⛔ 不要用 0 冒充「没变化」） */
-export const RANGE20_DELTA_UNKNOWN_TEXT = '—';
+export const RANGE_DELTA_UNKNOWN_TEXT = '—';

@@ -16,7 +16,7 @@ import { buildRenderOrder, resolveTopicTierOf } from './view-sort-order.js';
 // [DECORATE 2026-11-05] items 的后置标注（20日名次 / 题材统计条+序号 / 主板名次）唯一实现。
 //   ⛔ 本文件不再直接碰 topic-stats / board-seq / prev-rank-table —— 那些都是「组装完之后才能贴的标签」，
 //      留在 computeAuctionViewData 里就会继续和「四组装配 / 排序」搅在一起（用户：不要理到一起乱战）。
-import { applyRange20RankDelta, applyTopicStatsAndSeqNo } from './view-decorate.js';
+import { applyRangeRankDelta, applyTopicStatsAndSeqNo } from './view-decorate.js';
 // [RANGE20 2026-10-19 用户口径] 「20日涨幅」toggle（开关位由原「量比抢筹」改造）的取数入口。
 //   与十日涨幅的最大差别：云端【没有】20 日行（表主键 (date,stock)，20 日行会覆盖 10 日行）
 //   ⇒ 数据由 range20.js 在客户端按 20 个交易日复利现算、只放会话内存（详见该模块文件头）。
@@ -91,8 +91,8 @@ import { assignMarketDragonRanksByPct, MARKET_DRAGON_TOP_N } from './market-drag
 //   （Data 层 auction-presence.js，⛔ 本层不发请求，只同步读会话缓存）。
 import { assignPresenceLabels, PRESENCE_TOP_N, PRESENCE_WINDOW_10, PRESENCE_WINDOW_20 } from './presence-label.js';
 import { getPresenceForDate } from '../../data/auction-presence.js';
-// [R20-DELTA 2026-10-28 用户口径] 「20日涨幅」模式下占比列 → 【名次变化】：
-//   算法在 range20-rank-delta.js（纯函数、可单测），昨日名次来自 prev-rank-table.js 的会话缓存
+// [RANGE-DELTA 2026-10-28 / 2026-12-19 用户口径] 「10日 / 20日 / 30日涨幅」模式下占比列 → 【名次变化】：
+//   算法在 range-rank-delta.js（纯函数、可单测，三档共用同一套），昨日名次来自 prev-rank-table.js 的会话缓存
 //   （⛔ 本层不发请求；取数由 useAuctionBoard 的 watch 触发 ensurePrevRankTable）。
 //   ★ 2026-10-28 15:49 口径终版（用户口述举例定死）：基准腿【恒为昨日收盘口径】——
 //     今天竞价也比昨收，今天收盘也比昨收。⛔ 不再「什么口径配什么昨天」（早先那版已被用户否掉）。
@@ -442,16 +442,18 @@ function _enrichAuctionItem(rawItem, index, ctx) {
       const _d = _e ? Number(_e.days) : 0;
       return isFinite(_d) && _d > 0 ? _d : 0;
     })(),
-    // ★★ [R20-DELTA 2026-10-28 用户口径] 「20日涨幅」模式下，占比列改成【名次变化】：
-    //   对比昨日排名，上升 = 红色 +N，下降 = 绿色 -N（口径与算法全在 logic/auction/range20-rank-delta.js）。
-    //   · 默认 null / '' —— 只有该 toggle 打开、且昨日名次表已到货时才赋值（§11 默认无行为）；
+    // ★★ [RANGE-DELTA 2026-10-28 / 2026-12-19 用户口径] 「10日 / 20日 / 30日涨幅」模式下，
+    //   占比列改成【名次变化】：对比昨日排名，上升 = 红色 +N，下降 = 绿色 -N
+    //   （口径与算法全在 logic/auction/range-rank-delta.js；三个 toggle 共用同一套）。
+    //   · 默认 null / '' —— 只有对应 toggle 打开、且昨日名次表已到货时才赋值（§11 默认无行为）；
     //   · 必须显式给默认值：items 会被增量视图缓存复用，缺省值不一致会让名次变化串到别的模式里；
     //   · §10：昨日名次判不出 ⇒ 文案 '—'（⛔ 绝不用 0 冒充「没变化」）。
-    range20RankDelta: null,
-    range20RankDeltaText: '',
-    range20RankDeltaTone: '',
-    range20RankDeltaLeg: '',        // 今天那一列的腿 'auc'|'close'（''=未进入该模式）；基准腿恒为昨日 close
-    range20RankDeltaTitle: '',      // 悬停文案（含口径说明，§21 模板零计算）
+    rangeRankDelta: null,
+    rangeRankDeltaKind: '',         // 'r10'|'r20'|'r30'（''=未进入区间涨幅模式）
+    rangeRankDeltaText: '',
+    rangeRankDeltaTone: '',
+    rangeRankDeltaLeg: '',          // 今天那一列的腿 'auc'|'close'（''=未进入该模式）；基准腿恒为昨日 close
+    rangeRankDeltaTitle: '',        // 悬停文案（含口径说明，§21 模板零计算）
     // [RANGE20-TOTAL-DRAGON 2026-10-20 用户口径] 「20日涨幅」toggle 专属的「总龙一…总龙五」名次。
     //   默认 0 / ''（= 不打标），只有该 toggle 打开时由 range20-top5-label.js 后置赋值 1..5。
     //   ★ 为什么在这里给【默认值】而不是只在那个模式里写：items 会经增量视图缓存复用，
@@ -1406,14 +1408,18 @@ export function computeAuctionViewData(dataSource, sortStateOverride) {
     });
   }
 
-  // 【20日名次变化已搬到 view-decorate.js#applyRange20RankDelta —— 见该文件头 [DECORATE 2026-11-05]】
+  // 【区间涨幅名次变化已搬到 view-decorate.js#applyRangeRankDelta —— 见该文件头 [DECORATE 2026-11-05]】
   //   为什么搬：这段依赖「items 已按涨幅降序组装完」这个前置条件（第 0..4 名 = 总龙一~五），
   //   以前它离 items 组装处 20 行、离排序处 600 行，前置条件全靠注释口口相传。
-  applyRange20RankDelta(items, {
+  //   ★ [RANGE-DELTA 2026-12-19] 10日 / 20日 / 30日 共用同一套名次变化：三个 mapOf 都传进去，
+  //     由 view-decorate 按当前生效的 toggle 惰性取对应的那一个（⛔ 传函数不传值）。
+  applyRangeRankDelta(items, {
     sortState: sortState,
     topicOnlyMode: topicOnlyMode,
     currentDate: currentDate,
-    range20MapOf: _range20MapFor      // ⛔ 传函数不传值：只在 byRangePct20 打开时才该读
+    range10MapOf: _range10MapFor,
+    range20MapOf: _range20MapFor,
+    range30MapOf: _range30MapFor
   });
 
   // 【题材统计条 + 组内序号 / 主板名次 已搬到 view-decorate.js#applyTopicStatsAndSeqNo】

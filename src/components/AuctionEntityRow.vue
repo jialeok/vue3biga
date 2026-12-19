@@ -219,22 +219,23 @@
       >
         {{ item.topicsDisplay }}
       </div>
-      <!-- ★★ [R20-DELTA 2026-10-28 用户口径] 「20日涨幅」模式下，这一列从【占比】改成【名次变化】：
-           对比昨日排名，上升 = 红色 +N，下降 = 绿色 -N（判定与文案全在 Logic 层，模板零计算 §21）。
-           ★ 2026-10-28 第二次修正：昨日那一份【与今天同一口径】——竞价口径配竞价口径、
-             收盘口径配收盘口径（用户：「早上可以用竞价口径，收盘时，用收盘口径……不要搞混了」）。
-             悬停文案里直接写出是哪把尺子（「9:26 竞价口径」/「收盘口径」），⛔ 模板不自己拼口径名。
-           ⚠️ 其它模式（含十日涨幅 / 默认 / 题材）仍然是原来的【占比】，一字不改（§11）。
+      <!-- ★★ [RANGE-DELTA 2026-10-28 / 2026-12-19 用户口径] 「10日 / 20日 / 30日涨幅」模式下，
+           这一列从【占比】改成【名次变化】：对比昨日排名，上升 = 红色 +N，下降 = 绿色 -N
+           （判定与文案全在 Logic 层，模板零计算 §21）。
+           ★ 口径：基准腿恒为「昨日收盘口径」；今天这列是竞价还是收盘由口径开关/时间决定
+             （竞价口径与收盘口径分开，⛔ 不混用）。悬停文案里直接写出是哪把尺子，
+             ⛔ 模板不自己拼口径名。
+           ⚠️ 其它模式（默认 / 题材 / 竞昨等）仍然是原来的【占比】，一字不改（§11）。
            ⚠️ 判不出（昨天不在榜 / 该口径的名次表没到货）⇒ 显示 '—'，⛔ 不用 0 冒充「没变化」（§10）。 -->
       <div
-        v-if="sortState.byRangePct20"
-        class="auction-ratio auction-r20-delta"
-        :class="item.range20RankDeltaTone ? ('auction-r20-delta-' + item.range20RankDeltaTone) : 'auction-r20-delta-unknown'"
+        v-if="rangeDeltaMode"
+        class="auction-ratio auction-range-delta"
+        :class="item.rangeRankDeltaTone ? ('auction-range-delta-' + item.rangeRankDeltaTone) : 'auction-range-delta-unknown'"
         :data-index="item.index"
-        :title="item.range20RankDeltaTitle"
+        :title="item.rangeRankDeltaTitle"
         @dblclick.stop
       >
-        {{ item.range20RankDeltaText }}
+        {{ item.rangeRankDeltaText }}
       </div>
       <div
         v-else
@@ -412,6 +413,11 @@ const {
 // ★ [RANGE30 2026-11-18] 「30日涨幅」沿用同一套列结构（用户：「30日涨幅和20日涨幅功能差不多」）。
 //   ⚠️ 改动这一行必须【逐字同步】AuctionBoardToolbar.vue 里的同名 computed，否则表头与数据列错位。
 const rangeColsMode = computed(() => !!(sortState.byRangePct20 || sortState.byRangePct30 || sortState.byRangePct));
+
+// ★ [RANGE-DELTA 2026-12-19 用户口径] 占比列 → 排名变化的判据：
+//   10日 / 20日 / 30日涨幅 三个 toggle 任一单独生效时都显示名次变化（三者互斥）。
+//   ⚠️ 与 AuctionBoardToolbar.vue 里的同名 computed 必须【逐字一致】，否则表头写「排名变化」而格子还是「占比」。
+const rangeDeltaMode = computed(() => !!(sortState.byRangePct || sortState.byRangePct20 || sortState.byRangePct30));
 
 // 趋势图显示判定：整条序列是否有任一有效点（渲染结果与原先内联写法 100% 一致）。
 function aucPctHasData(stock) {

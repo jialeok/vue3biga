@@ -158,11 +158,11 @@
       >
         题材
       </div>
-      <!-- ★★ [R20-DELTA 2026-10-28 用户口径] 「20日涨幅」模式下这一列是【排名变化】（对比昨日），
-           不再是【占比】—— 表头必须跟着改，否则列的含义与标题对不上。
-           ⚠️ 只有 20日涨幅（byRangePct20）才换标题；十日涨幅仍叫【占比】（用户只要求 20 日那个）。 -->
+      <!-- ★★ [RANGE-DELTA 2026-10-28 / 2026-12-19 用户口径] 「10日 / 20日 / 30日涨幅」模式下这一列是
+           【排名变化】（对比昨日），不再是【占比】—— 表头必须跟着改，否则列的含义与标题对不上。
+           ⚠️ 判据 rangeDeltaMode 与 AuctionEntityRow.vue 里的同名 computed 必须【逐字一致】。 -->
       <div class="auction-header-item auction-header-ratio">
-        {{ sortState.byRangePct20 ? '排名变化' : '占比' }}
+        {{ rangeDeltaMode ? '排名变化' : '占比' }}
       </div>
     </template>
     <div
@@ -335,6 +335,10 @@ const highRatioCountText = computed(() => (viewData.value.stats && viewData.valu
 //   ⛔ 改这里就要同步改那边（两处都写了交叉引用注释，别只改一边）。
 // ★ [RANGE30 2026-11-18] 30日涨幅沿用同一套列结构 ⇒ 判据里加 byRangePct30（与那边逐字一致）。
 const rangeColsMode = computed(() => !!(sortState.byRangePct20 || sortState.byRangePct30 || sortState.byRangePct));
+
+// ★ [RANGE-DELTA 2026-12-19 用户口径] 「占比」列表头 → 「排名变化」的判据（10日 / 20日 / 30日 都换）。
+//   ⚠️ 与 AuctionEntityRow.vue 里的同名 computed 必须【逐字一致】，否则表头与数据列对不上。
+const rangeDeltaMode = computed(() => !!(sortState.byRangePct || sortState.byRangePct20 || sortState.byRangePct30));
 
 const thsStatus = computed(() => apiStatusMap['thsApiStatus'] || {});
 const numcatStatus = computed(() => apiStatusMap['numcatApiStatus'] || {});

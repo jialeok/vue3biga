@@ -1,7 +1,8 @@
 // view-decorate.test.js — items 后置标注单测（20日名次 / 题材统计条+序号 / 主板名次）
 //
 // 这段以前在 computeAuctionViewData 里只能靠真机看，抽出来后锁三件事：
-//   ① 20日名次变化：只在 byRangePct20 且非题材单独模式时赋；判不出 ⇒ '—'（§10 ⛔ 不用 0 冒充）
+//   ① 区间涨幅名次变化（10日 / 20日 / 30日 共用）：只在对应 toggle 且非题材单独模式时赋；
+//      判不出 ⇒ '—'（§10 ⛔ 不用 0 冒充）
 //   ② 题材统计条落点必须是**块的第一行**，序号按题材重置（2026-09-23 会稽山事故的老坑）
 //   ③ 非题材模式：topicStats 清空、seqNo 走 board-seq（其它 toggle 下零行为变化，§11）
 
@@ -13,6 +14,8 @@ const h = vi.hoisted(() => ({
   statsResult: new Map(),
   seqResult: [],
   deltaMap: new Map(),
+  prevKindCalls: [],
+  deltaCalls: [],
 }));
 
 vi.mock('../date/trading-day-helpers.js', () => ({
@@ -38,17 +41,26 @@ vi.mock('./board-seq.js', () => ({
   },
 }));
 vi.mock('./prev-rank-table.js', () => ({
-  getPrevRankTable: () => ({ rows: [] }),
+  getPrevRankTable: (date, leg, kind) => {
+    h.prevKindCalls.push({ date, leg, kind });
+    return { rows: [] };
+  },
   resolvePrevRankLeg: () => 'close',
   resolveTodayLeg: () => 'auc',
   PREV_LEG_AUC: 'auc',
+  PREV_RANK_KIND_10: 'r10',
+  PREV_RANK_KIND_20: 'r20',
+  PREV_RANK_KIND_30: 'r30',
 }));
-vi.mock('./range20-rank-delta.js', () => ({
-  buildRange20RankDelta: () => h.deltaMap,
-  RANGE20_DELTA_UNKNOWN_TEXT: '—',
+vi.mock('./range-rank-delta.js', () => ({
+  buildRangeRankDelta: (todayMap, prevRec) => {
+    h.deltaCalls.push({ todayMap, prevRec });
+    return h.deltaMap;
+  },
+  RANGE_DELTA_UNKNOWN_TEXT: '—',
 }));
 
-const { applyRange20RankDelta, applyTopicStatsAndSeqNo } = await import('./view-decorate.js');
+const { applyRangeRankDelta, applyTopicStatsAndSeqNo } = await import('./view-decorate.js');
 
 beforeEach(() => {
   h.statsCalls = [];
@@ -56,56 +68,100 @@ beforeEach(() => {
   h.statsResult = new Map();
   h.seqResult = [];
   h.deltaMap = new Map();
+  h.prevKindCalls = [];
+  h.deltaCalls = [];
 });
 
 function mkItems(names) {
   return names.map(function(n, i) { return { stock: n, index: i }; });
 }
 
-describe('[DECORATE] 20日名次变化', () => {
+describe('[DECORATE] 区间涨幅名次变化（10日 / 20日 / 30日 共用）', () => {
   const on = { byRangePct20: true, byAuctionLeg: true };
 
   it('★ toggle 关闭 ⇒ 一行都不赋，且⛔ 不读那一份 Map（惰性）', () => {
     const items = mkItems(['A', 'B']);
     const mapOf = vi.fn();
-    const ran = applyRange20RankDelta(items, {
+    const ran = applyRangeRankDelta(items, {
       sortState: { byRangePct20: false }, topicOnlyMode: false, currentDate: '2026-11-05', range20MapOf: mapOf
     });
     expect(ran).toBe(false);
     expect(mapOf).not.toHaveBeenCalled();
-    expect(items[0].range20RankDeltaText).toBeUndefined();
+    expect(items[0].rangeRankDeltaText).toBeUndefined();
   });
 
   it('★ 题材单独模式 ⇒ 不赋（顺序不是涨幅降序，名次没有意义，§10 宁可没有）', () => {
     const items = mkItems(['A']);
-    const ran = applyRange20RankDelta(items, {
+    const ran = applyRangeRankDelta(items, {
       sortState: on, topicOnlyMode: true, currentDate: '2026-11-05', range20MapOf: () => new Map()
     });
     expect(ran).toBe(false);
-    expect(items[0].range20RankDeltaTitle).toBeUndefined();
+    expect(items[0].rangeRankDeltaTitle).toBeUndefined();
   });
 
   it('★ 打开 ⇒ 有变化的写文案，判不出的写「—」并在 title 里说明原因', () => {
     h.deltaMap = new Map([['A', { text: '+6', tone: 'up' }]]);
     const items = mkItems(['A', 'B']);
-    const ran = applyRange20RankDelta(items, {
+    const ran = applyRangeRankDelta(items, {
       sortState: on, topicOnlyMode: false, currentDate: '2026-11-05', range20MapOf: () => new Map()
     });
     expect(ran).toBe(true);
-    expect(items[0].range20RankDeltaText).toBe('+6');
-    expect(items[0].range20RankDeltaTone).toBe('up');
+    expect(items[0].rangeRankDeltaText).toBe('+6');
+    expect(items[0].rangeRankDeltaTone).toBe('up');
+    expect(items[0].rangeRankDeltaKind).toBe('r20');
     // §21 模板零计算：文案在逻辑层拼好，且两把尺子写清楚
-    expect(items[0].range20RankDeltaTitle).toContain('今·9:26竞价口径');
-    expect(items[0].range20RankDeltaTitle).toContain('昨·收盘口径');
+    expect(items[0].rangeRankDeltaTitle).toContain('20日涨幅排名');
+    expect(items[0].rangeRankDeltaTitle).toContain('今·9:26竞价口径');
+    expect(items[0].rangeRankDeltaTitle).toContain('昨·收盘口径');
     // 判不出：⛔ 不是 0，是 '—' + 可解释的 title
-    expect(items[1].range20RankDeltaText).toBe('—');
-    expect(items[1].range20RankDeltaTitle).toContain('未判出');
+    expect(items[1].rangeRankDeltaText).toBe('—');
+    expect(items[1].rangeRankDeltaTitle).toContain('未判出');
+    // 基准腿恒 close、kind=r20
+    expect(h.prevKindCalls[0]).toEqual({ date: '2026-11-04', leg: 'close', kind: 'r20' });
   });
 
   it('★ 空股票名的行跳过（不写半套字段）', () => {
     const items = [{ stock: '', index: 0 }];
-    applyRange20RankDelta(items, { sortState: on, topicOnlyMode: false, currentDate: '2026-11-05', range20MapOf: () => new Map() });
-    expect(items[0].range20RankDeltaText).toBeUndefined();
+    applyRangeRankDelta(items, { sortState: on, topicOnlyMode: false, currentDate: '2026-11-05', range20MapOf: () => new Map() });
+    expect(items[0].rangeRankDeltaText).toBeUndefined();
+  });
+
+  it('★ 单独打开 30日涨幅 ⇒ 走 r30 分支（取 range30MapOf，基准仍昨收），惰性不碰另两个 Map', () => {
+    h.deltaMap = new Map([['A', { text: '-3', tone: 'down' }]]);
+    const items = mkItems(['A', 'B']);
+    const map10 = vi.fn();
+    const map30 = vi.fn(() => new Map());
+    const ran = applyRangeRankDelta(items, {
+      sortState: { byRangePct30: true, byAuctionLeg: true }, topicOnlyMode: false, currentDate: '2026-11-05',
+      range10MapOf: map10, range30MapOf: map30
+    });
+    expect(ran).toBe(true);
+    expect(map30).toHaveBeenCalledTimes(1);
+    expect(map10).not.toHaveBeenCalled();
+    expect(items[0].rangeRankDeltaKind).toBe('r30');
+    expect(items[0].rangeRankDeltaText).toBe('-3');
+    expect(items[0].rangeRankDeltaTone).toBe('down');
+    expect(items[0].rangeRankDeltaTitle).toContain('30日涨幅排名');
+    expect(items[0].rangeRankDeltaTitle).toContain('昨·收盘口径');
+    expect(h.prevKindCalls[0]).toEqual({ date: '2026-11-04', leg: 'close', kind: 'r30' });
+  });
+
+  it('★ 单独打开 10日涨幅 ⇒ 走 r10 分支（取 range10MapOf），基准仍昨收', () => {
+    h.deltaMap = new Map([['A', { text: '+2', tone: 'up' }]]);
+    const items = mkItems(['A']);
+    const map10 = vi.fn(() => new Map());
+    const map20 = vi.fn();
+    const ran = applyRangeRankDelta(items, {
+      sortState: { byRangePct: true, byAuctionLeg: true }, topicOnlyMode: false, currentDate: '2026-11-05',
+      range10MapOf: map10, range20MapOf: map20
+    });
+    expect(ran).toBe(true);
+    expect(map10).toHaveBeenCalledTimes(1);
+    expect(map20).not.toHaveBeenCalled();
+    expect(items[0].rangeRankDeltaKind).toBe('r10');
+    expect(items[0].rangeRankDeltaText).toBe('+2');
+    expect(items[0].rangeRankDeltaTitle).toContain('10日涨幅排名');
+    expect(h.prevKindCalls[0]).toEqual({ date: '2026-11-04', leg: 'close', kind: 'r10' });
   });
 });
 

@@ -146,14 +146,17 @@ function computeGlobalFingerprint(dataSource, date, sortState) {
     //   ⚠️ 为什么必须是【全局】指纹而不是行签名：它决定「哪 10 行带标签」（要按整表顺序数名次），
     //     只失效某一行会留下「第 10 行没标签」这种半截状态。
     'presence=' + ((s.byRangePct || s.byRangePct20) ? getPresenceFingerprintToken() : 'off'),
-    // [R20-DELTA 2026-10-28 用户口径] 「昨日 20日涨幅名次表」的加载版本。
+    // [RANGE-DELTA 2026-10-28 / 2026-12-19 用户口径] 「昨日区间涨幅名次表」的加载版本。
     //   它决定【占比列里显示 +6 / -7 / —】⇒ 结果到货必须让整表重算，否则会一直挂满 '—'。
-    //   ⚠️ 受 20日涨幅开关门控（与 presence= 同款理由）：关着时恒 'off' ⇒ 到货不会让整表白重排。
+    //   ⚠️ 受三个区间涨幅开关门控（10日 / 20日 / 30日，与 presence= 同款理由）：全关着时恒 'off'
+    //     ⇒ 到货不会让整表白重排。
     //   ★★ [2026-10-28 15:49 口径终版] 指纹里带上【今天那列的口径】：
     //     基准腿恒为「昨日收盘」（不随 toggle 变），但【今天那列】竞价 / 收盘的值不同 ⇒ 名次差不同。
     //     今天列 9:26 未收盘 ⇒ 'auc'，15:00 后 ⇒ 'close'（range20= 换腿时本串一起变），
     //     ⇒ 两套数值绝不会在屏幕上混着显示。
-    'r20delta=' + (s.byRangePct20 ? (resolveTodayLeg(date, !!s.byAuctionLeg) + ':' + getPrevRankFingerprintToken()) : 'off'),
+    'rdelta=' + ((s.byRangePct || s.byRangePct20 || s.byRangePct30)
+      ? (resolveTodayLeg(date, !!s.byAuctionLeg) + ':' + getPrevRankFingerprintToken())
+      : 'off'),
     // [DRAGON-GROUP 2026-09-14] 龙头组名册签名（展示日 + 版本 + 条数）。它决定哪些行进龙头组区块、
     // 以及「龙」组内标记的显隐 → 名册变化必须清空行缓存（与上方 dragon= 同款理由）。
     'dgroup=' + getDragonGroupFingerprintToken(),
@@ -216,11 +219,12 @@ function computeRowSig(item, sortState, date, prevVolume, prevYestVolume) {
     //   与 rp=/rp20= 同款理由单独入签名：模板直接读这两个字段，且它们由异步现算派生。
     'rp30=' + (item.rangePct30 === null || item.rangePct30 === undefined ? '' : item.rangePct30) +
       '/' + (item.rangePct30Days || 0),
-    // [R20-DELTA 2026-10-28 用户口径] 「名次变化」文案（+6 / -7 / —）。模板直接读它 ⇒ 按红线单独入签名：
-    //   它由异步到货的昨日名次表派生，行内输入可以完全没变（与 rp20= 同款理由）。
+    // [RANGE-DELTA 2026-10-28 / 2026-12-19 用户口径] 「名次变化」文案（+6 / -7 / —）。模板直接读它 ⇒
+    //   按红线单独入签名：它由异步到货的昨日名次表派生，行内输入可以完全没变（与 rp20= 同款理由）。
     //   ★ 2026-10-28 第二次修正：把【口径】也带进来 —— 竞价口径与收盘口径是两张不同的表，
     //     只比数值会漏掉「同样 +3 但含义不同」的切换（切口径时整表要重派生）。
-    'r20d=' + (item.range20RankDeltaLeg || '') + ':' + (item.range20RankDeltaText || ''),
+    //   ★ 2026-12-19：把 kind（10日/20日/30日）也带进来 —— 同样 '+3' 在不同区间涨幅下含义不同。
+    'rd=' + (item.rangeRankDeltaKind || '') + ':' + (item.rangeRankDeltaLeg || '') + ':' + (item.rangeRankDeltaText || ''),
     // [RANGE20-TOP5 2026-10-19] 「20日涨幅前五补位」行的标记与数值（模板直接读这三个字段：
     //   「20天」标签 + 该票 20 个交易日区间涨幅 + 有效天数）。
     //   它由异步检索结果派生、行内输入可以完全没变 ⇒ 与 rp=/rp20= 同款理由必须单独入签名，

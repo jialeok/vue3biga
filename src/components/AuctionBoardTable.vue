@@ -243,11 +243,12 @@ function rowMemo(item) {
     item.itemClass, item.numberClass, item.stockClass, item.ratio, item.ratioArrow,
     item.volumeDisplay, item.yestVolumeDisplay, item.yestColorClass, item.ratioClass,
     item.topicsDisplay, item.topicBg, expandedSet.value.has(item.stock), sortState.byTopic,
-    // [RANGE-COLS 2026-10-24 用户口径] 区间涨幅模式（十日 / 二十日）的列结构开关
+    // [RANGE-COLS 2026-10-24 用户口径] 区间涨幅模式（十日 / 二十日 / 三十日）的列结构开关
     //   （隐两列 / 加题材列）：⛔ 必须入指纹 —— 若 range20 数据未到、排序与所有字段都没变，
     //   切 toggle 时 v-memo 会因「内容全等」跳过整行 ⇒ 竞价量列该隐的没隐、题材列该出的没出
-    //   （陈旧列结构）。两档合并成一个 0/1：它们【列结构完全相同】，区分它俩没有意义。
-    (sortState.byRangePct20 || sortState.byRangePct) ? 1 : 0,
+    //   （陈旧列结构）。三档合并成一个 0/1：它们【列结构完全相同】，区分没有意义。
+    //   ★ [RANGE30 2026-12-19 补漏] 原来漏了 byRangePct30（与 rangeColsMode 判据不一致）⇒ 切 30日涨幅 时列结构可能陈旧。
+    (sortState.byRangePct20 || sortState.byRangePct30 || sortState.byRangePct) ? 1 : 0,
     item.dragonRank, item.dragonPct, item.aucPctNum, item.isYiZi, item.topicStats, item.seqNo,
     // [BOARD-SEQ 2026-10-25 用户口径] 序号列留空标记（区间涨幅模式下非主板 = true）。
     //   ⚠️ 必须单独入指纹：非主板那行 seqNo 恒为 0，只靠上面的 item.seqNo 判不出来，
@@ -279,15 +280,17 @@ function rowMemo(item) {
     //   同款理由必须入指纹 —— 它是 rangePct30 到货后【异步】才有的（先无标，随后打标），
     //   漏进指纹 ⇒ 数值到了、顺序也换了，但标签不出现。
     item.marketDragonRank,
-    // [R20-DELTA 2026-10-28 用户口径] 「20日涨幅」toggle 下占比列 → 【名次变化】的文案与配色档：
+    // [RANGE-DELTA 2026-10-28 / 2026-12-19 用户口径] 区间涨幅 toggle（10日 / 20日 / 30日）下
+    //   占比列 → 【名次变化】的文案与配色档：
     //   它们由【异步到货】的昨日名次表派生，行内其它输入可以一个字都没变（先全是 '—'，
     //   名次表到货后才有 +6 / -7）⇒ 漏进指纹 ⇒ Vue 按「内容全等」跳过整行重渲染，
     //   表现为「数据算出来了、屏幕上还是 —」（2026-10-28 实测：50 行里只有 10 行跟着别的字段变化一起刷新）。
     //   ⚠️ tone 单独入指纹：它决定 CSS 类（红/绿/灰），文案相同但档位变化的可能性必须挡住。
     //   ★ 2026-10-28 第二次修正追加：口径（auc/close）与悬停文案 —— 口径变了同一行也要重渲染，
     //     否则会出现「数值已经是竞价口径、悬停还写着收盘口径」这种自相矛盾的中间态。
-    item.range20RankDeltaText, item.range20RankDeltaTone,
-    item.range20RankDeltaLeg, item.range20RankDeltaTitle,
+    //   ★ 2026-12-19 追加 kind（r10/r20/r30）：同样 '+3' 在不同区间涨幅下含义不同。
+    item.rangeRankDeltaKind, item.rangeRankDeltaText, item.rangeRankDeltaTone,
+    item.rangeRankDeltaLeg, item.rangeRankDeltaTitle,
     // [TOPIC-TREND 2026-09-20] 题材统计条的五日趋势展开态：漏进指纹 → 点统计条整行不重渲染。
     //   只对本行【带有统计条】时才有意义（统计条只在题材块第一行出现），其余行恒为 false。
     item.topicStats ? topicTrendExpanded.value.has(item.topicStats.topic) : false
