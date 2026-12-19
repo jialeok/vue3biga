@@ -883,9 +883,10 @@ async function runRange30Precompute(o: RunOpts): Promise<Record<string, unknown>
 //   用户口径：「都要的，放在云端自动检测，自动运行补就可以了」。
 //   · 池 = 近 20 交易日名单并集（20 日补位候选池）；
 //   · 历史 19 根腿 = 同花顺前复权日线（批量 10 只/次）；T 腿 = 9:25 竞价涨幅：
-//       ① 当天名单行 `auction_watchlist.change_pct`（9:25 那一刻它就是竞价涨幅）；
-//       ② 其余票 = 同花顺竞价终态快照（≤40 只/次，stage=final，且必须 data_status=final
-//          且服务端日期 = 目标日 —— ⛔ 否则宁可不写，绝不把上一交易日的竞价写到今天头上）。
+//       ① 同花顺竞价终态快照（≤40 只/次，stage=final，且必须 data_status=final
+//          且服务端日期 = 目标日 —— ⛔ 否则宁可不写，绝不把上一交易日的竞价写到今天头上）；
+//       ② 兜底仅限「今天 + 09:32 之前 + 快照没给值」才用名单 `auction_watchlist.change_pct`
+//          （该列盘中/收盘会被覆盖成当时涨幅，⛔ 09:32 之后不再当竞价用）。
 //   · 只补缺（已有 auc 行跳过）；算不出不写（§10 不补 0）。
 // ════════════════════════════════════════════════════════════════════════════
 async function runRange20Auc(o: { date: string; dry: boolean }): Promise<Record<string, unknown>> {
@@ -962,25 +963,15 @@ async function runRange20Auc(o: { date: string; dry: boolean }): Promise<Record<
     return stat;
   }
 
-  // T 腿（9:25 竞价涨幅）：先取当天名单 change_pct，剩下的走竞价终态快照
+  // T 腿（9:25 竞价涨幅）：**一律先走竞价终态快照**（权威口径，不依赖名单是否已写）
+  //   ⛔ [R30-R20AUC 2026-12-19 收紧] 不再「先读名单 change_pct」：
+  //     名单的 change_pct 盘中/收盘会被覆盖成当时涨幅，09:40 重试那一趟若把它当竞价涨幅 ⇒
+  //     写进去的是「盘中涨幅冒充竞价」。⇒ 快照为主，名单只在「今天 + 09:32 之前 + 快照没给值」兜底。
   const aucOf = new Map<string, number>();
-  try {
-    const wl = await sbGetAll(
-      '/rest/v1/auction_watchlist?select=stock,change_pct&date=eq.' + o.date,
-    );
-    for (const r of wl) {
-      const n = String((r && r.stock) ?? '').trim();
-      const v = parsePctOf(r && r.change_pct);
-      if (n && v !== null) aucOf.set(n, v);
-    }
-  } catch (e) {
-    logs.push('[range20auc] 当天名单读取失败（改走快照）: ' + (e instanceof Error ? e.message : String(e)));
-  }
-  const needSnap = todo.filter((t) => !aucOf.has(t.stock));
-  if (needSnap.length > 0) {
+  {
     const codeToStock = new Map<string, string>();
-    needSnap.forEach((t) => codeToStock.set(t.code, t.stock));
-    const codes = needSnap.map((t) => t.code);
+    todo.forEach((t) => codeToStock.set(t.code, t.stock));
+    const codes = todo.map((t) => t.code);
     for (let i = 0; i < codes.length; i += 40) {
       if (Date.now() - t0 > TOTAL_BUDGET_MS) {
         logs.push('[range20auc] ⏱️ 总预算用尽 ⇒ 停止取快照（已写部分保留）');
@@ -1004,6 +995,23 @@ async function runRange20Auc(o: { date: string; dry: boolean }): Promise<Record<
         });
       }
       if (i + 40 < codes.length) await sleep(GAP_MS);
+    }
+  }
+  // 兜底：只有【今天 + 仍在 09:32 之前】才允许拿名单 change_pct 当竞价涨幅（此后它会被盘中值覆盖）
+  const snapMiss = todo.filter((t) => !aucOf.has(t.stock));
+  if (snapMiss.length > 0 && o.date === todayYmd() && beijingHhmm() < '09:32') {
+    try {
+      const wl = await sbGetAll(
+        '/rest/v1/auction_watchlist?select=stock,change_pct&date=eq.' + o.date,
+      );
+      for (const r of wl) {
+        const n = String((r && r.stock) ?? '').trim();
+        const v = parsePctOf(r && r.change_pct);
+        if (n && v !== null && !aucOf.has(n)) aucOf.set(n, v);
+      }
+      logs.push('[range20auc] 快照缺口 ' + snapMiss.length + ' 只 ⇒ 09:32 前用名单 change_pct 兜底');
+    } catch (e) {
+      logs.push('[range20auc] 名单兜底读取失败: ' + (e instanceof Error ? e.message : String(e)));
     }
   }
   const withAuc = todo.filter((t) => aucOf.has(t.stock));
