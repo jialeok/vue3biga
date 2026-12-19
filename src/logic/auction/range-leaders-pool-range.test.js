@@ -84,7 +84,9 @@ describe('[POOL-RANGE] 30天补：池 = 近 30 个交易日（与涨幅窗口同
 
   it('probeDates(60) 必须仍用于取腿 / 粗筛', () => {
     expect(SRC30).toContain('legs20FromDaily(pool, probeDates, dailyMap)');
-    expect(SRC30).toContain('compound20(dailyLegs, probeDates, { windowDays: RANGE30_WINDOW_DAYS })');
+    // [RANK-COMPLETE 2026-12-19] 粗筛窗口固定 = T 之前 30 个交易日（probeDates 去掉展示日 T）+ 数据完整才排名
+    expect(SRC30).toContain('const coarseWin = probeDates.slice(0, -1).slice(-RANGE30_WINDOW_DAYS);');
+    expect(SRC30).toContain('compound20(dailyLegs, coarseWin, { windowDays: RANGE30_WINDOW_DAYS, requireFullWindow: true })');
   });
 });
 

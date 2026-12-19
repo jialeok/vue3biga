@@ -659,7 +659,13 @@ export function merge20Legs(baseLegs, extraByStock, ascDates, opts) {
  *
  * @param {Map<string, Map<string, number>>} legsByStock 股票名 -> (日期 -> 日涨幅%)
  * @param {string[]} ascDates 升序【真实】交易日（长度可 > 窗口）
- * @param {{windowDays?:number}} [opts] windowDays：每票窗口长度，缺省 RANGE20_WINDOW_DAYS
+ * @param {{windowDays?:number, requireFullWindow?:boolean}} [opts]
+ *        windowDays：每票窗口长度，缺省 RANGE20_WINDOW_DAYS
+ *        requireFullWindow：true = 【数据完整才排名】（[RANK-COMPLETE 2026-12-19 用户口径]）：
+ *          窗口固定为 ascDates 的最后 n 个交易日；窗口内**任何一天缺腿** ⇒ 该票不产出
+ *          （⛔ 不再往前多取凑满 n 根 —— 那会把窗口拉长，算出一个"看起来正常"的错数）。
+ *          ⚠️ 停牌日由补腿脚本写 `pct=0.00` 的腿（停牌价格不变，复利等价 0%），
+ *          所以这里判的"缺腿"= 数据缺失，不是停牌。默认 false = 旧行为（向后兼容）。
  * @returns {Array<{stock:string, pct:number, days:number}>}
  *
  * `days` = 实际参与累乘的天数（该票缺数据会 < 20）；`pct` 一根腿都没有 → 该票不出现在结果里
@@ -668,22 +674,36 @@ export function merge20Legs(baseLegs, extraByStock, ascDates, opts) {
 export function compound20(legsByStock, ascDates, opts) {
   const rows = [];
   if (!legsByStock || !ascDates) return rows;
-  const wanted = Number(opts && opts.windowDays);
+  const o = opts || {};
+  const wanted = Number(o.windowDays);
   const n = (isFinite(wanted) && wanted >= 1) ? Math.floor(wanted) : RANGE20_WINDOW_DAYS;
+  const strict = o.requireFullWindow === true;
   const want = new Set(ascDates);
   legsByStock.forEach(function(legs, name) {
     if (!legs || legs.size === 0) return;
     const list = [];
-    // 从最近一天往前挑，凑满 n 根该票自己的腿即止（停牌日/缺数据日不占窗口位）
-    for (let i = ascDates.length - 1; i >= 0 && list.length < n; i--) {
-      const d = ascDates[i];
-      if (!want.has(d) || !legs.has(d)) continue;
-      const v = legs.get(d);
-      if (v === null || v === undefined || isNaN(v)) continue;
-      list.push(v);
+    if (strict) {
+      // ★ [RANK-COMPLETE 2026-12-19] 固定窗口 = ascDates 的最后 n 个交易日；
+      //   窗口内缺任何一天 ⇒ 数据不全 ⇒ 不参与排名（⛔ 不往前凑、不补 0）
+      const win = ascDates.slice(-n);
+      if (win.length === 0) return;
+      for (let i = 0; i < win.length; i++) {
+        const v = legs.get(win[i]);
+        if (v === null || v === undefined || isNaN(v)) return;
+        list.push(v);
+      }
+    } else {
+      // 从最近一天往前挑，凑满 n 根该票自己的腿即止（停牌日/缺数据日不占窗口位）
+      for (let i = ascDates.length - 1; i >= 0 && list.length < n; i--) {
+        const d = ascDates[i];
+        if (!want.has(d) || !legs.has(d)) continue;
+        const v = legs.get(d);
+        if (v === null || v === undefined || isNaN(v)) continue;
+        list.push(v);
+      }
+      if (list.length === 0) return;
+      list.reverse();
     }
-    if (list.length === 0) return;
-    list.reverse();
     const pct = compoundPct(list);
     if (pct === null || !isFinite(pct)) return;
     rows.push({ stock: name, pct: pct, days: list.length });

@@ -370,6 +370,57 @@ describe('compound20：窗口按【每只票自己】的 20 个交易日（R20-P
   });
 });
 
+// 🔴 [RANK-COMPLETE 2026-12-19 用户口径]「必须是数据完整才进行排名，不然结果会错误」
+//   缺腿票旧行为会被 compound20 往前多取凑满 n 根（窗口被悄悄拉长）⇒ 算出一个"看起来正常"的
+//   错数还照常参与排名、没有任何提示。12-18 西安饮食缺 11-30/12-01/12-02 三根腿：
+//   旧近似 53.22%（排第 22，被截在粗筛 20 之外），真值 71.55%（应进前五）。
+//   ⇒ 粗筛改传 requireFullWindow: true：窗口固定 = ascDates 最后 n 个交易日，缺一天就不出值。
+describe('compound20：数据完整才排名（requireFullWindow）', () => {
+  const dates = mkDates(30);
+  const d = function(i) { return dates[i]; };
+
+  it('★ 窗口内缺 1 天腿 ⇒ 该票不产出（⛔ 不往前凑、不补 0）', () => {
+    const legs = new Map();
+    for (let i = 0; i < 30; i++) if (i !== 27) legs.set(d(i), 5);   // 缺 1 天
+    const rows = compound20(new Map([['缺腿票', legs]]), dates.slice(-20), {
+      windowDays: 20, requireFullWindow: true
+    });
+    expect(rows).toEqual([]);
+  });
+
+  it('★ 满窗（含停牌 0.00 腿）⇒ 正常产出，days = 窗口天数', () => {
+    const legs = new Map();
+    for (let i = 0; i < 30; i++) legs.set(d(i), i === 25 ? 0 : 5);  // 停牌日写 0.00 腿
+    const rows = compound20(new Map([['满窗票', legs]]), dates.slice(-20), {
+      windowDays: 20, requireFullWindow: true
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].days).toBe(20);
+    expect(rows[0].pct).toBeCloseTo((Math.pow(1.05, 19) - 1) * 100, 6);
+  });
+
+  it('★ 窗口只看最后 n 天：窗口外多出来的腿不影响（也救不回窗口内的缺口）', () => {
+    const legs = new Map();
+    for (let i = 0; i < 30; i++) legs.set(d(i), 5);
+    const rows = compound20(new Map([['甲', legs]]), dates, {
+      windowDays: 20, requireFullWindow: true
+    });
+    expect(rows[0].days).toBe(20);
+    expect(rows[0].pct).toBeCloseTo((Math.pow(1.05, 20) - 1) * 100, 6);
+    // 窗口内缺一天 ⇒ 即使窗口外（更早）有腿也不产出
+    legs.delete(d(29));
+    expect(compound20(new Map([['甲', legs]]), dates, { windowDays: 20, requireFullWindow: true })).toEqual([]);
+  });
+
+  it('默认（不传 requireFullWindow）保持旧行为：缺腿往前凑满 n 根', () => {
+    const legs = new Map();
+    for (let i = 0; i < 30; i++) if (i !== 27) legs.set(d(i), 5);
+    const rows = compound20(new Map([['缺腿票', legs]]), dates, { windowDays: 20 });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].days).toBe(20);
+  });
+});
+
 // ============================================================================
 // [RANGE20 2026-10-19] 真实交易日校准（pickRealWindowDates）
 //

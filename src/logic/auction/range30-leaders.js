@@ -310,7 +310,15 @@ export async function ensureRange30Leaders(date, opts) {
       return _state.value.list;
     }
     const dailyLegs = legs20FromDaily(pool, probeDates, dailyMap);
-    const coarseAllRaw = compound20(dailyLegs, probeDates, { windowDays: RANGE30_WINDOW_DAYS });
+    // ★★ [RANK-COMPLETE 2026-12-19 用户口径] 数据完整才排名：
+    //   `probeDates` 最后一位是展示日 T（T 腿不在原料表里 —— 9:25 时还没有），
+    //   粗筛窗口固定取「T 之前那 30 个交易日」= coarseWin，并要求窗口内**每一天都有腿**；
+    //   缺腿的票（原料表缺口 / 次新股 / 长期停牌）直接不参与粗筛排名。
+    //   ⛔ 不再用 compound20 默认的「往前多取凑满 30 根」把窗口拉长：12-18 西安饮食缺
+    //     11-30 / 12-01 / 12-02 三根腿，旧行为往前拉成 53.22% 排第 22 ⇒ 被截在 20 之外，
+    //     真值 71.55%（应进前五）；且缺腿票被静默排名、没有任何提示（用户 2026-12-19 报障）。
+    const coarseWin = probeDates.slice(0, -1).slice(-RANGE30_WINDOW_DAYS);
+    const coarseAllRaw = compound20(dailyLegs, coarseWin, { windowDays: RANGE30_WINDOW_DAYS, requireFullWindow: true });
     // 🔴 [RANGE30-COARSE-CODE] `compound20` 只产 {stock,pct,days}，**不含 code**；
     //   而「只主板」闸门靠 code 判 ⇒ 不回填会把 300 只候选一刀切光（range20 在 2026-10-20 踩过，
     //   表现成「区块整块消失」而日志里 daysMax 却正常）。code 来自候选池行（同一套解析，§6）。

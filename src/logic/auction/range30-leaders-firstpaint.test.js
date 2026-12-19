@@ -82,7 +82,9 @@ describe('[R30-TWO-STAGE] 精算补齐路径必须保留（进选行云端缺值
   it('粗筛 / 精算 / 近似降级三段都还在，精算只在缺值时跑', () => {
     const s = CODE;
     expect(s).toContain('const dailyLegs = legs20FromDaily(pool, probeDates, dailyMap);');
-    expect(s).toContain('compound20(dailyLegs, probeDates, { windowDays: RANGE30_WINDOW_DAYS })');
+    // [RANK-COMPLETE 2026-12-19] 粗筛改走「固定 30 日窗口 + 数据完整才排名」（缺腿票不进排名）
+    expect(s).toContain('const coarseWin = probeDates.slice(0, -1).slice(-RANGE30_WINDOW_DAYS);');
+    expect(s).toContain('compound20(dailyLegs, coarseWin, { windowDays: RANGE30_WINDOW_DAYS, requireFullWindow: true })');
     expect(s).toContain('if (missingTop > 0) {');
     expect(s).toContain('await ensureRange30(d, coarseTop, { force: force });');
     expect(s).toContain('selectRange30LeadersByCoarse({');
