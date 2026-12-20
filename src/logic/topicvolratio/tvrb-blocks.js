@@ -31,7 +31,11 @@ PREV_REVERSAL_NO_BUY_TAG, PREV_REVERSAL_NO_BUY_TONE,
 // ★ [SINGLE-LIMITDOWN 2026-12-10 用户口径] 第四十六条「单日跌停 · 次日竞价低开不买」的不买标签
 SINGLE_LD_NO_BUY_TAG, SINGLE_LD_NO_BUY_TONE,
 // ★ [SINGLE-LD-TOPIC 2026-12-12 用户口径] 第四十七条「题材龙一单日跌停 ⇒ 同题材连带灰」标签
-SINGLE_LD_TOPIC_NO_BUY_TAG, SINGLE_LD_TOPIC_NO_BUY_TONE, SINGLE_LD_TOPIC_RULE_NO } from './tvrb-constants.js';
+SINGLE_LD_TOPIC_NO_BUY_TAG, SINGLE_LD_TOPIC_NO_BUY_TONE, SINGLE_LD_TOPIC_RULE_NO,
+// ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条「市龙一<100% ⇒ 11~15名补涨票」标签
+RANGE30_WEAK_CATCHUP_RULE_NO, RANGE30_WEAK_CATCHUP_TAG, RANGE30_WEAK_CATCHUP_TONE,
+RANGE30_WEAK_CATCHUP_BLOCK_TOPIC, RANGE30_WEAK_CATCHUP_NO_BUY_TAG, RANGE30_WEAK_CATCHUP_NO_BUY_TONE,
+RANGE30_WEAK_CATCHUP_SELL_TAG } from './tvrb-constants.js';
 // ★★ [PREV-LIMITDOWN 2026-12-08 用户口径] 第四十四条的唯一判定 + 说明文案（纯函数，§6 一份实现）
 import { judgePrevLimitDownLowOpen, prevLimitDownLowOpenNote,
   PREV_LIMITDOWN_LOW_OPEN_RULE_NO, PREV_LIMITDOWN_LOW_OPEN_MAX_TEXT,
@@ -96,6 +100,10 @@ import { abnormalTopicBanHit } from './abnormal-topic-ban.js';
 // ★★ [SINGLE-LD-TOPIC 2026-12-12 用户口径] 第四十七条的判定 + 两侧文案（纯函数，§6 一份实现）
 import { judgeSingleLdTopicBan, singleLdTopicBanNote,
   SLD_TOPIC_STATUS_HIT, SLD_TOPIC_STATUS_LEADER_UNKNOWN } from './single-ld-topic-ban.js';
+// ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条的判定 + 两侧文案（纯函数，§6 一份实现）
+import { range30WeakCatchupBuyNote, range30WeakCatchupGrayNote, range30WeakCatchupSellNote,
+  RANGE30_CATCHUP_RANK_FROM, RANGE30_CATCHUP_RANK_TO, RANGE30_WEAK_LEADER_MAX,
+  RANGE30_CATCHUP_MIN_DELTA } from './range30-weak-catchup.js';
 // ★ [ABN-TB] 题材串切段（与核心词归一同一套分隔符，§6 不另写 split）
 import { splitTopicSegments } from '../topic/core-category.js';
 // ★ [ABN-TB] 「买点块清单」的唯一遍历（plan.blocks + buy 八槽 + 六个独立通道）——
@@ -1937,7 +1945,7 @@ export function _applyNewCycleFirst100(out, opts, list, fOpts) {
     // ② 全部独立通道让路（含第三十七条续命：用户口径「一只不留，完全空仓」）
     const _nullKeys = ['roundaboutBuy', 'range10Backup', 'weakHuddle', 'catchUp', 'top30Huddle',
       'newDragon', 'nextDayCarry', 'divergeBuy', 'ebbBuy', 'noYizi', 'smallTopic', 'bigTopic',
-      'ebbSecond', 'newDragonLife', 'newCycleBuy'];
+      'ebbSecond', 'newDragonLife', 'newCycleBuy', 'range30WeakCatchup'];
     _nullKeys.forEach(function(k) {
       out[k] = null;
       if (out.buy && typeof out.buy === 'object') out.buy[k] = null;
@@ -2111,7 +2119,8 @@ export function _applyNewCycleFirst100(out, opts, list, fOpts) {
 
   // ③ 让路：独立通道全部置 null（第三十七条续命保留）
   const _nullKeys = ['roundaboutBuy', 'range10Backup', 'weakHuddle', 'catchUp', 'top30Huddle',
-    'newDragon', 'nextDayCarry', 'divergeBuy', 'ebbBuy', 'noYizi', 'smallTopic', 'bigTopic', 'ebbSecond'];
+    'newDragon', 'nextDayCarry', 'divergeBuy', 'ebbBuy', 'noYizi', 'smallTopic', 'bigTopic', 'ebbSecond',
+    'range30WeakCatchup'];
   _nullKeys.forEach(function(k) {
     if (k !== 'newDragonLife') out[k] = null;
     if (out.buy && typeof out.buy === 'object') out.buy[k] = null;
@@ -2690,7 +2699,7 @@ export function _applyAfterFirst100Cash(out, opts, list, fOpts) {
     out.abnormal = TVRB_ABNORMAL_NONE;
     const _nullKeys = ['roundaboutBuy', 'range10Backup', 'weakHuddle', 'catchUp', 'top30Huddle',
       'newDragon', 'nextDayCarry', 'divergeBuy', 'ebbBuy', 'noYizi', 'smallTopic', 'bigTopic',
-      'ebbSecond', 'newDragonLife', 'newCycleBuy'];
+      'ebbSecond', 'newDragonLife', 'newCycleBuy', 'range30WeakCatchup'];
     _nullKeys.forEach(function(k) {
       out[k] = null;
       if (out.buy && typeof out.buy === 'object') out.buy[k] = null;
@@ -2762,7 +2771,7 @@ export function _applyAfterFirst100Cash(out, opts, list, fOpts) {
   out.abnormal = TVRB_ABNORMAL_NONE;
   const _nullKeys = ['roundaboutBuy', 'range10Backup', 'weakHuddle', 'catchUp', 'top30Huddle',
     'newDragon', 'nextDayCarry', 'divergeBuy', 'ebbBuy', 'noYizi', 'smallTopic', 'bigTopic',
-    'ebbSecond', 'newDragonLife', 'newCycleBuy'];
+    'ebbSecond', 'newDragonLife', 'newCycleBuy', 'range30WeakCatchup'];
   _nullKeys.forEach(function(k) {
     out[k] = null;
     if (out.buy && typeof out.buy === 'object') out.buy[k] = null;
@@ -5432,4 +5441,208 @@ export function _buildRange10BackupBlock(bk, list, fOpts, info) {
     });
   }
   return block;
+}
+
+/**
+ * ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条【弱势市场补涨票】独立买点块。
+ *
+ * 与第三十五 / 三十九条同一约定：它【不在 blocks 里】，视图必须渲染在灰化容器（.tvrb-buy-list.tvrb-ebb）
+ * 【之外】—— 它是今天真要买的那一只，不能被父级 grayscale 吞掉。
+ * 渲染形状照 `_buildTop30HuddleBlock`：只 1 只（seq: 1），member 取不到也照常出票（占比留空并说明）。
+ *
+ * @param {object} res judgeRange30WeakCatchup 的返回（status 必须 = 'hit'）
+ * @param {Array} list 今日题材块（成员行 = 客观数据来源）
+ * @param {object} fOpts finishBuyBlock 的入参（与常规块共用同一份，§6）
+ * @returns {{block:object|null, reason:string}}
+ */
+export function _buildRange30WeakCatchupBlock(res, list, fOpts) {
+  if (!res || res.status !== 'hit' || !res.pick) {
+    return { block: null, reason: res ? String(res.status || '') : 'no-table' };
+  }
+  const p0 = res.pick;
+  const name = String(p0.stock || '').trim();
+  const member = _findMemberByName(list, name);
+  const members = member ? [member] : [];
+  const pctText = isFinite(Number(p0.pct)) ? Number(p0.pct).toFixed(2) + '%' : '—';
+  const deltaText = (p0.delta === null || p0.delta === undefined || !isFinite(Number(p0.delta)))
+    ? '—' : ((Number(p0.delta) > 0 ? '+' : '') + Number(p0.delta));
+  const rankText = Number(p0.rank);
+  const namesText = '【' + name + '】（' + (member && member.topic ? (member.topic + '，') : '') +
+    '30日涨幅 ' + pctText + '，主板第 ' + rankText + ' 名，排名变化 ' + deltaText + '）';
+
+  const picks = [{
+    seq: 1,
+    name: name,
+    // 与第三十五条同一理由：⛔ 不用「市龙N」（那套是收盘口径），直接写「30日第 N 名」。
+    dragonLabel: '30日第' + rankText + '名',
+    dragonRank: null,
+    pct: p0.pct,
+    code: String(p0.code || (member && member.code) || '').trim(),
+    pctText: pctText,
+    aucShare: member ? _num(member.aucShare) : null,
+    position: ''
+  }];
+
+  const block = {
+    block: {
+      topic: RANGE30_WEAK_CATCHUP_BLOCK_TOPIC,
+      rank: null,
+      count: null,
+      yiziCount: null,
+      members: members
+    },
+    rankWord: '',
+    pickRank: null,
+    reason: '当天市龙一【' + String(res.shilongName || '—') + '】30日涨幅（竞价口径）' +
+      String(res.shilongPctText || '—') + ' ＜ ' + RANGE30_WEAK_LEADER_MAX + '% ⇒ 弱势市场（龙头只打宽度、高度不够）⇒ 从主板 ' +
+      RANGE30_CATCHUP_RANK_FROM + '~' + RANGE30_CATCHUP_RANK_TO + ' 名里取排名变化 ≥ ' +
+      RANGE30_CATCHUP_MIN_DELTA + ' 且名次最靠前的 1 只：' + namesText + '（28/29/30/31/32/35 条今天让路）。',
+    mode: 'range30weakcatchup',
+    ruleNo: RANGE30_WEAK_CATCHUP_RULE_NO,
+    isCandidate: false,
+    candidateTag: '',
+    qualified: true,
+    notQualifiedText: '',
+    picks: picks,
+    notes: [
+      '⚠️ 本行【不是】题材选股的结果：它是第四十八条【弱势市场补涨票】—— 当天市龙一 30 日涨幅' +
+        '（9:25 竞价口径）＜ ' + RANGE30_WEAK_LEADER_MAX + '% ⇒ 龙头只打宽度、高度不够 ⇒ 改选市场补涨的票。',
+      '【怎么选】= ① 市龙一 30 日涨幅（竞价口径）＜ ' + RANGE30_WEAK_LEADER_MAX + '%；② 主板名次 ' +
+        RANGE30_CATCHUP_RANK_FROM + '~' + RANGE30_CATCHUP_RANK_TO + ' 名里排名变化 ≥ ' + RANGE30_CATCHUP_MIN_DELTA + '；' +
+        '③ 同时满足才触发；多只只取名次最靠前的那 1 只（本日 = ' + namesText + '）。',
+      '⚠️ 命中时第二十八 / 二十九 / 三十 / 三十一 / 三十二 / 三十五条让路（不出票）；第三十七条续命不动；' +
+        '第三十四条全场空仓更严优先。',
+      '⚠️ 若常规题材块里有票在 ' + RANGE30_CATCHUP_RANK_FROM + '~' + RANGE30_CATCHUP_RANK_TO + ' 名范围内、但不是这一只 ⇒ 它灰化不买；不在 ' +
+        RANGE30_CATCHUP_RANK_FROM + '~' + RANGE30_CATCHUP_RANK_TO + ' 名范围内的票原样照常可买（叠加显示）。',
+      '⚠️ 不出现满足条件的票 ⇒ 本条不触发，按旧规则运行（⛔ 本条不是空仓通道）。'
+    ].concat(member ? [] : [
+      'ℹ️【占比留空的原因】' + name + ' 在当日【9:26 竞价指标行】里有 30 日涨幅与名次（本条据此选中它），' +
+        '但它不在「本日入选题材块的成员名单」里 ⇒ 行上的【竞价占比】取不到值，留空显示（不影响本条结论）。'
+    ]),
+    topic: RANGE30_WEAK_CATCHUP_BLOCK_TOPIC,
+    rank: null,
+    count: null,
+    yiziCount: null,
+    avgVolRatio: null,
+    avgVolRatioText: '',
+    tier: RANGE30_WEAK_CATCHUP_TONE,
+    pickCount: 0,
+    rangeText: '',
+    skippedNames: [],
+    isRange30WeakCatchup: true
+  };
+
+  finishBuyBlock(block, fOpts);
+  (block.picks || []).forEach(function(p) {
+    const rawTag = p.buyActionTag || '';
+    const rawNote = p.actionNote || '';
+    p.buyActionTag = RANGE30_WEAK_CATCHUP_TAG;
+    p.buyActionTone = RANGE30_WEAK_CATCHUP_TONE;
+    p.holdTag = '';
+    p.position = '';
+    p.actionNote = range30WeakCatchupBuyNote(res, p0, rawTag, rawNote);
+  });
+  return { block: block, reason: '' };
+}
+
+/**
+ * ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条【11~15 名内未选中 ⇒ 灰化不买】。
+ *
+ * 口径（用户逐字）：「如果题材块的票在 11-15 的范围，但是又不选中它，它就变成灰化；如果不是在
+ * 11-15 范围，正常可以叠加，正常显示」。⇒ 只遍历【常规题材块】（与第三十九条同一范围），
+ * 对主板名次在 11~15、且不是选中那只的【原本可买】行做覆盖式改写（已有更具体「不买」标签的行保留）。
+ * ⛔ 不删票 / ⛔ 不替补 / ⛔ 不顺延 / ⛔ 不动客观数据；被灰化的票从 buyNames 剔除（铁律 4）。
+ *
+ * @param {object} out 计划对象
+ * @param {object} res judgeRange30WeakCatchup 的返回（status = 'hit'）
+ * @returns {{count:number, names:string[]}}
+ */
+export function _applyRange30WeakCatchupGray(out, res) {
+  const r = { count: 0, names: [] };
+  if (!out || !res || res.status !== 'hit' || !res.pick) return r;
+  const pickName = String(res.pick.stock || '').trim();
+  const byName = (res.byName instanceof Map) ? res.byName : new Map();
+  const seen = new Set();
+  const hitNames = new Set();
+
+  (Array.isArray(out.blocks) ? out.blocks : []).forEach(function(b) {
+    if (!b || typeof b !== 'object') return;
+    const picks = Array.isArray(b.picks) ? b.picks : [];
+    let grayInBlock = 0;
+    picks.forEach(function(p) {
+      if (!p || !p.name) return;
+      const nm = String(p.name).trim();
+      if (nm === pickName) return;
+      const row = byName.get(nm);
+      if (!row || row.main !== true) return;
+      const rk = Number(row.rank);
+      if (!isFinite(rk) || rk < RANGE30_CATCHUP_RANK_FROM || rk > RANGE30_CATCHUP_RANK_TO) return;
+      if (!_isBuyablePick(p)) return;   // 已经是「不买」的行保留更具体的原因（§6 一把尺子）
+      p.position = '';
+      p.holdTag = '';
+      p.buyActionTag = RANGE30_WEAK_CATCHUP_NO_BUY_TAG;
+      p.buyActionTone = RANGE30_WEAK_CATCHUP_NO_BUY_TONE;
+      p.noBuyRowGray = true;
+      p.range30WeakGray = true;
+      p.actionNote = range30WeakCatchupGrayNote(res, row, pickName);
+      if (out.buyNames && typeof out.buyNames.delete === 'function') out.buyNames.delete(nm);
+      grayInBlock++;
+      if (!seen.has(nm)) {
+        seen.add(nm);
+        r.names.push(nm);
+        hitNames.add(nm);
+      }
+    });
+    if (grayInBlock > 0) {
+      b.range30WeakGray = true;
+      if (!Array.isArray(b.notes)) b.notes = [];
+      b.notes.push('⚠️【第' + RANGE30_WEAK_CATCHUP_RULE_NO + '条 · 弱势市场补涨票】本题材块里主板 ' +
+        RANGE30_CATCHUP_RANK_FROM + '~' + RANGE30_CATCHUP_RANK_TO + ' 名范围内的票未被新规则选中 ⇒ 灰化不买（' +
+        grayInBlock + ' 只）；不在 ' + RANGE30_CATCHUP_RANK_FROM + '~' + RANGE30_CATCHUP_RANK_TO + ' 名范围内的票照常可买。');
+    }
+  });
+  r.count = r.names.length;
+  return r;
+}
+
+/**
+ * ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径 · 铁律 4] 第四十八条卖点侧同步。
+ * 买点侧把被让位的行灰化不买 ⇒ 卖点侧若原来标【持有】必须改成【补涨让位 · 走弱卖】+ 同一原因，
+ * ⛔ 不能还写「持有」（与第四十六条 / 第四十七条同一范式）。
+ *
+ * @param {object} out 计划对象（已 buildSellPlan）
+ * @param {object} res judgeRange30WeakCatchup 的返回
+ * @param {{names:string[]}} grayRes `_applyRange30WeakCatchupGray` 的返回
+ */
+export function _applyRange30WeakCatchupSellSync(out, res, grayRes) {
+  if (!out || !res || res.status !== 'hit' || !res.pick) return 0;
+  const names = (grayRes && Array.isArray(grayRes.names)) ? grayRes.names : [];
+  if (!names.length || !Array.isArray(out.sell)) return 0;
+  const pickName = String(res.pick.stock || '').trim();
+  const set = new Set(names.map(function(n) { return String(n || '').trim(); }).filter(Boolean));
+  let count = 0;
+  out.sell.forEach(function(g) {
+    (g && Array.isArray(g.items) ? g.items : []).forEach(function(it) {
+      if (!it || !it.name) return;
+      const nm = String(it.name).trim();
+      if (!set.has(nm) || nm === pickName) return;
+      const row = range30WeakRowOf(res, nm);
+      const old = String(it.actionNote || '').trim();
+      it.sellActionTag = RANGE30_WEAK_CATCHUP_SELL_TAG;
+      it.sellActionTone = 'sell';
+      it.holdTag = '';
+      it.range30WeakGray = true;
+      it.actionNote = range30WeakCatchupSellNote(res, row || { stock: nm }, pickName,
+        row ? row.rank : null, row ? row.delta : null) + (old ? ' ' + old : '');
+      count++;
+    });
+  });
+  return count;
+}
+
+/** 内部小工具：在 res.byName 里找行（避免本文件直接依赖 range30-weak-catchup 的区间辅助） */
+function range30WeakRowOf(res, name) {
+  const nm = String(name || '').trim();
+  if (!nm || !res || !(res.byName instanceof Map)) return null;
+  return res.byName.get(nm) || null;
 }

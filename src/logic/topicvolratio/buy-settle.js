@@ -290,6 +290,14 @@ export function resolveBuySettle(ctx) {
   //     它自己用 `settled`（20/30 日两个名册都给出结论）决定本帧剔不剔 ——
   //     ⛔ 别把这条门控加回来，要动先读那个文件头的两段真机取证。
 
+  // ㉓ ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条【弱势市场补涨票】的两份输入
+  //   （今日 30日涨幅竞价口径全市场 Map + 昨日收盘口径 30日涨幅名次表）「读过」没有（成功 / 失败都算）。
+  //   false ⇒ 不许定稿（否则首屏按「判不出」冻结，名次表到货后拿到的结论被冻在屏幕外面 ——
+  //   与 ⑬ 20 日榜 / ⑯ 30 日榜同一个病）。缺省 undefined ⇒ 就绪（§11 老调用方零行为变化）。
+  if (o.range30WeakReady === false) {
+    missing.push('30日涨幅竞价名次表（第48条）');
+  }
+
   if (missing.length === 0) return { settled: true, missing: [], text: '' };
   return {
     settled: false,

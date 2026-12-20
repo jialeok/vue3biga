@@ -101,6 +101,11 @@ import { isDeviationOverRedLine } from '../logic/auction/deviation-rule-facts.js
 //     `buildTvrbAuctionBoard30`（只主板 + 腿数达标 + 当日 9:25 名单内 + 降序），取 `rank[0]`。
 //   ⛔ 旧「D-2 十日涨幅最高票」已废除（那会把个股异动误升格成市龙一级异动）。
 import { readAuctionLegRange30Pct } from '../logic/auction/range30-auction-leg.js';
+// ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条【弱势市场补涨票】的名次表：
+//   · `buildBoardRankTable` = 30日涨幅（竞价口径）主板名次 + 排名变化的唯一实现（§6，与屏幕同一把尺子）；
+//   · `ensurePrevRankTable(pd,'close','r30')` = 昨日收盘口径 30 日涨幅名次表（基准腿，pcts = 数值 Map）。
+import { buildBoardRankTable } from '../logic/auction/board-rank-table.js';
+import { ensurePrevRankTable, getPrevRankFingerprintToken } from '../logic/auction/prev-rank-table.js';
 import { readMarketMetricsForDate } from '../data/market-metrics.js';
 import { buildTvrbAuctionBoard30 } from '../logic/topicvolratio/tvrb-auction-board30.js';
 // ★★ [R20-926 2026-10-24 用户口径] 买点侧【20日涨幅 · 9:26 竞价口径】的主板名次（说明文案用）：
@@ -646,6 +651,18 @@ export function useTopicVolRatioBoard() {
   const abnPrev2LeaderDate = ref('');
   const abnPrev2Notes = ref(null);
   const abnPrev2NoteDate = ref('');
+  /**
+   * ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条【弱势市场补涨票】的两份输入：
+   *   · `r30WeakTodayMap`  = 展示日 30日涨幅 **9:25 竞价口径** 全市场 Map（name -> {pct, days}，`readAuctionLegRange30Pct`）；
+   *   · `r30WeakPrevPcts`  = 上一交易日 **收盘口径** 30 日涨幅 全市场数值 Map（name -> number，
+   *                          `ensurePrevRankTable(pd,'close','r30').pcts`）—— 排名变化的基准腿；
+   *   `*Date` = 读过（成功或失败都记）的日期 ⇒ 门控 `resolveBuySettle` 据此放行（§10 不把买点侧永久锁死）。
+   *   ⚠️ 日期核对红线（与上面几份跨日输入同一条）：只认【日期对得上】的那份，⛔ 不拿旧日期顶替。
+   */
+  const r30WeakTodayMap = ref(null);
+  const r30WeakTodayDate = ref('');
+  const r30WeakPrevPcts = ref(null);
+  const r30WeakPrevDate = ref('');
   /**
    * ★★ [BUY-PUBLISH 2026-10-31 · 第五版] 这里**原来是一个 `gateGraceDate` 宽限日期（6s → 12s）**：
    *   `range20Settled: hasRange20LeadersVerdictForDate(d) || gateGraceDate.value === d`
@@ -1635,6 +1652,21 @@ export function useTopicVolRatioBoard() {
         console.warn('[TVRB] 9:26 竞价口径 30 日榜计算失败（第三十五条今日将如实标注判不出）:', e && e.message);
       });
     }
+    // ①-c3 ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条【弱势市场补涨票】的【今日】输入：
+    //   展示日 30日涨幅 9:25 竞价口径的全市场 Map（排名变化 + 市龙一 gate 都吃它）。
+    //   ⚠️ 与上一交易日无关 ⇒ 必须排在下面 `!pd` 早退【之前】（同 curRangeMap 的理由：没有上一交易日也要能渲染当天）。
+    //   §32：会话缓存 + 单飞（不新增上游请求）；§10：读失败也记日期（门控放行，规则层按判不出如实标注）。
+    if (d && r30WeakTodayDate.value !== d) {
+      readAuctionLegRange30Pct(d).then(function(m) {
+        if (currentDate.value !== d) return;      // 竞态：期间切了日期 ⇒ 丢弃
+        r30WeakTodayMap.value = (m && m.size > 0) ? m : null;
+        r30WeakTodayDate.value = d;
+      }).catch(function(e) {
+        console.warn('[TVRB] 30日涨幅 9:25 竞价口径读取失败（第48条本次判不出）:', e && e.message);
+        r30WeakTodayMap.value = null;
+        r30WeakTodayDate.value = d;
+      });
+    }
     // ①-d ★ [EBB-R20 2026-10-20] 20日涨幅前五（总龙一~五）仍要跑：
     //   「20日涨幅」toggle / 决策看板 / 补位区块共用它，⛔ 不能因为题材量比换了数据源就停掉。
     //   但本看板的规则输入已改读上面的竞价口径榜，⛔ 不再消费它的发布结果（仅在判不出时回落）。
@@ -1674,6 +1706,8 @@ export function useTopicVolRatioBoard() {
       abnPrev2Notes.value = null; abnPrev2NoteDate.value = '';
       // ★ [BUY-SETTLE] 没有上一交易日 ⇒ 与「昨日」相关的两项不参与门控（见门控调用处传的 prevDate）
       prevRangeTriedDate.value = '';
+      // ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 没有上一交易日 ⇒ 第48条「排名变化」无基准（判不出，§10）
+      r30WeakPrevPcts.value = null; r30WeakPrevDate.value = '';
       prevEbbDay.value = null; prevEbbDayDate.value = '';
       ebbHistory.value = []; ebbHistoryFrom.value = ''; ebbHistoryDate.value = d || '';
       return;
@@ -1714,6 +1748,24 @@ export function useTopicVolRatioBoard() {
         console.warn('[TVRB] 昨日 9:26 竞价口径十日涨幅读取失败，异动次日判定退回收盘口径:', e && e.message);
         prevAuctionLeg10.value = null;
         prevAuctionLeg10Date.value = pd;
+      });
+    }
+    // ①-b4 ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条【弱势市场补涨票】的【昨日】输入：
+    //   上一交易日 **收盘口径** 30 日涨幅全市场表（排名变化的基准腿，与「30日涨幅」toggle 的排名变化同一份，§6）。
+    //   `ensurePrevRankTable(pd,'close','r30')` 内部走 `readRange30Rows(pd)` + `buildRankTable`（r30 只支持 close 腿）；
+    //   它的 `pcts` 是 `Map<股票名, number>` ⇒ 可直接作 `buildBoardRankTable` 的 `prevCloseMap`
+    //   （⚠️ `buildBoardRankTable` 的 prevCloseMap 只认数字，传 {pct} 对象会被判 null）。
+    //   ⚠️ 读失败也记日期（失败分支）：门控放行，规则层按「排名变化判不出」如实标注（§10）。
+    if (r30WeakPrevDate.value !== pd) {
+      ensurePrevRankTable(pd, 'close', 'r30').then(function(rec) {
+        if (getPreviousTradingDay(currentDate.value) !== pd) return;   // 竞态：期间切了日期 ⇒ 丢弃
+        r30WeakPrevPcts.value = (rec && rec.pcts && rec.pcts.size > 0) ? rec.pcts : null;
+        r30WeakPrevDate.value = pd;
+      }).catch(function(e) {
+        if (getPreviousTradingDay(currentDate.value) !== pd) return;
+        console.warn('[TVRB] 昨日收盘口径 30日涨幅名次表读取失败（第48条排名变化判不出）:', e && e.message);
+        r30WeakPrevPcts.value = null;
+        r30WeakPrevDate.value = pd;
       });
     }
     // ①-b3 ★★ [ABN-TB 2026-11-17 用户口径] 第三十四条【延伸】「异动后的第三天 ⇒ 同题材禁入」的输入。
@@ -2392,6 +2444,14 @@ export function useTopicVolRatioBoard() {
     // ★★ [ABNORMAL-10D 2026-11-13] 昨日【9:26 竞价口径】十日涨幅（异步读回）⇒ 读到之后重算一次，
     //   「总龙一异动次日 ⇒ 空仓」这条才生效（读不到 ⇒ 退回收盘口径，规则照样能判，文案写明口径）。
     void prevAuctionLeg10.value;
+    // ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条【弱势市场补涨票】的两份输入
+    //   （今日 30日涨幅 9:25 竞价口径全市场 Map + 昨日收盘口径 30 日涨幅名次表）⇒ 读到之后重算一帧，
+    //   否则首帧永远拿「还没读到」结算（§10 判不出 ≠ 没有）。
+    void r30WeakTodayMap.value;
+    void r30WeakTodayDate.value;
+    void r30WeakPrevPcts.value;
+    void r30WeakPrevDate.value;
+    void getPrevRankFingerprintToken();
     // ★★ [BUY-SETTLE 2026-10-31] 「昨日十日涨幅读过没有」—— 买点侧门控的输入之一
     //   （它和上面的 map 不是一回事：读失败时 map 恒 null 但这一格会落地，见其注释）
     void prevRangeTriedDate.value;
@@ -2950,8 +3010,33 @@ export function useTopicVolRatioBoard() {
           return null;
         }
       })();
+      // ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条【弱势市场补涨票】的名次表
+      //   （唯一实现 `buildBoardRankTable`，§6：屏幕 / 市龙一 / 排名变化同一把尺子）：
+      //     · rows        = 当天看板行集（与「合计 N 行」同一份，`_boardTotal.rows`）
+      //     · todayMap    = 今日 30日涨幅（9:25 竞价口径）全市场（值可 {pct}）
+      //     · prevCloseMap = 昨日收盘口径 30 日涨幅全市场（⚠️ 只认数字 Map，见 .pcts）
+      //   §10：日期对不上 / 名次表读不到 ⇒ table=null ⇒ 规则层 status='no-table' 不触发（⛔ 不拿旧日期顶替）。
+      const _r30WeakTable = (function() {
+        const _rows = (_boardTotal && Array.isArray(_boardTotal.rows)) ? _boardTotal.rows : null;
+        const _todayMap = (r30WeakTodayDate.value === d) ? r30WeakTodayMap.value : null;
+        const _prevMap = (pd && r30WeakPrevDate.value === pd) ? r30WeakPrevPcts.value : null;
+        if (!_rows || !_rows.length || !_todayMap) return null;
+        try {
+          return buildBoardRankTable({
+            date: d,
+            rows: _rows,
+            todayMap: _todayMap,
+            todayFullMap: _todayMap,
+            prevCloseMap: _prevMap
+          });
+        } catch (e) {
+          return null;
+        }
+      })();
       const plan = buildTopicVolRatioPlan(rec.topics, rec.dragonMap, {
         date: d,
+        // ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条【弱势市场补涨票】的名次表（§4：规则层不取数）
+        range30Weak: { table: _r30WeakTable, date: d, prevDate: pd || '' },
         // ★★ [TVRB-DATA-GATE] 数据缺失 ⇒ 规则层直接清空买点侧（见 _clearBuySideForDataGate）
         dataGateBlocked: _dataGate.blocked,
         // ★★★ [TVRB-POOL-SAME-DAY 2026-12-13 六修 用户口径] 计划层重新接收「当天看板行名字集」。
@@ -3396,6 +3481,10 @@ export function useTopicVolRatioBoard() {
         //   ⇒ 与 ⑬（20 日榜）同一个病：第三十五条吃的是另一把尺子，必须有自己的门。
         //   §10：「读过」就算落地（成功或失败）；判不出那支由 plan.notes 如实标注且不接管。
         top30BoardTried: _r30Ready || hasTvrbAuctionBoard30Verdict(d),
+        // ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条【弱势市场补涨票】的两份输入
+        //   读过没有（成功 / 失败都算）。false ⇒ 不许定稿（否则按「判不出」冻结，名次表到货后结论被冻在外面 ——
+        //   与 ⑬ 20 日榜 / ⑯ 30 日榜同一个病）。
+        range30WeakReady: (r30WeakTodayDate.value === d) && (!pd || r30WeakPrevDate.value === pd),
         // ★★ [ABN-TB 2026-11-17 用户口径] 第三十四条【延伸】「异动第三天 ⇒ 同题材禁入」
         //   的两份输入（D-2 的【市龙一】+ D-2 竞价名单题材串）。
         //   没读到就定稿 ⇒ 到货后会有票被剔除 ⇒ 屏幕上的票「消失」，正是用户最反感的换票。
@@ -4781,7 +4870,7 @@ export function useTopicVolRatioBoard() {
     if (!compactOpen.value) return raw;   // 原版：分开显示（用户「票重复不要紧，相互印证」）
     // 简洁版：把同一只票在其它【可买】extra 买点块里的标签并到这一行，并隐藏那些重复行。
     //   ⛔ 只合并灰化容器之外的 extra 块；⛔ 不合并灰化块里的【分歧日不买】行（那是「不买」，合并会自相矛盾）。
-    const others = [p.top30Huddle, p.weakHuddle, p.catchUp, p.range10Backup];
+    const others = [p.top30Huddle, p.weakHuddle, p.catchUp, p.range10Backup, p.range30WeakCatchup];
     const picks = (raw.picks || []).map(function(row) {
       const nm = String((row && row.name) || '').trim();
       const extra = [];
@@ -4820,6 +4909,15 @@ export function useTopicVolRatioBoard() {
     return Object.assign({}, block, { picks: kept, pickCount: kept.length });
   }
   const top30Huddle = computed(() => _compactDropMerged((displayPlan.value && displayPlan.value.top30Huddle) || null));
+  /**
+   * ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条【弱势市场补涨票】独立买点块：
+   *   当天市龙一 30日涨幅（竞价口径）< 100%（弱势市场）⇒ 从主板 11~15 名里取排名变化 ≥ 8 且
+   *   名次最靠前的那 1 只。
+   * ⚠️ 与 top30Huddle 同一约定：它【不在 blocks 里】，视图必须渲染在灰化容器【之外】
+   *   （它是今天真要买的那一只，不能被父级 grayscale 吞掉）。
+   *   未命中 / 判不出 / gate 不成立 ⇒ null ⇒ 视图 v-if 不渲染（§10 不拿空壳冒充结论）。
+   */
+  const range30WeakCatchup = computed(() => _compactDropMerged((displayPlan.value && displayPlan.value.range30WeakCatchup) || null));
   /**
    * ★★ [ROUNDABOUT 2026-11-29 用户口径] 第三十九条【绕异动成功（假死回生）】独立买点块。
    * ⚠️ 与 top30Huddle 同一约定：它【不在 blocks 里】，视图必须渲染在灰化容器【之外】
@@ -5168,7 +5266,9 @@ export function useTopicVolRatioBoard() {
       // ★★ [ROUNDABOUT 2026-11-29] 第三十九条绕异动成功票也要抓分笔（同样不在 blocks 里）
       roundaboutBuy.value ? [roundaboutBuy.value] : [],
       // ★★ [NEW-CYCLE 2026-12-02] 第四十条新周期票也要抓分笔（同样不在 blocks 里）
-      newCycleBuy.value ? [newCycleBuy.value] : []].forEach(function(arr) {
+      newCycleBuy.value ? [newCycleBuy.value] : [],
+      // ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条【弱势市场补涨票】也要抓分笔（同样不在 blocks 里）
+      range30WeakCatchup.value ? [range30WeakCatchup.value] : []].forEach(function(arr) {
       arr.forEach(function(b) {
         (b.picks || []).forEach(function(p) {
           if (p && p.name && !seen.has(p.name)) seen.set(p.name, String(p.code || ''));
@@ -5372,6 +5472,8 @@ export function useTopicVolRatioBoard() {
     roundaboutBuy,
     // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条「首日破百 · 新周期」买点块（渲染在灰化容器之外）
     newCycleBuy,
+    // ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条「弱势市场补涨票」买点块（渲染在灰化容器之外）
+    range30WeakCatchup,
     divergePending,
     divergeWaitText,
     // ★★ [BUY-SETTLE 2026-10-31] 买点侧 7 项异步输入未全部落地 ⇒ 视图收起选票、只挂占位

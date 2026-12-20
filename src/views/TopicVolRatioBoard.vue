@@ -481,6 +481,30 @@
                   :head-text="newCycleBuy.block.topic"
                 />
               </div>
+              <!-- ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条【弱势市场补涨票】：
+               当天市龙一 30日涨幅（9:25 竞价口径）< 100%（弱势市场）⇒ 从主板 11~15 名里取
+               排名变化 ≥ 8 且名次最靠前的那 1 只；命中时 28/29/30/31/32/35 让路、37 续命不动。
+               它【不在常规题材块里】，单独列在灰化容器 .tvrb-buy-list【之外】——
+               今天真要买的那一只不能被 grayscale 吞掉；未命中 / 判不出 / gate 不成立 ⇒ null ⇒ 不渲染。
+               ⛔ 类名独立（.tvrb-r30weak-only-*）—— DOM 查询不能与其它通道混。 -->
+              <div
+                v-if="range30WeakCatchup"
+                class="tvrb-r30weak-only-buy"
+                :class="{ 'tvrb-abnormal-gray': abnormalGray || (!!range30WeakCatchup.abnormalTopicGray) }"
+              >
+                <div class="tvrb-r30weak-only-label tvrb-selectable">
+                  弱势市场补涨票 · 买点（第四十八条 · 市龙一 &lt; 100% ⇒ 主板 11~15 名里排名变化 ≥ 8，只取名次最靠前的 1 只）
+                </div>
+                <div class="tvrb-r30weak-only-note tvrb-selectable">
+                  当天市龙一 30日涨幅（9:25 竞价口径）&lt; 100% ⇒ 龙头只打宽度、高度不够 ⇒
+                  改选市场补涨的票（不是选题材）；命中时 第二十八 / 二十九 / 三十 / 三十一 / 三十二 / 三十五条今天让路，
+                  第三十七条续命不变，第三十四条全场空仓更严优先。
+                </div>
+                <TvrbBuyBlock
+                  :block="range30WeakCatchup"
+                  :head-text="range30WeakCatchup.block.topic"
+                />
+              </div>
               <!-- ★★ [R10-BACKUP 2026-10-24 用户口径] 第二十九条【十日涨幅 · 在列次数候补】那一只。
                结构与退潮替补 / 分歧买点 / 新龙同一形态：渲染在灰化容器 .tvrb-buy-list【之外】
                （今天真要买的那一只不能被 grayscale 吞掉）；不需要候补 / 选不出 / 次数未到 ⇒ 不渲染。
@@ -681,6 +705,8 @@ const {
   roundaboutBuy,
   // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条「首日破百 · 新周期」买点块（灰化容器之外）
   newCycleBuy,
+  // ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条「弱势市场补涨票」买点块（灰化容器之外）
+  range30WeakCatchup,
   summaryText,
   rulesLines,
   toggleExpand,

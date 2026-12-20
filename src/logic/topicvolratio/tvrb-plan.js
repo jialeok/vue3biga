@@ -7,7 +7,9 @@
 //   opts.dataGateBlocked 为真时，必须走 _clearBuySideForDataGate 把买点侧清空；
 //   ⛔ 只在视图层 v-if 挡不住未来新增的买点通道。
 
-import { TVRB_MIN_COUNT, TVRB_TOPIC_LIMIT, TVRB_SMALL_TOPIC_MAX, TVRB_CASH_ALERT_AVG_VR, EBB_NO_BUY_TAG, EBB_NO_BUY_TONE, WEAK_HUDDLE_RULE_NO, WEAK_HUDDLE_TAG, WEAK_HUDDLE_TOP_N, WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG, CATCH_UP_RULE_NO, CATCH_UP_TAG, CATCH_UP_RANK_FROM, CATCH_UP_RANK_TO, CATCH_UP_MIN_COUNT, CATCH_UP_MAX_COUNT, CATCH_UP_MIN_STREAK, TOPIC_LEADER_LIMITDOWN_RULE_NO, TOPIC_LEADER_LIMITDOWN_TAG, TOPIC_LEADER_LIMITDOWN_NO_BUY_TAG, TVRB_CASH_ALERT_NONE, NEW_DRAGON_TAG, NEW_DRAGON_LOOKBACK_DAYS, NEW_DRAGON_CERTIFY_TOP_N, NEW_DRAGON_FAMILY_MIN_COUNT, ABNORMAL_RULE_NO, ABNORMAL_NO_BUY_TAG, ABNORMAL_NO_BUY_TONE, ABNORMAL_KIND_NEXT_DAY, ABNORMAL_KIND_LEADER_NOW, TVRB_ABNORMAL_NONE, SECOND_TOPIC_VOLWEAK_NO_BUY_TAG, TOP30_HUDDLE_RULE_NO, TOP30_HUDDLE_TAG, EBB_SECOND_RULE_NO, EBB_TOPIC_BAN_TAG, NEW_DRAGON_LIFE_RULE_NO, ROUNDABOUT_RULE_NO, AFTER_FIRST100_RULE_NO, AFTER_FIRST100_HOLD_TAG, FAKE_BREACH_MIN_YIZI } from './tvrb-constants.js';
+import { TVRB_MIN_COUNT, TVRB_TOPIC_LIMIT, TVRB_SMALL_TOPIC_MAX, TVRB_CASH_ALERT_AVG_VR, EBB_NO_BUY_TAG, EBB_NO_BUY_TONE, WEAK_HUDDLE_RULE_NO, WEAK_HUDDLE_TAG, WEAK_HUDDLE_TOP_N, WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG, CATCH_UP_RULE_NO, CATCH_UP_TAG, CATCH_UP_RANK_FROM, CATCH_UP_RANK_TO, CATCH_UP_MIN_COUNT, CATCH_UP_MAX_COUNT, CATCH_UP_MIN_STREAK, TOPIC_LEADER_LIMITDOWN_RULE_NO, TOPIC_LEADER_LIMITDOWN_TAG, TOPIC_LEADER_LIMITDOWN_NO_BUY_TAG, TVRB_CASH_ALERT_NONE, NEW_DRAGON_TAG, NEW_DRAGON_LOOKBACK_DAYS, NEW_DRAGON_CERTIFY_TOP_N, NEW_DRAGON_FAMILY_MIN_COUNT, ABNORMAL_RULE_NO, ABNORMAL_NO_BUY_TAG, ABNORMAL_NO_BUY_TONE, ABNORMAL_KIND_NEXT_DAY, ABNORMAL_KIND_LEADER_NOW, TVRB_ABNORMAL_NONE, SECOND_TOPIC_VOLWEAK_NO_BUY_TAG, TOP30_HUDDLE_RULE_NO, TOP30_HUDDLE_TAG, EBB_SECOND_RULE_NO, EBB_TOPIC_BAN_TAG, NEW_DRAGON_LIFE_RULE_NO, ROUNDABOUT_RULE_NO, AFTER_FIRST100_RULE_NO, AFTER_FIRST100_HOLD_TAG, FAKE_BREACH_MIN_YIZI,
+// ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条【弱势市场补涨票】
+RANGE30_WEAK_CATCHUP_RULE_NO } from './tvrb-constants.js';
 import { pickFamilyNewDragon, splitTopicSegs, isLineageTopic } from './new-dragon-family.js';
 import { _normTopic, _sameTopicLoose, makeEbbTopicBan, ebbBanTopicsOf, buildLeaderEventTimeline, LEADER_EVENT_BASIS, _num, _pct2, _streakWord, _secondTopicLeaderInTop10, _range10RankMapOf, _closeRankOf, _rankTopEntries, _topicTop10Hits, _windowTextOf, _todayRankPhrase, _rankLabelOf, _oldTopicNameOf, _oldTopicBasisOf, _isBuyablePick } from './tvrb-utils.js';
 import { detectEbbDay, secondEbbTopicOfPrevDay, buildEbbDayRecord } from './tvrb-ebb.js';
@@ -22,7 +24,11 @@ import { _applyPrevEbbSecondNoBuy, _applyLeaderLimitDownNoBuy, _applySecondTopic
   // ★★ [SINGLE-LIMITDOWN 2026-12-10 用户口径] 第四十六条：D-1 几乎跌停 + D 竞价 < −3%（D-2 不是跌停）⇒ 这一行不买
   _applySingleLimitDownNoBuy,
   // ★★ [SINGLE-LD-TOPIC 2026-12-12 用户口径] 第四十七条：题材龙一因46灰 ⇒ 同题材其它票连带灰
-  _applySingleLimitDownTopicBan } from './tvrb-blocks.js';
+  _applySingleLimitDownTopicBan,
+  // ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条：弱势市场补涨票（独立块 + 11~15 名未选中灰化 + 卖点同步）
+  _buildRange30WeakCatchupBlock, _applyRange30WeakCatchupGray, _applyRange30WeakCatchupSellSync } from './tvrb-blocks.js';
+// ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条的唯一判定 + 总说明（纯函数，§6 一份实现）
+import { judgeRange30WeakCatchup, range30WeakCatchupHitNote } from './range30-weak-catchup.js';
 // ★★ [PREV-LIMITDOWN 2026-12-08 用户口径 · 铁律 4] 第四十四条的卖点侧说明（与买点侧同源同措辞）
 import { prevLimitDownLowOpenSellNote } from './prev-limitdown-low-open.js';
 // ★★ [PREV-REVERSAL 2026-12-09 用户口径 · 铁律 4] 第四十五条：判定 + 买卖两侧说明。
@@ -876,7 +882,10 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
       roundaboutBuy: null,
       // ★★ [NEW-CYCLE 2026-12-02 / 2026-12-07 修订] 第四十条：首日破百 · 新周期（1~2 只）。
       //   与 top30Huddle 同一理由挂在买点对象里：四个装饰器经 _buyBlocksOf 遍历取块（§6）。
-      newCycleBuy: null
+      newCycleBuy: null,
+      // ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条：弱势市场补涨票（独立块，渲染在灰化容器之外）。
+      //   与 top30Huddle 同一理由挂在买点对象里（装饰器 / 存档 / 分笔预取遍历）。
+      range30WeakCatchup: null
     },
     sell: [],
     excludedTopics: [],
@@ -927,6 +936,10 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
     // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条【首日破百 · 新周期】独立买点块
     //   （一字最多题材 + 20日总龙 + 连板最高，1~2 只，渲染在灰化容器之外）；未命中 / 判不出 ⇒ null。
     newCycleBuy: null,
+    // ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条【弱势市场补涨票】独立买点块：
+    //   当天市龙一 30日涨幅（竞价口径）< 100%（弱势市场）⇒ 从主板 11~15 名里取排名变化 ≥ 8 且
+    //   名次最靠前的那 1 只（渲染在灰化容器之外）；未命中 / 判不出 / gate 不成立 ⇒ 恒 null（走旧规则）。
+    range30WeakCatchup: null,
     // ★★ [NEW-CYCLE 2026-12-02 / 2026-12-07 修订] 第四十条的事实留痕：前一日/当天计数 / 一字最多题材 / 总龙/连板票。
     newCycle: null,
     // ★★ [AFTER-FIRST100 2026-12-03] 第四十一条的事实留痕：{ok, hit, prev, prev2, prev3, note}
@@ -1963,10 +1976,32 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
   //     「整个买点侧都别买」（更宽的结论），标签以它们为准；本条只否一个题材，被覆盖也不影响结论。
   if (out.leaderLimitDown) _applyLeaderLimitDownNoBuy(out.blocks, out.leaderLimitDown);
 
+  // ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条【弱势市场补涨票】—— 先判定（纯函数，§6）。
+  //   · 入参 `o.range30Weak.table` = 组合式用 `buildBoardRankTable` 算好的**同一份**名次表
+  //     （30日涨幅 9:25 竞价口径 · 主板名次 + 排名变化；与屏幕看到的是同一把尺子）。
+  //   · 未注入（旧调用方 / 单测夹具）⇒ status='no-table' ⇒ 不触发、零行为变化（§11）。
+  //   · 命中条件必须【同时】满足：① 市龙一 30日涨幅 < 100%；② 主板 11~15 名里有 Δ ≥ 8 的票；
+  //     不出现 ⇒ 本条不触发、旧规则照常跑（⛔ 本条不是空仓通道）。
+  //   · 命中时让路：第二十八 / 二十九 / 三十 / 三十一 / 三十二 / 三十五条（下面逐一用 `_r30WeakHit` 闸门跳过）；
+  //     第三十七条续命不动；第三十四条全场空仓更严（_applyAbnormalSweep 会清掉本槽位）；
+  //     第四十~四十三条更高优先级（tvrb-blocks 的 _nullKeys 清空清单里已含本槽位）。
+  const _r30WeakTable = (o.range30Weak && o.range30Weak.table) ? o.range30Weak.table : null;
+  const _r30Weak = judgeRange30WeakCatchup(_r30WeakTable);
+  const _r30WeakHit = !!(_r30Weak && _r30Weak.status === 'hit');
+  if (_r30Weak && _r30Weak.gate === true && !_r30WeakHit) {
+    // gate 成立（弱势市场）但没有票满足 / 判不出 ⇒ 如实写一句，然后旧规则照走（§10）
+    out.notes.push('⚠️【第' + RANGE30_WEAK_CATCHUP_RULE_NO + '条 · 弱势市场补涨票】' +
+      (_r30Weak.reason || '本次没有满足条件的候选') + '。');
+  }
+
   // ★★ [SWITCH 2026-10-22 用户口径] 第二十八条：把【新龙】那一行构造出来（独立容器渲染）。
   //   ① 必须先有 fOpts（finishBuyBlock 要它算客观数据与原始买点信号）；
   //   ② 它的标签随后被覆盖成【新龙买】—— 与退潮替补 / 分歧买点同一范式（⛔ 不改 finishBuyBlock 内部）。
-  if (switchNewDragon) {
+  //   ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条命中 ⇒ 第二十八条让路（不构造新龙）。
+  if (switchNewDragon && _r30WeakHit) {
+    out.notes.push('ℹ️【第二十八条 · 今日让路】第四十八条【弱势市场补涨票】已命中（' +
+      String((_r30Weak.pick && _r30Weak.pick.stock) || '—') + '）⇒ 第二十八条今天不另出票。');
+  } else if (switchNewDragon) {
     out.newDragon = _buildNewDragonBlock(
       ndResult, list, fOpts, out.switchDay, Number(o.top5HistoryDays) || 0,
       (out.blocks[0] && out.blocks[0].picks && out.blocks[0].picks[0])
@@ -2085,6 +2120,12 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
   } else if (out.cashAlert.show) {
     _applyCashAlertBuyRules(out.blocks, out.cashAlert);
 
+    // ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条命中 ⇒ 第三十 / 三十一 / 三十五条让路
+    //   （不构造 weakHuddle / catchUp / top30Huddle）。常规块已经由上面 _applyCashAlertBuyRules 处理。
+    if (_r30WeakHit) {
+      out.notes.push('ℹ️【第三十 / 三十一 / 三十五条 · 今日让路】第四十八条【弱势市场补涨票】已命中（' +
+        String((_r30Weak.pick && _r30Weak.pick.stock) || '—') + '）⇒ 这三条今天不参与、不出票。');
+    } else {
     // ★★ [WEAK-HUDDLE 2026-10-27 用户口径] 第三十条【弱势切抱团】：
     //   空仓提醒命中 ⇒ 从【灰色题材块】出发，看 20日涨幅主板前三里有没有【同题材】的票；
     //   有 ⇒ 选出来渲染在【最前面】（独立容器、不灰）、标【弱势切抱团】；没有 ⇒ 仍然空仓。
@@ -2267,6 +2308,7 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
         }
       }
     }
+    }  // end else（第四十八条未命中时，第三十 / 三十一 / 三十五条照常）
   }
 
   // ★★ [LEADER-LIMITDOWN 2026-11-02 用户口径] 第三十二条【题材龙一竞价跌停 ⇒ 弱势切抱团】
@@ -2284,7 +2326,11 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
   //   ★★ [RULE-35 2026-11-18 用户口径] 第三十五条命中时，本条**也让路**（用户拍板「三十/三十一/三十二全部让路」）。
   //      事故现场（11-18）：灰色块【大消费】、题材龙一竞价跌停 ⇒ 本条原本要选市场总龙一【东方海洋】；
   //      但同为 30 日涨幅前三的【九阳股份】才与该题材同大类、且名次更高 ⇒ 三十五接管，本条不出票。
-  if (out.leaderLimitDown && out.top30Huddle) {
+  //   ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条命中 ⇒ 第三十二条同样让路（不出票）。
+  if (out.leaderLimitDown && _r30WeakHit) {
+    out.notes.push('ℹ️【第' + TOPIC_LEADER_LIMITDOWN_RULE_NO + '条 · 今日让路】第四十八条【弱势市场补涨票】已命中（' +
+      String((_r30Weak.pick && _r30Weak.pick.stock) || '—') + '）⇒ 第三十二条今天不另出票。');
+  } else if (out.leaderLimitDown && out.top30Huddle) {
     out.notes.push('ℹ️【第' + TOPIC_LEADER_LIMITDOWN_RULE_NO + '条 · 今日让路】本日题材龙一确实竞价跌停' +
       '（' + ((out.leaderLimitDown && out.leaderLimitDown.name) || '—') + '），但【第' +
       TOP30_HUDDLE_RULE_NO + '条 · 30日涨幅抱团】已选出同大类的抱团票 ⇒ 本条今天不另出票' +
@@ -2437,7 +2483,11 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
     out.notes.push('⚠️【第' + RANGE10_BACKUP_RULE_NO + '条 · 十日涨幅候补】本次【判不出候补】：' +
       r10GapWhy + '。数据到货后会自动补算（§10：判不出 ≠ 今天没有候补）。');
   }
-  if (r10Need) {
+  //   ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条命中 ⇒ 第二十九条【十日涨幅候补】让路（不出票）。
+  if (r10Need && _r30WeakHit) {
+    out.notes.push('ℹ️【第' + RANGE10_BACKUP_RULE_NO + '条 · 十日涨幅候补 · 今日让路】第四十八条【弱势市场补涨票】' +
+      '已命中（' + String((_r30Weak.pick && _r30Weak.pick.stock) || '—') + '）⇒ 第二十九条今天不另出候补票。');
+  } else if (r10Need) {
     // 20日涨幅总龙一（不同题材闸门的对照物）：由采集层富化在 ebbCtx.top5[0]（§6 同一份事实）；
     //   取不到 ⇒ 判不出「是否同题材」⇒ ⛔ 不选票（§10 不猜）。
     //   🔴 [R10-GATE 2026-10-24] 从「传空就放行」改成【硬闸门】：用户口径是
@@ -2872,6 +2922,26 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
     (out.newDragonLife.picks || []).forEach(function(p) { if (p && p.name) out.buyNames.add(p.name); });
   }
 
+  // ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条命中时的两个动作（⛔ 必须排在 buyNames 组装完之后）：
+  //   ① 常规题材块里【主板 11~15 名内、但不是选中那只】的可买行 ⇒ 灰化不买（并从 buyNames 剔除）；
+  //      「不是 11~15 范围内的票，正常可以叠加，正常显示」⇒ 不动它们；选中那只在块里的原行也不动（叠加）。
+  //   ② 造出独立块（渲染在灰化容器之外，视图由 out.range30WeakCatchup 读取）+ 选中那只进 buyNames。
+  //   ⚠️ 必须排在 `_applyAbnormalSweep`（第三十四条）之前：全场空仓更严，它会把本槽位清空。
+  let _r30Gray = { count: 0, names: [] };
+  if (_r30WeakHit) {
+    _r30Gray = _applyRange30WeakCatchupGray(out, _r30Weak);
+    const _r30Built = _buildRange30WeakCatchupBlock(_r30Weak, list, fOpts);
+    if (_r30Built && _r30Built.block) {
+      out.range30WeakCatchup = _r30Built.block;
+      // §6：同一份对象挂进买点槽位（装饰器 / 存档 / 分笔预取遍历，⛔ 别在组合式里再铺一遍）
+      out.buy.range30WeakCatchup = out.range30WeakCatchup;
+      (out.range30WeakCatchup.picks || []).forEach(function(p) {
+        if (p && p.name && _isBuyablePick(p)) out.buyNames.add(String(p.name).trim());
+      });
+    }
+    out.notes.push(range30WeakCatchupHitNote(_r30Weak, _r30Gray.names));
+  }
+
   // ★★ [ABNORMAL-10D 2026-11-13 用户口径] 第三十四条【监管异动 · 十日涨幅硬上限】——
   //   ★ 为什么收口放在【这里】（所有买点通道都建完之后、卖点段之前）：
   //     · 常规题材块（out.blocks）/ 退潮替补 / 新龙 / 十日候补 / 弱势抱团 / 补涨题材 的票
@@ -3261,6 +3331,11 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
     //   它已被剔出 buyNames（见上方剔除段），这里只补一句「为什么不是持有」，⛔ 不改分组 / 不删行。
     _applyBigSecondR10SellNote(out);
 
+    // ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径 · 铁律 4] 第四十八条卖点侧同步：
+    //   买点侧把「主板 11~15 名内未被选中」的行灰化不买 ⇒ 卖点侧原来标【持有】的必须改
+    //   【补涨让位 · 走弱卖】+ 同一原因。⚠️ 排在 44/45/46/47 之前：那几条更具体，命中时以它们为准（铁律 5）。
+    _applyRange30WeakCatchupSellSync(out, _r30Weak, _r30Gray);
+
     // ★★ [PREV-LIMITDOWN 2026-12-08 用户口径 · 铁律 4] 第四十四条卖点侧说明同步：
     //   买点侧说「今天不买」，卖点侧就【不能还标【持有】】—— 它已在上方从 buyNames 剔除，
     //   这里只补一句原因（⛔ 不改分组 / ⛔ 不删行 / ⛔ 不覆盖既有卖出动作）。
@@ -3592,6 +3667,8 @@ export function _applyAbnormalSweep(out, opts) {
   out.weakHuddle = null;
   out.catchUp = null;
   out.top30Huddle = null;
+  // ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条【弱势市场补涨票】：全场空仓更严 ⇒ 让位清空。
+  out.range30WeakCatchup = null;
   // ★★ [NEW-DRAGON-LIFE] 空仓 / 数据缺失 ⇒ 续命槽位一起清空（fail-closed）。
   out.newDragonLife = null;
   out.ebbNodeNote = null;
@@ -3605,6 +3682,8 @@ export function _applyAbnormalSweep(out, opts) {
     out.buy.weakHuddle = null;
     out.buy.catchUp = null;
     out.buy.top30Huddle = null;
+    // ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条槽位的第二份引用一起清空。
+    out.buy.range30WeakCatchup = null;
     // ★★ [NEW-DRAGON-LIFE] 续命槽位的第二份引用一起清空。
     out.buy.newDragonLife = null;
   }
@@ -3656,13 +3735,15 @@ export function _applyDeviationNearRule(out, opts) {
   const basis = String(o.basis || '');
 
   const slots = [out.ebbBuy, out.divergeBuy, out.newDragon, out.nextDayCarry, out.range10Backup,
-    out.weakHuddle, out.catchUp, out.top30Huddle, out.newDragonLife];
+    out.weakHuddle, out.catchUp, out.top30Huddle, out.newDragonLife,
+    // ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条独立块（逼近红线同样不给买点）
+    out.range30WeakCatchup];
   (out.blocks || []).forEach(function (b) { slots.push(b); });
   if (out.buy) {
     slots.push(out.buy.heavy, out.buy.light, out.buy.noYizi, out.buy.smallTopic,
       out.buy.bigTopic, out.buy.ebbSecond, out.buy.newDragon, out.buy.nextDayCarry,
       out.buy.range10Backup, out.buy.weakHuddle, out.buy.catchUp, out.buy.top30Huddle,
-      out.buy.newDragonLife);
+      out.buy.newDragonLife, out.buy.range30WeakCatchup);
   }
 
   const hit = [];
@@ -3839,7 +3920,7 @@ export function _applyOffBoardPickFilter(out, boardRowNames) {
   out.blocks = (out.blocks || []).filter(keepNotEmptied);
   // ③ 买点对象里的独立槽位（不是 .blocks 子集的那几个）
   ['ebbSecond', 'newDragon', 'nextDayCarry', 'range10Backup', 'weakHuddle',
-    'catchUp', 'top30Huddle', 'newCycleBuy', 'newDragonLife'].forEach(function(k) {
+    'catchUp', 'top30Huddle', 'newCycleBuy', 'newDragonLife', 'range30WeakCatchup'].forEach(function(k) {
     const c = (out.buy && out.buy[k]) ? out.buy[k] : out[k];
     if (!c) return;
     visit(c);
@@ -3925,6 +4006,8 @@ export function _countBuyablePicks(out) {
   if (out.newDragonLife) countUnique(out.newDragonLife.picks);
   // ★★ [NEW-CYCLE 2026-12-02] 第四十条：不在题材块里的那 1~2 只同样计入
   if (out.newCycleBuy) countUnique(out.newCycleBuy.picks);
+  // ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条【弱势市场补涨票】：独立块那一只同样计入
+  if (out.range30WeakCatchup) countUnique(out.range30WeakCatchup.picks);
   out.pickCount = pickSeen.size;
   // ★★ [ABNORMAL-10D 2026-11-13] 监管异动日「不再选票」⇒ 一律按 0 只计（票仍列在屏幕上）
   if (out.abnormal && out.abnormal.show) out.pickCount = 0;
@@ -3973,6 +4056,8 @@ export function _clearBuySideForDataGate(out) {
   out.top30Huddle = null;
   // ★★ [NEW-CYCLE 2026-12-02 用户口径] 第四十条的 2 只也是「今天要买」⇒ 数据缺失日必须一起清空。
   out.newCycleBuy = null;
+  // ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条的独立块也是「今天要买」⇒ 必须一起清空。
+  out.range30WeakCatchup = null;
   out.newCycle = null;
   // ★★ [AFTER-FIRST100 2026-12-03] 第四十一条的事实也清掉（数据缺失 ⇒ 判不出，⛔ 不拿旧事实顶替）
   out.afterFirst100 = null;
@@ -4004,6 +4089,8 @@ export function _clearBuySideForDataGate(out) {
     out.buy.nextDayCarry = null;
     // ★★ [NEW-CYCLE 2026-12-02] 第四十条槽位的第二份引用一起清空（fail-closed）。
     out.buy.newCycleBuy = null;
+    // ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条槽位的第二份引用一起清空（fail-closed）。
+    out.buy.range30WeakCatchup = null;
     out.buy.range10Backup = null;
     out.buy.weakHuddle = null;
     out.buy.catchUp = null;

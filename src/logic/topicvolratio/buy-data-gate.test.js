@@ -258,8 +258,8 @@ describe('buildTopicVolRatioPlan · dataGateBlocked=true 时买点侧必须清�
     expect(on.cashAlert.show).toBe(false);
   });
 
-  it('六个「灰化容器之外」的买点槽位必须全为 null（漏一个就会漏票）', function() {
-    ['ebbBuy', 'divergeBuy', 'newDragon', 'range10Backup', 'weakHuddle', 'catchUp']
+  it('七个「灰化容器之外」的买点槽位必须全为 null（漏一个就会漏票）', function() {
+    ['ebbBuy', 'divergeBuy', 'newDragon', 'range10Backup', 'weakHuddle', 'catchUp', 'range30WeakCatchup']
       .forEach(function(k) {
         expect(on[k]).toBeNull();
       });

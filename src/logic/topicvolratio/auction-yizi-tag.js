@@ -65,7 +65,9 @@ export const TVRB_BUY_BLOCK_KEYS = [
   'top30Huddle',
   // ★★ [YIZI-KEEP 2026-12-03] 第四十二/四十三条的独立买点块（`out.newCycleBuy`）——
   //   42/43 起竞价一字【照选】⇒ 必须进这份清单，否则独立块的一字票漏标（与 35 条同一类静默漏标）。
-  'newCycleBuy'
+  'newCycleBuy',
+  // ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条的独立买点块（`out.range30WeakCatchup`）
+  'range30WeakCatchup'
 ];
 
 /**

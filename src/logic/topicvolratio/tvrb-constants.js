@@ -1218,6 +1218,24 @@ export const SINGLE_LD_TOPIC_NO_BUY_TONE = EBB_NO_BUY_TONE;
 /** 卖点侧连带行的动作标签（铁律 4：买点侧灰 ⇒ 卖点侧不能标【持有】） */
 export const SINGLE_LD_TOPIC_SELL_TAG = '同题材连带 · 走弱卖';
 
+// ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条【市龙一 30日涨幅竞价口径 < 100% ⇒
+//   从主板 11~15 名里取排名变化 ≥ 8、名次最靠前的那只作为当天补涨票】
+//   口径 / 阈值 / 判定本体全在 `range30-weak-catchup.js`（§6 一份实现，⛔ 不在这里写第二遍）。
+/** 规则编号（与手册第四十八条逐字一致） */
+export const RANGE30_WEAK_CATCHUP_RULE_NO = '四十八';
+/** 买点侧选中票的动作标签（买点档，⛔ 不进 `NO_BUY_ACTION_TAGS`） */
+export const RANGE30_WEAK_CATCHUP_TAG = '弱势市场补涨票';
+/** 买点侧选中票的配色档（沿用第三十一条补涨题材同一档青蓝） */
+export const RANGE30_WEAK_CATCHUP_TONE = CATCH_UP_TONE;
+/** 独立买点块的标题（渲染在灰化容器之外） */
+export const RANGE30_WEAK_CATCHUP_BLOCK_TOPIC = '弱势市场补涨票 · 买点';
+/** 买点侧让位灰化行的动作标签（「不买」档：必须并入 `NO_BUY_ACTION_TAGS`） */
+export const RANGE30_WEAK_CATCHUP_NO_BUY_TAG = '11~15名未选中 · 不买';
+/** 买点侧让位灰化行的配色档：与其它「不买」同一档深墨 */
+export const RANGE30_WEAK_CATCHUP_NO_BUY_TONE = EBB_NO_BUY_TONE;
+/** 卖点侧被让位行的动作标签（铁律 4：买点侧说不买 ⇒ 卖点侧不能还标【持有】） */
+export const RANGE30_WEAK_CATCHUP_SELL_TAG = '补涨让位 · 走弱卖';
+
 // ══════════════════════════════════════════════════════════════════════════════════════
 // ★★ [BUYABLE-COUNT 2026-11-19 用户口径] 「今天不能下单」的行尾标签总表（§6 唯一清单）
 //
@@ -1278,5 +1296,7 @@ export const NO_BUY_ACTION_TAGS = [
     // ★ [SINGLE-LIMITDOWN 2026-12-10 用户口径] 第四十六条：D-1 几乎跌停 + D 竞价 < −3%（且 D-2 不是跌停）⇒ 不买
     SINGLE_LD_NO_BUY_TAG,
     // ★ [SINGLE-LD-TOPIC 2026-12-12 用户口径] 第四十七条：题材龙一因46灰化 ⇒ 同题材其它票连带不买
-    SINGLE_LD_TOPIC_NO_BUY_TAG
+    SINGLE_LD_TOPIC_NO_BUY_TAG,
+    // ★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条：11~15 名内未被选中的行让位灰化 ⇒ 不买
+    RANGE30_WEAK_CATCHUP_NO_BUY_TAG
 ];

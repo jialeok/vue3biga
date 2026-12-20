@@ -170,3 +170,11 @@ export {
 
 // 原文件里的「纯转出」语句（`export { X };`）—— 符号本就不定义在本模块，这里从来源原样转出。
 export { RANGE10_BACKUP_RULE_NO } from './range10-backup.js';
+
+// ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条【弱势市场补涨票】的判定 + 文案（纯函数）
+export {
+  judgeRange30WeakCatchup, range30WeakCatchupBuyNote, range30WeakCatchupGrayNote,
+  range30WeakCatchupSellNote, range30WeakCatchupHitNote,
+  RANGE30_WEAK_LEADER_MAX, RANGE30_CATCHUP_RANK_FROM, RANGE30_CATCHUP_RANK_TO,
+  RANGE30_CATCHUP_MIN_DELTA, RANGE30_WEAK_STATUS,
+} from './range30-weak-catchup.js';
