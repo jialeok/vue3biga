@@ -384,6 +384,7 @@ import { inject, computed } from 'vue';
 // [SUSPEND 2026-10-13] 「停牌」小标的文案 / 悬停说明都从 suspend.js 取（唯一出处）——
 //   三个选股看板（决策 / 题材量比 / 分笔买卖）与本组件共用同一个常量，⛔ 不各写一份中文字面量。
 import { SUSPEND_TAG_TITLE } from '../logic/auction/suspend.js';
+import { resolveRange30Leg } from '../logic/auction/range30-auction-leg.js';
 import AuctionBadge from './AuctionBadge.vue';
 import AuctionDragonBadge from './AuctionDragonBadge.vue';
 import AuctionTopicStatsBar from './AuctionTopicStatsBar.vue';
@@ -602,6 +603,7 @@ function rangePctClass(item) {
 }
 function rangePctTitle(item) {
   const txt = rangePctText(item);
+  const leg30 = resolveRange30Leg(item && item.date, !!sortState.byAuctionLeg);
   // ★★ [AUCTION-LEG-TOGGLE 2026-10-25 用户口径] 「竞价口径」开关打开时，这两列的数值与顺序全部换成
   //   9:26 那一刻的那一份（把今天那一根腿反解回 9:25 竞价）。这个事实【必须写在悬停里】——
   //   否则用户在收盘后看到一个与炒股软件对不上的数，第一反应是「算错了」。
@@ -620,7 +622,7 @@ function rangePctTitle(item) {
     //   仍为空只有三类：① 次新股（上市不满窗口）；② 窗口内成交腿数不足；③ 拿不到代码 / 上游拿不到日线。
     //   §10 一律判不出 ⇒ 不显示，⛔ 绝不补 0、绝不拿别的口径顶替。
     if (sortState.byRangePct30) {
-      if (sortState.byAuctionLeg) {
+      if (leg30 === 'auc') {
         return '30日区间涨幅：正在读取该日【竞价口径（9:26）】的数值（读不到就不显示，绝不拿收盘口径冒充）。';
       }
       return '30日区间涨幅：正在读取云端结果表（期末收盘 / 期初前收盘 − 1，云端定时补数，手机不打日线）。'
@@ -650,8 +652,8 @@ function rangePctTitle(item) {
     const tail30 = (days30 > 0 && days30 < 30)
       ? '（' + days30 + '/30个交易日有成交，停牌期间价格不变）'
       : '（30个交易日）';
-    return '30日区间涨幅 ' + txt + tail30 + '｜口径：' + (sortState.byAuctionLeg
-      ? '【竞价口径（9:26）】今日那根腿用 9:25 竞价价，其余 29 天取收盘价 ⇒ 早上 9:26 那一刻看到的数'
+    return '30日区间涨幅 ' + txt + tail30 + '｜口径：' + (leg30 === 'auc'
+      ? '【竞价口径（9:26）】窗口滚动到今天，今日末端用 9:25 竞价价，其余 29 天取收盘价'
       : '【收盘口径】期末收盘价 / 期初前收盘价 − 1（基准 = 30 个交易日前那一日的收盘，与炒股软件一致）');
   }
   // [R20-TSWITCH 2026-10-19] 口径一句写清（用户要拿它跟炒股软件逐票对账）：

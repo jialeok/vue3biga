@@ -3,7 +3,8 @@ import {
   RANGE30_WINDOW_DAYS,
   RANGE30_MIN_LEGS,
   windowFromTradingDays,
-  range30InWindow
+  range30InWindow,
+  range30AuctionInWindow
 } from './range30-math.js';
 
 // ══════════════════════════════════════════════════════════════════════════════════════
@@ -123,5 +124,30 @@ describe('range30InWindow 一次性比值', () => {
       { ymd: win.end, close: 6 }
     ];
     expect(range30InWindow(bars, win, { minLegs: 1 }).pct).toBeCloseTo(-40, 6);
+  });
+});
+describe('range30AuctionInWindow · 周一真实竞价腿 vs 上周五收盘', () => {
+  const cal = tradingDaysOf('2026-12-21', 31);
+  const win = windowFromTradingDays(cal, '2026-12-21', 30);
+  const prevDate = win.dates[win.dates.length - 2];
+  const bars = [
+    { ymd: win.baseDate, close: 4.37 },
+    { ymd: prevDate, close: 6.20 }
+  ];
+
+  it('窗口滚到周一，末端用 09:25 竞价价：东方海洋真实对照约 29.06%，不是周五的 56.17%', () => {
+    const got = range30AuctionInWindow(bars, win, -9.03, { minLegs: 2 });
+    expect(got.end).toBe('2026-12-21');
+    expect(got.prevDate).toBe('2026-12-18');
+    expect(got.baseClose).toBe(4.37);
+    expect(got.endClose).toBeCloseTo(5.64, 2);
+    expect(got.pct).toBeCloseTo(29.06, 2);
+    expect(got.pct).not.toBeCloseTo(56.17, 2);
+  });
+
+  it('没有竞价涨幅 / 缺基准 / 缺前收 ⇒ null，绝不回退成昨收 30 日', () => {
+    expect(range30AuctionInWindow(bars, win, null, { minLegs: 2 })).toBeNull();
+    expect(range30AuctionInWindow([{ ymd: prevDate, close: 6.2 }], win, 1, { minLegs: 2 })).toBeNull();
+    expect(range30AuctionInWindow([{ ymd: win.baseDate, close: 4.37 }], win, 1, { minLegs: 2 })).toBeNull();
   });
 });

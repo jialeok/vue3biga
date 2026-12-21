@@ -75,7 +75,7 @@ describe('9:25 组B 诊断的跨函数契约（防 ReferenceError 整轮崩）',
 // ============================================================================
 // ============================================================================
 // [VOL-COVERAGE 2026-12-03 用户报障「昨天12月2日没获取到昨日成交量」]
-// 现场：12-02 日志「竞价量 1/222、抢筹幅度 0」，但完整性汇总仍 ✅；
+// 现场：12-02 日志「竞价量 1 / 222、抢筹幅度 0」，但完整性汇总仍 ✅；
 //   9:26 ladder 又以「竞价量比齐全」⇒ 0 请求，整天补不回来。
 // 契约：
 //   ① 覆盖率必须同时统计 竞价量(volume>0) / 昨日成交量(yest_volume>0)；
@@ -97,6 +97,24 @@ describe('[VOL-COVERAGE 2026-12-03] 竞价量/昨日成交量 空列必须 ❌',
   it('③ 覆盖率写进 result', () => {
     expect(RUN_MORNING).toContain('todayVolumePositive: todayCov.volumePositive');
     expect(RUN_MORNING).toContain('todayOpenBidFilled: todayCov.openBidFilled');
+  });
+});
+
+describe('[R30-MORNING 2026-12-21] 当天名单 30 日涨幅必须在 9:25 主流程内补齐', () => {
+  it('顺序：今天 market_metrics 落库 → runRange30Fill → P1 历史/十日任务', () => {
+    const atMetrics = RUN_MORNING.indexOf('const todayWrite = await writeMetricsForDates');
+    const atR30 = RUN_MORNING.indexOf('range30 = await runRange30OpenFill');
+    const atP1 = RUN_MORNING.indexOf('mergeHistoricalAndBuildRange(');
+    expect(atMetrics).toBeGreaterThan(-1);
+    expect(atR30).toBeGreaterThan(atMetrics);
+    expect(atP1).toBeGreaterThan(atR30);
+    expect(RUN_MORNING.slice(atR30, atP1)).toContain('maxStocks: 40');
+  });
+
+  it('ready / written / remaining 全部进运行结果和完整性汇总，禁止部分覆盖假成功', () => {
+    expect(RUN_MORNING).toContain('range30Ready: range30.ready === true');
+    expect(RUN_MORNING).toContain('range30Remaining: range30.remaining');
+    expect(HELPERS).toContain('if (x.range30Ready === false)');
   });
 });
 
@@ -128,4 +146,3 @@ describe('[NARROW-RETRY 2026-11-28] 残响应不许抹掉量比整列', () => {
     expect(RUN_MORNING).toContain('todayRatioTotal: todayCov.total');
   });
 });
-

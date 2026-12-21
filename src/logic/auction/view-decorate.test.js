@@ -52,6 +52,9 @@ vi.mock('./prev-rank-table.js', () => ({
   PREV_RANK_KIND_20: 'r20',
   PREV_RANK_KIND_30: 'r30',
 }));
+vi.mock('./range30-auction-leg.js', () => ({
+  resolveRange30Leg: () => 'auc',
+}));
 vi.mock('./range-rank-delta.js', () => ({
   buildRangeRankDelta: (todayMap, prevRec) => {
     h.deltaCalls.push({ todayMap, prevRec });

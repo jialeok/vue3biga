@@ -303,15 +303,20 @@ export async function upsertRange20Rows(env, rows) {
 //   Actions 继续负责「近 40 日宽池」（30天/20天补位与龙头组那些注入行）。
 // ============================================================================
 
-/** 当日 stock_range30_pct 已有行（只按 stock 去重：有行就跳过，⛔ 不混 leg 覆盖） */
-export async function readRange30StocksForDate(env, date) {
+/** 当日有效 close 行（空 pct / 其它 leg 不得被误判为「已覆盖」） */
+export async function readRange30StocksForDate(env, date, leg) {
+  const wantLeg = leg === 'auc' ? 'auc' : 'close';
   const url = CONFIG.SUPABASE_URL + '/rest/v1/stock_range30_pct?date=eq.' + encodeURIComponent(date) +
-    '&select=stock&order=stock.asc';
+    '&leg=eq.' + wantLeg + '&select=stock,pct&order=stock.asc';
   const data = await sbGetPaged(env, url);
   const set = new Set();
   (data || []).forEach(function (r) {
     const s = String((r && r.stock) || '').trim();
-    if (s) set.add(s);
+    const raw = r && r.pct;
+    const pct = raw === null || raw === undefined || String(raw).trim() === ''
+      ? NaN
+      : Number(String(raw).replace('%', '').replace('+', '').trim());
+    if (s && Number.isFinite(pct)) set.add(s);
   });
   return set;
 }

@@ -57,6 +57,7 @@ import {
   clearRange30
 } from './range30.js';
 import { fetchQtDailyBars } from '../../data/api/qt-kline.js';
+import { readRange30Rows } from '../../data/stock-range30-cache.js';
 import { getStockCode } from '../../data/stock-code-map.js';
 
 
@@ -324,5 +325,36 @@ describe('ensureRange30 代码解析（2026-11-18「数值一列全空」回归�
     getStockCode.mockImplementation(function(n) { return n === '新华传媒' ? '600825' : ''; });
     await ensureRange30(ASOF, ['新华传媒'], {});
     expect(getRange30Pct(ASOF).get('新华传媒').pct).toBeCloseTo(178.91, 1);
+  });
+
+  it('refreshCloud 重读云端后补上先前缺票，但不重复请求已失败的腾讯 K 线', async () => {
+    const rows = [{ stock: 'A票', code: '600001' }, { stock: 'B票', code: '600002' }];
+    readRange30Rows.mockResolvedValue(new Map([['A票', { pct: 10, days: 30 }]]));
+    fetchQtDailyBars.mockResolvedValue(new Map());
+    await ensureRange30(ASOF, rows, {});
+    expect(getRange30Pct(ASOF).has('B票')).toBe(false);
+    expect(fetchQtDailyBars).toHaveBeenCalledTimes(1);
+
+    readRange30Rows.mockResolvedValue(new Map([
+      ['A票', { pct: 10, days: 30 }],
+      ['B票', { pct: 20, days: 30 }]
+    ]));
+    await ensureRange30(ASOF, rows, { refreshCloud: true });
+    expect(readRange30Rows).toHaveBeenLastCalledWith(ASOF, { force: true });
+    expect(getRange30Pct(ASOF).get('B票').pct).toBe(20);
+    expect(fetchQtDailyBars).toHaveBeenCalledTimes(1);
+  });
+
+  it('云端刷新读失败时保留 last-known-good，不把已显示数值清空', async () => {
+    const rows = [{ stock: '亚玛顿', code: '002623' }];
+    readRange30Rows.mockResolvedValue(null);
+    await ensureRange30(ASOF, rows, {});
+    const before = getRange30Pct(ASOF).get('亚玛顿').pct;
+    expect(before).toBeCloseTo(178.91, 1);
+    expect(fetchQtDailyBars).toHaveBeenCalledTimes(1);
+
+    await ensureRange30(ASOF, rows, { refreshCloud: true });
+    expect(getRange30Pct(ASOF).get('亚玛顿').pct).toBe(before);
+    expect(fetchQtDailyBars).toHaveBeenCalledTimes(1);
   });
 });

@@ -797,8 +797,8 @@ describe('第四十八条 · 接线锁（静态断言）', () => {
     expect(SETTLE).toContain("missing.push('30日涨幅竞价名次表（第48条）');");
   });
 
-  it('规则版本已 bump 到 98（历史日重算 + 升 sw）', function() {
-    expect(SNAPSHOT).toContain('export const TVRB_RULES_VERSION = 98;');
+  it('规则版本已 bump 到 99（真实 30 日竞价腿 + 历史日重算 + 升 sw）', function() {
+    expect(SNAPSHOT).toContain('export const TVRB_RULES_VERSION = 99;');
   });
 
   it('手册有第四十八条全文；门面导出判定与文案；视图 / 样式各自独立', function() {

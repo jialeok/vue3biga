@@ -52,7 +52,7 @@ import { runLadderRecheck, fillAucFromNumcat } from './logic/ladder-recheck.js';
 import { runRange20Prefill } from './logic/range20-prefill.js';
 // ★★ [R30-CLOUD 2026-11-20] Actions 的 30 日涨幅 cron 实测漂移/丢趟 ⇒ 当天名单那一块
 //   必须由本 Worker 在可靠时点补齐（9:26 填空 / 16:03 覆盖），否则「今天新冒出来的票」全空。
-import { runRange30Fill } from './logic/range30-fill.js';
+import { runRange30Fill, runRange30OpenFill } from './logic/range30-fill.js';
 // ★★ [R30-METRICS-HEAL 2026-11-23] 补位票「历史日整行都不存在」的云端补建（point=r30backfill）
 import { runInjectedMetricsBackfill } from './logic/inject-metrics-heal.js';
 // [DAILY-LEGS-CLOUD 2026-11-06] 逐日腿云端补齐，彻底替代本机 08:00 定时任务。
@@ -708,8 +708,8 @@ async function dispatch(point, env, logs, opts) {
     //   ⚠️ 与 09:26 完全幂等：同一 (date,stock,leg) 算出同一个值，重复写没有副作用（§32）。
     let r30_27 = { ok: false, written: 0, skipped: '未执行', logs: ['[r30-0927] 未执行'] };
     try {
-      r30_27 = await runRange30Fill(env, {
-        date: date, logs: [], endAtDate: false, overwrite: false
+      r30_27 = await runRange30OpenFill(env, {
+        date: date, logs: [], maxStocks: 200
       });
       r30_27.logs = ['[r30-0927] 9:27 兜底：按「当天名单 ∪ 行情」逐只核对覆盖，缺谁补谁']
         .concat(r30_27.logs || []);
@@ -742,7 +742,9 @@ async function dispatch(point, env, logs, opts) {
       //   0 且 range30.skip 含「已全覆盖」= 正常日，09:26 已补好（幂等跳过，0 次上游请求）。
       //   ⛔ 别只看 ok：ok=false 时看 range30.logs 是「同花顺批量失败」还是「交易日序列不足」。
       range30: r30_27,
+      range30Ready: r30_27.ready === true,
       range30Written: r30_27.written === undefined ? null : r30_27.written,
+      range30Remaining: r30_27.remaining === undefined ? null : r30_27.remaining,
       range30Skipped: r30_27.skipped || '',
       // ★★ [AUC-RATIO-0927 2026-11-12] 9:27 竞价量比兜底的结构化验收字段。
       //   验收口径：aucRatioWritten>0 表示这一趟真的补回了量比；
@@ -796,6 +798,20 @@ async function dispatch(point, env, logs, opts) {
     //   883410 仍不可用 ⇒ 一行都不写，保持当天名单为空（第一页源条数显示 `--`）。
     //   修的是 `{ date }` → `{ today }`：手动 /fetch?point=ladder26&date= 的日期覆盖以前被无视。
     const r26 = await runLadderRecheck(env, { today: d26, logs: logs26 });
+    // ★★ [R30-P0-FIRST 2026-12-21] 30 日必须排在逐日腿/20日等长任务之前。
+    //   09:26 的硬指标是「当天名单 ∪ 行情」全覆盖；旧顺序会让前面的重任务把 30 日拖到 09:27 之后。
+    let r30 = { ok: false, ready: false, written: 0, logs: ['[r30-fill] 未执行'] };
+    try {
+      r30 = await runRange30OpenFill(env, {
+        date: d26,
+        logs: [],
+        maxStocks: 200
+      });
+      (r30.logs || []).forEach(l => logs26.push(l));
+    } catch (e) {
+      r30 = { ok: false, ready: false, written: 0, logs: ['[r30-fill] 异常: ' + ((e && e.message) || e)] };
+      logs26.push(r30.logs[0]);
+    }
     // [DAILY-LEGS-CLOUD] 先补【今天之前】漏掉的逐日腿，再算 20 日涨幅：
     //   顺序不能反 —— 昨天那根腿缺了，下面的快路径会用更早的 19 根凑数，窗口整体错位一天。
     let legs26 = { ok: false, written: 0, logs: ['[daily-legs] 未执行'] };
@@ -814,24 +830,7 @@ async function dispatch(point, env, logs, opts) {
       r20 = { ok: false, written: 0, logs: ['[r20-prefill] 异常: ' + ((e && e.message) || e)] };
       logs26.push(r20.logs[0]);
     }
-    // ★★ [R30-CLOUD 2026-11-20] 当天名单的 30 日涨幅补缺（开盘前 = 截至昨收口径）。
-    //   GitHub Actions 的 09:28 那趟实测漂移到凌晨、且经常整趟丢失 ⇒ 「今天首次出现的票」
-    //   因为候选池退化成近 40 日历史名单而整天空白（11-20 实测缺 5 只）。
-    //   这里只补「当天名单 ∪ 当天行情」这一小块（33 只 ≈ 4 次批量请求），
-    //   Actions 继续负责近 40 日宽池（30天/20天补位、龙头组那些注入行）。
-    //   ⛔ 只填空不覆盖（o.overwrite=false）；16:03 那趟才用真实收盘价覆盖。
-    let r30 = { ok: false, written: 0, logs: ['[r30-fill] 未执行'] };
-    try {
-      r30 = await runRange30Fill(env, {
-        date: d26,
-        logs: logs26,
-        endAtDate: false,
-        overwrite: false
-      });
-    } catch (e) {
-      r30 = { ok: false, written: 0, logs: ['[r30-fill] 异常: ' + ((e && e.message) || e)] };
-      logs26.push(r30.logs[0]);
-    }
+
     // ★★ [PRESENCE-0926 2026-11-16 用户报障「每到收盘又变了」] 在列次数必须赶在 09:27 定稿之前。
     //
     //   病根：第二十九条（排名第二的题材量比太小 ⇒ 整块作废）要读 `auction_presence`
@@ -865,7 +864,9 @@ async function dispatch(point, env, logs, opts) {
       range20Written: r20.written || 0,
       // ★★ [R30-CLOUD 2026-11-20] 30 日涨幅当天名单补位留痕
       range30: r30,
+      range30Ready: r30.ready === true,
       range30Written: r30.written || 0,
+      range30Remaining: r30.remaining === undefined ? null : r30.remaining,
       // ★ [PRESENCE-0926] 第二十九条的必需输入（10/20 日窗口在列次数）本次重算留痕
       presence: pres26,
       presenceRows: pres26.rows || 0,

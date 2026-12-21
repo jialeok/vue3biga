@@ -21,9 +21,9 @@
 //
 // ── 两种口径（用户：「有竞价口径和收盘口径，要注意下」）────────────────────────────
 //   · 收盘口径：上面那个比值本身。落库（stock_range30_pct，leg='close'）。
-//   · 竞价口径：把「今天那一根腿」从收盘涨幅换回 9:25 竞价涨幅。
-//     实现不另写：`range-window.js#recoverAuctionLeg`（十日 / 二十日用的同一把尺子，§6），
-//     见 `range30-auction-leg.js`。⛔ 竞价口径不落库（它随当天竞价实时变）。
+//   · 竞价口径：云端用 range30-math#range30AuctionInWindow 计算并落 leg='auc'，
+//     窗口包含今天，末端为 09:25 竞价价；前端经 range30-auction-leg.js 读取。
+//     历史日 / 收盘后没有 auc 行时才走旧反解兼容。
 //
 // ── 红线 ────────────────────────────────────────────────────────────────────────────
 //   §10 算不出 ⇒ **null**（⛔ 绝不补 0）：次新股（上市日在窗口内）、窗口内成交腿数不足、
@@ -209,7 +209,9 @@ function _publish(date, map) {
  * @param {string} date 窗口末日
  * @param {Array<{stock:string, code?:string}>|string[]} rows 需要出值的票（看板行 / 补位候选池）
  *        ★ 行里带 `code` 就优先用它（事件真值）；缺才回退 `getStockCode`（见 `_targetsOf` 注释）。
- * @param {{force?:boolean}} [opts] force = 用户点开开关的手动重试 ⇒ 清空「已试过」登记
+ * @param {{force?:boolean, refreshCloud?:boolean}} [opts]
+ *        force = 用户手动重试：清空「已试过」登记并重读云端；
+ *        refreshCloud = 早盘自动自愈：只绕过快照缓存重读云端，⛔ 不重复拉已失败的 K 线。
  * @returns {Promise<void>} 永不 reject
  */
 export function ensureRange30(date, rows, opts) {
@@ -224,7 +226,8 @@ export function ensureRange30(date, rows, opts) {
   const s = _state.value;
   if (o.force) _tried.delete(d);
   // 同一天、已加载、且本次要的票都在结果里 ⇒ 无需重算（名单 9:25 逐步到达时不重复打请求）
-  if (!o.force && s.date === d && s.loaded && _coversAll(s.map, targets, _tried.get(d))) return Promise.resolve();
+  const covered = s.date === d && s.loaded && _coversAll(s.map, targets, _tried.get(d));
+  if (!o.force && !o.refreshCloud && covered) return Promise.resolve();
   if (_inflight && _inflight.date === d) return _inflight.promise;
   if (targets.length === 0) return Promise.resolve();
 
@@ -232,11 +235,13 @@ export function ensureRange30(date, rows, opts) {
     // ① 结果表
     let cached = null;
     try {
-      cached = await readRange30Rows(d);
+      cached = await readRange30Rows(d, { force: !!(o.force || o.refreshCloud) });
     } catch (e) {
       cached = null;                       // §10：加速层失败 ⇒ 纯内存路径，⛔ 不当空数据
     }
-    const map = new Map();
+    // 同日刷新从 last-known-good 出发：云端一次读失败/短暂缺行，不能把用户已经看到的数值清空。
+    const previous = s.date === d && s.map ? s.map : null;
+    const map = previous ? new Map(previous) : new Map();
     if (cached) cached.forEach(function (v, k) { map.set(k, v); });
 
     // ★★ [RANGE30-CLOUD 2026-11-18] 结果表一读到就【先发布一次】，再去拉 K 线补缺。
@@ -298,9 +303,11 @@ export function ensureRange30(date, rows, opts) {
     if (_latestDate !== d) return;
     _publish(d, map);
   })().catch(function (e) {
-    // 任何意外都不能把「判不出」变成「没有数据」：仍发布（可能是空 Map）并留痕
+    // 异常时保留同日期 last-known-good；只有首次且无任何旧值时才发布空 Map。
     _dbgLog('[RANGE30] ' + d + ' 计算异常：' + ((e && e.message) || e));
-    if (_latestDate === d) _publish(d, new Map());
+    const current = _state.value;
+    const good = current.date === d && current.map ? new Map(current.map) : new Map();
+    if (_latestDate === d) _publish(d, good);
   }).finally(function () {
     if (_inflight && _inflight.promise === promise) _inflight = null;
   });

@@ -5,7 +5,7 @@
 // 修法：Worker 在 09:26 用「当天名单」补位、16:03 用当天收盘价覆盖。
 //   本组测试锁住三件事：① 只填空不覆盖；② 窗口口径（30 日 + 基准日）；③ 算不出不写 0。
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { runRange30Fill } from './range30-fill.js';
+import { runRange30Fill, runRange30OpenFill } from './range30-fill.js';
 
 const h = vi.hoisted(() => ({
   wl: [], metrics: [], have: [], cal: [], bars: new Map(), upserted: [], failBars: false
@@ -77,6 +77,9 @@ describe('runRange30Fill — 当天名单补位（新面孔不再整天空白）
     expect(r.targets).toBe(8);
     expect(r.need).toBe(7);
     expect(r.written).toBe(7);
+    expect(r.ready).toBe(true);
+    expect(r.remaining).toBe(0);
+    expect(r.covered).toBe(8);
     expect(h.upserted).toHaveLength(1);
     expect(h.upserted[0].map(x => x.stock).sort()).toEqual(newFaces.slice().sort());
     expect(h.upserted[0].every(x => x.leg === 'close' && x.date === '2026-12-21' && x.days === 30)).toBe(true);
@@ -115,9 +118,52 @@ describe('runRange30Fill — 当天名单补位（新面孔不再整天空白）
     h.bars.set('001234', [{ ymd: h.cal[0], close: 10 }]);   // 只有 1 根 bar
     const r = await runRange30Fill({}, { date: '2026-11-20', endAtDate: false });
     expect(r.ok).toBe(true);
+    expect(r.ready).toBe(false);
+    expect(r.remaining).toBe(2);
     expect(r.written).toBe(0);
     expect(h.upserted).toHaveLength(0);
     expect(r.skipped).toMatch(/一只都不写/);
+  });
+
+  it('单趟只补到部分目标 ⇒ ok 可为 true，但 ready=false 且 remaining 如实留痕', async () => {
+    h.wl = [{ name: '甲票', code: '600001' }, { name: '乙票', code: '600002' }];
+    h.metrics = h.wl.slice();
+    h.bars.set('600001', barsFor('600001', 100, 115));
+    h.bars.set('600002', barsFor('600002', 100, 120));
+    const r = await runRange30Fill({}, {
+      date: '2026-12-21', endAtDate: false, overwrite: false, maxStocks: 1
+    });
+    expect(r.ok).toBe(true);
+    expect(r.written).toBe(1);
+    expect(r.ready).toBe(false);
+    expect(r.remaining).toBe(1);
+  });
+
+  it('★ auc 腿：周一窗口包含当天，末端用 09:25 竞价涨幅，结果约 29.06% 而非周五 56.17%', async () => {
+    h.wl = [{ name: '东方海洋', code: '002086' }];
+    h.metrics = [{ name: '东方海洋', code: '002086', auc_pct_chg: '-9.03%' }];
+    const bars = barsFor('002086', 5, 5.5);
+    bars[2].close = 4.37;                 // 周一滚动窗口的期初前收盘
+    bars[bars.length - 1].close = 6.20;  // 上周五收盘
+    h.bars.set('002086', bars);
+    const r = await runRange30Fill({}, {
+      date: '2026-12-21', leg: 'auc', endAtDate: true, overwrite: false
+    });
+    expect(r.ready).toBe(true);
+    expect(h.upserted).toHaveLength(1);
+    expect(h.upserted[0][0].leg).toBe('auc');
+    expect(Number(h.upserted[0][0].pct)).toBeCloseTo(29.06, 2);
+  });
+
+  it('★ open 一次流程分别写 close + auc；两腿都覆盖才 ready', async () => {
+    h.wl = [{ name: '东方海洋', code: '002086' }];
+    h.metrics = [{ name: '东方海洋', code: '002086', auc_pct_chg: '-9.03%' }];
+    h.bars.set('002086', barsFor('002086', 4.37, 6.20));
+    const r = await runRange30OpenFill({}, { date: '2026-12-21', maxStocks: 40 });
+    expect(r.ready).toBe(true);
+    expect(r.close.ready).toBe(true);
+    expect(r.auction.ready).toBe(true);
+    expect(h.upserted.map(x => x[0].leg)).toEqual(['close', 'auc']);
   });
 
   it('★ 名单/行情读不到 ⇒ 整轮停止（§10 读失败 ≠ 空名单）', async () => {

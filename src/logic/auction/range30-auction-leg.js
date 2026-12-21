@@ -3,14 +3,10 @@
 // ══════════════════════════════════════════════════════════════════════════════════════
 // 用户口径（2026-11-18）：「30日涨幅和20日涨幅功能差不多，有竞价口径和收盘口径，要注意下。」
 // ══════════════════════════════════════════════════════════════════════════════════════
-// 两种口径的差别【只有今天那一根腿】：
-//   · 收盘口径 = 期末收盘 / 期初前收盘 − 1（range30.js，落库 leg='close'）；
-//   · 竞价口径 = 把今天那根【收盘腿】换回 9:25【竞价腿】，其余 29 根不动。
-//
-// 反解实现【不另写】：`auction-leg-pct.js#buildAuctionLegPctMap`（十日 / 二十日同一个函数，
-//   内部走 `range-window.js#recoverAuctionLeg`）⇒ §6 一把尺子，⛔ 这里不许出现第二套换算。
-//   ⇒ 早上还没收盘覆盖时反解前提不成立 ⇒ 原样返回 ⇒ 两套口径数值自然相同
-//     （这正是十日/二十日 toggle 的既有行为，30 日与之逐字一致）。
+// · close = 期末收盘 / 期初前收盘 − 1；
+// · auc = 云端把窗口滚动到当天，末端使用 09:25 竞价价（range30-math#range30AuctionInWindow）。
+//   当天 09:25~15:05 只认这份真实 auc 行；⛔ 不能拿「截至昨收」的 close 行反解冒充。
+//   历史日 / 收盘后没有 auc 行时，才用 buildAuctionLegPctMap 走旧反解兼容。
 //
 // 红线：
 //   §10 结果表不可用 / 指标行读不到 ⇒ 返回 **null**（判不出），⛔ 绝不拿收盘口径顶替
@@ -18,15 +14,16 @@
 //   §11 开关关着时不调用（由调用方 ensureAuctionLegRanges 统一门控，本模块不发任何主动请求）。
 //   §32 按日期会话缓存 + 单飞，同一天最多一次（底层两个读取器自己也带缓存）。
 
-import { readRange30Rows } from '../../data/stock-range30-cache.js';
+import { readRange30Rows, readRange30AuctionRows } from '../../data/stock-range30-cache.js';
 import { readMarketMetricsForDate } from '../../data/market-metrics.js';
 import { buildAuctionLegPctMap } from './auction-leg-pct.js';
 import { getRange30Pct } from './range30.js';
 
-/** date -> Map<名, {pct,days}> | null（null = 判不出，与既有实现同口径） */
+/** date -> {map:Map<名,{pct,days}>, expiresAt:number}（null 不缓存，等待云端补数后重试） */
 const _cache = new Map();
 /** 单飞：date -> Promise<Map|null> */
 const _inflight = new Map();
+const AUCTION_CACHE_TTL_MS = 15000;
 
 /** Map 的条数（非 Map / null ⇒ 0，§10 不抛错） */
 function _sizeOfPct(m) {
@@ -64,7 +61,36 @@ export function pickCloseRange30Source(rows, published) {
   return null;
 }
 
-async function _fetch(date) {
+/** 真实 auc 行覆盖旧反解值；历史日没有 auc 行时保持旧反解结果。 */
+export function requiresRealRange30AuctionRows(date, nowMs) {
+  const ms = nowMs === undefined || nowMs === null ? Date.now() : nowMs;
+  const bj = new Date(ms + 8 * 3600 * 1000);
+  const today = bj.toISOString().slice(0, 10);
+  const hhmm = bj.toISOString().slice(11, 16);
+  return String(date || '') === today && hhmm >= '09:25' && hhmm < '15:05';
+}
+
+/** 30 日唯一口径出口：当天 09:25~15:05 默认 auc；其它时候由手动 toggle 决定，⛔ 不复用 20 日的 15:00。 */
+export function resolveRange30Leg(date, byAuctionLeg, nowMs) {
+  if (byAuctionLeg) return 'auc';
+  return requiresRealRange30AuctionRows(date, nowMs) ? 'auc' : 'close';
+}
+
+export function mergeRealAuctionRange30(recovered, actualRows) {
+  const out = recovered ? new Map(recovered) : new Map();
+  if (actualRows && typeof actualRows.forEach === 'function') {
+    actualRows.forEach(function(v, name) {
+      if (!v || v.pct === null || v.pct === undefined || v.pct === '') return;
+      const pct = Number(v.pct);
+      const stock = String(name || '').trim();
+      if (!stock || !isFinite(pct)) return;
+      out.set(stock, { pct: pct, days: Number(v.days) || 0 });
+    });
+  }
+  return out.size > 0 ? out : null;
+}
+
+async function _fetch(date, opts) {
   // ★★ [RULE-35-SRC 2026-11-19 用户报障「还是一样啊…刷新好几次了」] 数据源优先级修正 + 加固。
   //
   //   🔴 上一版写的是 `getRange30Pct(date) || await readRange30Rows(date)` —— **顺序反了**：
@@ -83,33 +109,56 @@ async function _fetch(date) {
   //     就有一个（可能为空的）发布值挡在前面。用户反复刷新也不会变好 —— 因为它不是时序问题。
   //
   //   ⇒ 选源判据抽成纯函数 `pickCloseRange30Source`（§15 可单测），这里只负责取数 + 反解。
-  const rows = await readRange30Rows(date);
+  const force = !!(opts && opts.force);
+  const [rows, auctionRows] = await Promise.all([
+    readRange30Rows(date, { force: force }),
+    readRange30AuctionRows(date, { force: force })
+  ]);
+  // 当天竞价时段，close 行是「截至昨收」且窗口尚未滚到今天 ⇒ 禁止旧反解冒充真实竞价。
+  if (requiresRealRange30AuctionRows(date)) return mergeRealAuctionRange30(null, auctionRows);
   const published = getRange30Pct(date);
   const closeMap = pickCloseRange30Source(rows, published);
-  if (!closeMap) return null;
-  const metricRows = await readMarketMetricsForDate(date, 'auction');
-  return buildAuctionLegPctMap(closeMap, metricRows);
+  if (!closeMap && (!auctionRows || auctionRows.size === 0)) return null;
+  let recovered = new Map();
+  if (closeMap) {
+    try {
+      const metricRows = await readMarketMetricsForDate(date, 'auction');
+      recovered = buildAuctionLegPctMap(closeMap, metricRows);
+    } catch (e) {
+      // 旧反解失败不能连累已经读到的真实 auc；只有完全没有真实行时才判 null。
+      if (!auctionRows || auctionRows.size === 0) return null;
+    }
+  }
+  return mergeRealAuctionRange30(recovered, auctionRows);
 }
 
 /**
  * 读取某日【9:26 竞价口径】的 30 日涨幅（全市场）。
  *
  * @param {string} date YYYY-MM-DD（展示日）
- * @returns {Promise<Map<string,{pct:number,days:number}>|null>} null = 判不出（调用方据此不显示数值）
+ * @param {{force?:boolean, refresh?:boolean}} [opts]
+ *        force = 绕过本层与结果表缓存；refresh = 只绕过本层，复用刚读新的结果表缓存。
+ * @returns {Promise<Map<string,{pct:number,days:number}>|null>} null = 判不出（调用方据此显示 —）
  */
-export function readAuctionLegRange30Pct(date) {
+export function readAuctionLegRange30Pct(date, opts) {
   const d = String(date || '').trim();
   if (!d) return Promise.resolve(null);
+  const force = !!(opts && opts.force);
+  const refresh = force || !!(opts && opts.refresh);
   const hit = _cache.get(d);
-  if (hit !== undefined) return Promise.resolve(hit);
+  if (!refresh && hit) {
+    if (Date.now() < hit.expiresAt) return Promise.resolve(hit.map);
+    _cache.delete(d);
+  }
   const fly = _inflight.get(d);
   if (fly) return fly;
-  const p = _fetch(d).then(function (map) {
-    // ⚠️ null 也缓存：它表示「加速层不可用」这个稳定条件（与 range20-auction-leg 逐字同款）。
-    //    抛错不缓存（§10：一次失败不能被记成「这天判不出」的永久结论）。
-    _cache.set(d, map);
+  const p = _fetch(d, opts).then(function (map) {
+    // null 可能只是「云端尚未补到」，绝不能在整个会话里缓存成永久结论。
+    if (map) _cache.set(d, { map: map, expiresAt: Date.now() + AUCTION_CACHE_TTL_MS });
+    else _cache.delete(d);
     return map;
   }).catch(function () {
+    _cache.delete(d);
     return null;
   }).finally(function () {
     if (_inflight.get(d) === p) _inflight.delete(d);

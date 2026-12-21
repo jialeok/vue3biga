@@ -29,9 +29,8 @@
 //   · 30 日涨幅 = 期末收盘 / 期初前收盘 − 1（一次性比值，与逐日连乘数学等价）；
 //   · 停牌等价：取「≤ 目标日的最后一根 bar」；次新 / 腿数 < 10 一律判不出（§10 不补 0）。
 //
-// 两个时点两种窗口（与 Actions 的 09:28 / 16:45 完全同口径）：
-//   · 开盘前（9:26 / 9:27）：end = **昨天**收盘 ⇒ 写「截至昨收」，前端反解竞价口径即可用；
-//   · 收盘后（16:03）：end = **今天**收盘 ⇒ 覆盖成当天真实收盘口径。
+// 开盘前 runRange30OpenFill 同时写两腿：close=截至昨收；auc=窗口包含今天、末端为 09:25 竞价价。
+// 收盘后（16:03）只覆盖 close 为当天真实收盘；auc 保留早盘定稿，供复盘对照。
 //
 // §10 读取失败立即停、不写；§11 只 upsert 本轮真算出来的行，算不出绝不写空。
 // ============================================================================
@@ -39,6 +38,7 @@ import { beijingNow, beijingToday } from '../../_shared-source/date-utils.js';
 import {
   windowFromTradingDays,
   range30InWindow,
+  range30AuctionInWindow,
   RANGE30_WINDOW_DAYS,
 } from '../../../src/logic/auction/range30-math.js';
 import {
@@ -83,20 +83,25 @@ function r30IsAfterClose(nowBj) {
  * 云端补「当天名单」的 30 日涨幅。
  *
  * @param {object} env
- * @param {{date?:string, overwrite?:boolean, endAtDate?:boolean, logs?:string[], maxStocks?:number}} opts
+ * @param {{date?:string, overwrite?:boolean, endAtDate?:boolean, logs?:string[], maxStocks?:number,
+ *   leg?:'close'|'auc'}} opts
  *   - date      目标日（默认北京今天）
  *   - overwrite true = 重算并覆盖当天已有行（16:03 收盘口径必须开；09:26 必须关）
  *   - endAtDate true = 窗口末日取 date 当天（收盘后）；false = 取 date 之前最后一个交易日（开盘前）
- * @returns {Promise<{ok:boolean,date:string,leg:string,targets:number,covered:number,need:number,
- *   computed:number,written:number,noBars:number,failed:number,skipped:string,error:string,logs:string[]}>}
+ *   - leg       auc = 使用当天 09:25 竞价腿，窗口包含 date；close = 原收盘口径
+ * @returns {Promise<{ok:boolean,ready:boolean,date:string,leg:string,targets:number,covered:number,need:number,
+ *   remaining:number,computed:number,written:number,noBars:number,failed:number,skipped:string,error:string,logs:string[]}>}
+ *   ok = 本轮执行没有硬错误；ready = 当天目标已全覆盖。部分补写时 ok:true、ready:false，⛔ 不许假报完整。
  */
 export async function runRange30Fill(env, opts) {
   const o = opts || {};
   const logs = o.logs || [];
   const date = o.date || beijingToday();
-  const endAtDate = o.endAtDate === undefined ? r30IsAfterClose(beijingNow()) : !!o.endAtDate;
+  const leg = o.leg === 'auc' ? 'auc' : 'close';
+  const isAuction = leg === 'auc';
+  const endAtDate = isAuction || (o.endAtDate === undefined ? r30IsAfterClose(beijingNow()) : !!o.endAtDate);
   const out = {
-    ok: false, date: date, leg: 'close', targets: 0, covered: 0, need: 0,
+    ok: false, ready: false, date: date, leg: leg, targets: 0, covered: 0, need: 0, remaining: null,
     computed: 0, written: 0, noBars: 0, failed: 0, skipped: '', error: '', logs: logs
   };
 
@@ -111,10 +116,16 @@ export async function runRange30Fill(env, opts) {
     return out;
   }
   const codeByStock = new Map();
+  const aucPctByStock = new Map();
   metrics.forEach(function (r) {
     if (!r || !r.name) return;
     const c = String(r.code || '').replace(/\D/g, '');
     if (c.length === 6) codeByStock.set(r.name, c);
+    const raw = r.auc_pct_chg;
+    const pct = raw === null || raw === undefined || String(raw).trim() === ''
+      ? NaN
+      : Number(String(raw).replace('%', '').replace('+', '').trim());
+    if (Number.isFinite(pct)) aucPctByStock.set(r.name, pct);
   });
   const targets = Array.from(new Set(
     wl.map(r => r.name).concat(metrics.map(r => r.name)).filter(Boolean)
@@ -129,7 +140,7 @@ export async function runRange30Fill(env, opts) {
   // ② 已有行（09:26 一律不覆盖；16:03 才允许重算覆盖）
   let have = new Set();
   try {
-    have = await readRange30StocksForDate(env, date);
+    have = await readRange30StocksForDate(env, date, leg);
   } catch (e) {
     out.error = '读取 stock_range30_pct 失败: ' + ((e && e.message) || e);
     logs.push('[r30-fill] ❌ ' + out.error);
@@ -138,8 +149,10 @@ export async function runRange30Fill(env, opts) {
   targets.forEach(function (s) { if (have.has(s)) out.covered++; });
   const need = o.overwrite ? targets.slice() : targets.filter(function (s) { return !have.has(s); });
   out.need = need.length;
+  out.remaining = need.length;
   if (need.length === 0) {
     out.ok = true;
+    out.ready = true;
     out.skipped = '当天 ' + targets.length + ' 只云端已全覆盖 ⇒ 0 写入';
     logs.push('[r30-fill] ✅ ' + out.skipped);
     return out;
@@ -206,14 +219,16 @@ export async function runRange30Fill(env, opts) {
     if (!/^\d{6}$/.test(c)) { out.failed++; return; }
     const b = bars.get(c);
     if (!b || b.length === 0) { noBars++; return; }
-    const got = range30InWindow(b, win, {});
+    const got = isAuction
+      ? range30AuctionInWindow(b, win, aucPctByStock.get(s), {})
+      : range30InWindow(b, win, {});
     if (!got) { undecidable++; return; }
     rows.push({
       date: date,
       stock: s,
       pct: got.pct.toFixed(2),
       days: got.days,
-      leg: 'close',
+      leg: leg,
       updated_at: nowIso
     });
   });
@@ -243,5 +258,37 @@ export async function runRange30Fill(env, opts) {
     ' 取价 ' + bars.size + '/' + codes.length + ' 只' +
     (noBars ? ' 无日线 ' + noBars : '') + (undecidable ? ' 判不出 ' + undecidable : '') +
     '；' + (o.overwrite ? '覆盖模式' : '只填空') + '）');
+  out.covered = o.overwrite ? rows.length : out.covered + rows.length;
+  out.remaining = Math.max(0, out.targets - out.covered);
+  out.ready = out.remaining === 0;
+  if (!out.ready) logs.push('[r30-fill] ⚠️ 当天仍有 ' + out.remaining + ' 只未覆盖 ⇒ ready=false（下一趟继续只补缺）');
   return out;
+}
+/** 开盘前一次补齐 close（截至昨收）与 auc（今天 09:25 竞价腿）；两腿分别核对，缺一腿都不算 ready。 */
+export async function runRange30OpenFill(env, opts) {
+  const o = opts || {};
+  const common = {
+    date: o.date,
+    maxStocks: o.maxStocks,
+    overwrite: false,
+    logs: []
+  };
+  const close = await runRange30Fill(env, Object.assign({}, common, { leg: 'close', endAtDate: false }));
+  const auction = await runRange30Fill(env, Object.assign({}, common, { leg: 'auc', endAtDate: true }));
+  const knownRemaining = typeof close.remaining === 'number' && typeof auction.remaining === 'number';
+  const logs = (close.logs || []).map(l => '[r30-open][close] ' + l)
+    .concat((auction.logs || []).map(l => '[r30-open][auc] ' + l));
+  if (o.logs) logs.forEach(l => o.logs.push(l));
+  return Object.assign({}, close, {
+    ok: close.ok === true && auction.ok === true,
+    ready: close.ready === true && auction.ready === true,
+    written: (close.written || 0) + (auction.written || 0),
+    remaining: knownRemaining ? close.remaining + auction.remaining : null,
+    logs: logs,
+    close: close,
+    auction: auction,
+    auctionReady: auction.ready === true,
+    auctionWritten: auction.written || 0,
+    auctionRemaining: auction.remaining
+  });
 }

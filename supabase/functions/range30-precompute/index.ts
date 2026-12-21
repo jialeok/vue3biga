@@ -74,7 +74,7 @@
 //   §32 幂等：任何时候重跑都不会产生重复行或错值。
 // ============================================================================
 
-const VERSION = 'r30-edge-2026-12-19';
+const VERSION = 'r30-edge-2026-12-21-real-auc';
 
 const TOKEN = 'range30-cron-2026'; // 与 db/create_range30_cron.sql 一致
 
@@ -242,7 +242,12 @@ function retryAfterMsOf(msg: string): number {
 }
 
 /** 调 fuyao-proxy（超时 + 重试 + 退避）；信封 code !== 0 视为失败 */
-async function fyGet(path: string, params: Record<string, string>): Promise<Record<string, unknown>> {
+async function fyGet(
+  path: string,
+  params: Record<string, string>,
+  deadlineMs?: number,
+): Promise<Record<string, unknown>> {
+  const deadline = typeof deadlineMs === 'number' && Number.isFinite(deadlineMs) ? deadlineMs : Infinity;
   const url = new URL(FUYAO_PROXY);
   url.searchParams.set('path', path);
   for (const k of Object.keys(params)) url.searchParams.set(k, params[k]);
@@ -253,10 +258,15 @@ async function fyGet(path: string, params: Record<string, string>): Promise<Reco
   const maxAttempts = ATTEMPTS + 3;
   let pause = 0;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    if (pause > 0) { await sleep(pause); pause = 0; }
-    else if (attempt > 0) await sleep(300 * attempt);
+    const beforeWait = deadline - Date.now();
+    if (beforeWait <= 0) throw new Error('fuyao 请求已到达本轮绝对截止时间，停止重试');
+    const sleepMs = pause > 0 ? pause : (attempt > 0 ? 300 * attempt : 0);
+    if (sleepMs > 0) await sleep(Math.min(sleepMs, beforeWait));
+    pause = 0;
+    const leftMs = deadline - Date.now();
+    if (leftMs <= 0) throw new Error('fuyao 请求已到达本轮绝对截止时间，停止重试');
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), REQ_TIMEOUT_MS);
+    const timer = setTimeout(() => ctrl.abort(), Math.min(REQ_TIMEOUT_MS, leftMs));
     try {
       const resp = await fetch(url.toString(), {
         headers: { Authorization: 'Bearer ' + ANON_KEY },
@@ -354,6 +364,26 @@ function range30InWindow(bars: Bar[], win: Win): { pct: number; days: number } |
   return { pct, days: legs };
 }
 
+/** 30 日竞价口径：窗口包含 T，末端价 = 前一交易日收盘 × (1 + 9:25 竞价涨幅)。 */
+function range30AuctionInWindow(bars: Bar[], win: Win, auctionPct: number | null): { pct: number; days: number } | null {
+  if (!win || !win.baseDate || win.dates.length < 2 || win.dates[win.dates.length - 1] !== win.end) return null;
+  if (auctionPct === null || !Number.isFinite(auctionPct)) return null;
+  const prevDate = win.dates[win.dates.length - 2];
+  const series = normalizeBars(bars);
+  const baseBar = barOnOrBefore(series, win.baseDate);
+  const prevBar = barOnOrBefore(series, prevDate);
+  if (!baseBar || !prevBar || prevBar.ymd <= baseBar.ymd) return null;
+  const endClose = prevBar.close * (1 + auctionPct / 100);
+  if (!Number.isFinite(endClose) || endClose <= 0) return null;
+  let legs = 1;
+  for (const b of series) {
+    if (b.ymd >= win.start && b.ymd <= prevDate) legs++;
+  }
+  if (legs < MIN_LEGS) return null;
+  const pct = (endClose / baseBar.close - 1) * 100;
+  return Number.isFinite(pct) ? { pct, days: legs } : null;
+}
+
 /**
  * 【纯函数】20 日涨幅（逐日复利，与 `range20-precompute#computeRange20` / 前端 `compound20` 同口径）。
  *   历史腿 = 该票自己最近 19 根相邻收盘腿（停牌自然跳过，days 如实 < 20）；T 腿由调用方给。
@@ -415,7 +445,7 @@ function range20Auc(bars: Bar[], T: string, aucPct: number | null): { pct: numbe
 // 数据读取
 // ════════════════════════════════════════════════════════════════════════════
 /** 交易日历：上证指数日线日期（升序，已过滤 ≤ endYmd） */
-async function tradingCalendar(endYmd: string, logs: string[]): Promise<string[]> {
+async function tradingCalendar(endYmd: string, logs: string[], deadlineMs?: number): Promise<string[]> {
   const startMs = Date.parse(shiftYmd(endYmd, -180) + 'T00:00:00Z');
   const endMs = Date.parse(endYmd + 'T00:00:00Z') + 86400000 - 1;
   const data = await fyGet(INDEX_PATH, {
@@ -424,7 +454,7 @@ async function tradingCalendar(endYmd: string, logs: string[]): Promise<string[]
     start: String(startMs),
     end: String(endMs),
     adjust: 'none',
-  });
+  }, deadlineMs);
   const cal = barsOf(data.item).map((b) => b.ymd).filter((d) => d <= endYmd).sort();
   logs.push('交易日历：同花顺 000001.SH ' + cal.length + ' 天，最新 ' + (cal[cal.length - 1] ?? '-'));
   return cal;
@@ -517,14 +547,24 @@ async function fillCodes(targets: Array<{ stock: string; code: string }>, logs: 
   }
 }
 
-/** 当天已有行（open 模式「只填空」的判据） */
-async function existingStocks(date: string): Promise<Set<string>> {
-  const rows = await sbGetAll('/rest/v1/stock_range30_pct?select=stock&date=eq.' + date);
-  return new Set(rows.map((r) => String(r.stock ?? '').trim()).filter(Boolean));
+/** 当天指定口径的有效行（空 pct / 其它 leg 都不算已覆盖） */
+async function existingStocks(date: string, leg: 'close' | 'auc' = 'close'): Promise<Set<string>> {
+  const rows = await sbGetAll(
+    '/rest/v1/stock_range30_pct?select=stock,pct&date=eq.' + date + '&leg=eq.' + leg,
+  );
+  return new Set(rows
+    .filter((r) => parsePctOf(r.pct) !== null)
+    .map((r) => String(r.stock ?? '').trim())
+    .filter(Boolean));
 }
 
 /** 批量取前复权日线 → Map<6位代码, Bar[]>（10 只/批，批间并发 CONCURRENCY） */
-async function fetchBarsBatch(codes: string[], startMs: number, endMs: number): Promise<Map<string, Bar[]>> {
+async function fetchBarsBatch(
+  codes: string[],
+  startMs: number,
+  endMs: number,
+  deadlineMs?: number,
+): Promise<Map<string, Bar[]>> {
   const out = new Map<string, Bar[]>();
   const data = await fyGet(BATCH_PATH, {
     thscodes: codes.map(thscode).join(','),
@@ -532,7 +572,7 @@ async function fetchBarsBatch(codes: string[], startMs: number, endMs: number): 
     start: String(startMs),
     end: String(endMs),
     adjust: 'forward',
-  });
+  }, deadlineMs);
   for (const g of (Array.isArray(data.item) ? data.item : []) as Array<Record<string, unknown>>) {
     const code = String(g.thscode ?? '').slice(0, 6).replace(/\D/g, '');
     if (code.length === 6) out.set(code, barsOf(g.item));
@@ -579,17 +619,21 @@ function parsePctOf(v: unknown): number | null {
  */
 async function fetchAuctionSnap(
   codes: string[],
+  deadlineMs?: number,
 ): Promise<{ pctByCode: Map<string, number>; final: boolean; serverYmd: string; error: string }> {
   const pctByCode = new Map<string, number>();
   const list = codes.slice(0, 40);
   if (list.length === 0) return { pctByCode, final: false, serverYmd: '', error: '' };
+  const deadline = typeof deadlineMs === 'number' && Number.isFinite(deadlineMs) ? deadlineMs : Infinity;
+  const leftMs = deadline - Date.now();
+  if (leftMs <= 0) return { pctByCode, final: false, serverYmd: '', error: '竞价快照已超过本轮截止时间' };
   try {
     const url = new URL(FUYAO_PROXY);
     url.searchParams.set('path', '/api/a-share/auction/snapshot');
     url.searchParams.set('thscodes', list.map(thscode).join(','));
     url.searchParams.set('stage', 'final');
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), REQ_TIMEOUT_MS);
+    const timer = setTimeout(() => ctrl.abort(), Math.min(REQ_TIMEOUT_MS, leftMs));
     let json: Record<string, unknown> | null = null;
     try {
       const resp = await fetch(url.toString(), {
@@ -641,6 +685,7 @@ async function runRange30Precompute(o: RunOpts): Promise<Record<string, unknown>
   const logs: string[] = [];
   const stat = {
     ok: false,
+    ready: false,
     version: VERSION,
     date: o.date,
     mode: o.mode,
@@ -651,6 +696,7 @@ async function runRange30Precompute(o: RunOpts): Promise<Record<string, unknown>
     targets: 0,
     existing: 0,
     need: 0,
+    remaining: null as number | null,
     computed: 0,
     written: 0,
     noBars: 0,
@@ -672,13 +718,20 @@ async function runRange30Precompute(o: RunOpts): Promise<Record<string, unknown>
   // ① 交易日历（必须能构造出 30 日窗口 + 基准日 ⇒ 至少 31 天）
   let cal: string[];
   try {
-    cal = await tradingCalendar(o.date, logs);
+    cal = await tradingCalendar(o.date, logs, t0 + BUDGET);
   } catch (e) {
     stat.reason = '交易日历失败（同花顺 000001.SH 取不到）: ' + (e instanceof Error ? e.message : String(e));
     return stat;
   }
   if (cal.length < WINDOW_DAYS + 1) {
     stat.reason = '交易日历只有 ' + cal.length + ' 天，构造不出 30 日窗口 + 基准日';
+    return stat;
+  }
+  // 自动当天 open 轮在周末/节假日空转，⛔ 不写休市日期的脏行；显式历史日回补不受此闸影响。
+  if (o.mode === 'open' && o.date === todayYmd() && cal[cal.length - 1] !== o.date) {
+    stat.ok = true;
+    stat.ready = true;
+    stat.stopped = '非交易日（日历最新 ' + cal[cal.length - 1] + '）⇒ 空转';
     return stat;
   }
 
@@ -777,8 +830,10 @@ async function runRange30Precompute(o: RunOpts): Promise<Record<string, unknown>
   // skip30（heal 第②趟）：只算 20 日宽池待补的票，⛔ 不白烧 30 日的取价
   if (o.skip30) todo = todo.filter((t) => need20.has(t.stock) || need20auc.has(t.stock));
   stat.need = todo.length;
+  stat.remaining = todo.length;
   if (todo.length === 0) {
     stat.ok = true;
+    stat.ready = true;
     stat.stopped = '当天 ' + targets.length + ' 只已全覆盖 ⇒ 0 写入（open 模式只填空）';
     logs.push('[range30-precompute] ✅ ' + stat.stopped);
     stat.ms = Date.now() - t0;
@@ -822,7 +877,7 @@ async function runRange30Precompute(o: RunOpts): Promise<Record<string, unknown>
     const results = await Promise.all(
       wave.map(async (ch) => {
         try {
-          return await fetchBarsBatch(ch, barsStartMs, barsEndMs);
+          return await fetchBarsBatch(ch, barsStartMs, barsEndMs, t0 + BUDGET);
         } catch (e) {
           logs.push('同花顺批量失败（' + ch.length + ' 只）: ' + (e instanceof Error ? e.message : String(e)));
           return new Map<string, Bar[]>();
@@ -921,6 +976,10 @@ async function runRange30Precompute(o: RunOpts): Promise<Record<string, unknown>
   }
 
   stat.ok = stat.reason === '';
+  // dry 只模拟、不写库：remaining 保持本轮 need，不能用 computed 假装缺口已减少。
+  if (!o.dry) stat.remaining = Math.max(0, stat.need - stat.computed);
+  // ok 只代表执行无硬错误；ready 必须代表目标全部算出并落库。部分写库/判不出/超时都不能假报完整。
+  stat.ready = stat.ok && !stat.stopped && stat.remaining === 0 && !o.dry;
   logs.push(
     '[range30-precompute] ✅ ' + o.date + '（asOf=' + asOf + '）目标 ' + stat.targets +
       ' 已有 ' + stat.existing + ' 待算 ' + stat.need + ' 取价 ' + done + '/' + codes.length +
@@ -946,8 +1005,9 @@ async function runRange30Precompute(o: RunOpts): Promise<Record<string, unknown>
 //          （该列盘中/收盘会被覆盖成当时涨幅，⛔ 09:32 之后不再当竞价用）。
 //   · 只补缺（已有 auc 行跳过）；算不出不写（§10 不补 0）。
 // ════════════════════════════════════════════════════════════════════════════
-async function runRange20Auc(o: { date: string; dry: boolean }): Promise<Record<string, unknown>> {
+async function runRange20Auc(o: { date: string; dry: boolean; budgetMs?: number }): Promise<Record<string, unknown>> {
   const t0 = Date.now();
+  const BUDGET = typeof o.budgetMs === 'number' && o.budgetMs > 0 ? o.budgetMs : TOTAL_BUDGET_MS;
   const logs: string[] = [];
   const stat = {
     ok: false,
@@ -963,13 +1023,22 @@ async function runRange20Auc(o: { date: string; dry: boolean }): Promise<Record<
     noAuc: 0,
     noBars: 0,
     undecidable: 0,
+    r20Ready: false,
+    r20Remaining: null as number | null,
+    r30Existing: 0,
+    r30Need: 0,
+    r30Computed: 0,
+    r30Written: 0,
+    r30Undecidable: 0,
+    r30Ready: false,
+    r30Remaining: null as number | null,
     reason: '',
     logs,
     ms: 0,
   };
   let cal: string[];
   try {
-    cal = await tradingCalendar(o.date, logs);
+    cal = await tradingCalendar(o.date, logs, t0 + BUDGET);
   } catch (e) {
     stat.reason = '交易日历失败: ' + (e instanceof Error ? e.message : String(e));
     return stat;
@@ -977,6 +1046,10 @@ async function runRange20Auc(o: { date: string; dry: boolean }): Promise<Record<
   // 只在交易日跑（周末 / 节假日直接空转）
   if (cal.length === 0 || cal[cal.length - 1] !== o.date) {
     stat.ok = true;
+    stat.r20Ready = true;
+    stat.r20Remaining = 0;
+    stat.r30Ready = true;
+    stat.r30Remaining = 0;
     stat.reason = '非交易日（日历最新 ' + (cal[cal.length - 1] ?? '-') + '）⇒ 空转';
     stat.ms = Date.now() - t0;
     return stat;
@@ -1003,18 +1076,33 @@ async function runRange20Auc(o: { date: string; dry: boolean }): Promise<Record<
   stat.targets = pool.length;
 
   let have: Set<string>;
+  let have30: Set<string>;
   try {
-    have = await existingStocks20(o.date, 'auc');
+    [have, have30] = await Promise.all([
+      existingStocks20(o.date, 'auc'),
+      existingStocks(o.date, 'auc'),
+    ]);
   } catch (e) {
-    stat.reason = '读取 stock_range20_pct 失败: ' + (e instanceof Error ? e.message : String(e));
+    stat.reason = '读取 20/30 日竞价结果表失败: ' + (e instanceof Error ? e.message : String(e));
     return stat;
   }
   stat.existing = have.size;
-  const todo = pool.filter((t) => !have.has(t.stock) && /^\d{6}$/.test(t.code));
-  stat.need = todo.length;
-  if (todo.length === 0) {
+  stat.r30Existing = have30.size;
+  // 缺代码也属于缺数据：先按「有没有有效行」算缺口，代码只限制实际取价，不能从分母删掉。
+  const need20 = new Set(pool.filter((t) => !have.has(t.stock)).map((t) => t.stock));
+  const need30 = new Set(pool.filter((t) => !have30.has(t.stock)).map((t) => t.stock));
+  const todo = pool.filter((t) => (need20.has(t.stock) || need30.has(t.stock)) && /^\d{6}$/.test(t.code));
+  stat.need = need20.size;
+  stat.r20Remaining = need20.size;
+  stat.r30Need = need30.size;
+  stat.r30Remaining = need30.size;
+  if (need20.size === 0 && need30.size === 0) {
     stat.ok = true;
-    stat.reason = '20 日竞价宽池已全覆盖 ⇒ 0 写入';
+    stat.r20Ready = true;
+    stat.r20Remaining = 0;
+    stat.r30Ready = true;
+    stat.r30Remaining = 0;
+    stat.reason = '20/30 日竞价宽池已全覆盖 ⇒ 0 写入';
     logs.push('[range20auc] ✅ ' + stat.reason);
     stat.ms = Date.now() - t0;
     return stat;
@@ -1032,15 +1120,15 @@ async function runRange20Auc(o: { date: string; dry: boolean }): Promise<Record<
     todo.forEach((t) => codeToStock.set(t.code, t.stock));
     const codes = todo.map((t) => t.code);
     for (let i = 0; i < codes.length; i += 40) {
-      if (Date.now() - t0 > TOTAL_BUDGET_MS) {
+      if (Date.now() - t0 > BUDGET) {
         logs.push('[range20auc] ⏱️ 总预算用尽 ⇒ 停止取快照（已写部分保留）');
         break;
       }
       const chunk = codes.slice(i, i + 40);
-      let snap = await fetchAuctionSnap(chunk);
+      let snap = await fetchAuctionSnap(chunk, t0 + BUDGET);
       if (!snap.error && (!snap.final || snap.serverYmd !== o.date)) {
         await sleep(2000);
-        snap = await fetchAuctionSnap(chunk);
+        snap = await fetchAuctionSnap(chunk, t0 + BUDGET);
       }
       if (snap.error) {
         logs.push('[range20auc] 快照失败（' + chunk.length + ' 只）: ' + snap.error);
@@ -1086,9 +1174,10 @@ async function runRange20Auc(o: { date: string; dry: boolean }): Promise<Record<
   const chunks: string[][] = [];
   for (let i = 0; i < codes.length; i += BATCH_MAX) chunks.push(codes.slice(i, i + BATCH_MAX));
   const nowIso = new Date().toISOString();
+  const win30 = windowFromTradingDays(cal, o.date, WINDOW_DAYS);
   let done = 0;
   for (let i = 0; i < chunks.length; i += CONCURRENCY) {
-    if (Date.now() - t0 > TOTAL_BUDGET_MS) {
+    if (Date.now() - t0 > BUDGET) {
       logs.push('[range20auc] ⏱️ 总预算用尽 ⇒ 停止取价（已写部分保留）');
       break;
     }
@@ -1096,7 +1185,7 @@ async function runRange20Auc(o: { date: string; dry: boolean }): Promise<Record<
     const results = await Promise.all(
       wave.map(async (ch) => {
         try {
-          return await fetchBarsBatch(ch, barsStartMs, barsEndMs);
+          return await fetchBarsBatch(ch, barsStartMs, barsEndMs, t0 + BUDGET);
         } catch (e) {
           logs.push('[range20auc] 同花顺批量失败（' + ch.length + ' 只）: ' + (e instanceof Error ? e.message : String(e)));
           return new Map<string, Bar[]>();
@@ -1104,6 +1193,7 @@ async function runRange20Auc(o: { date: string; dry: boolean }): Promise<Record<
       }),
     );
     const rows: Array<Record<string, unknown>> = [];
+    const rows30: Array<Record<string, unknown>> = [];
     for (const got of results) {
       got.forEach((bars, code) => {
         const stock = nameByCode.get(code);
@@ -1113,19 +1203,34 @@ async function runRange20Auc(o: { date: string; dry: boolean }): Promise<Record<
           stat.noBars++;
           return;
         }
-        const r = range20Auc(bars, o.date, aucOf.get(stock) ?? null);
-        if (!r) {
-          stat.undecidable++;
-          return;
+        if (need20.has(stock)) {
+          const r = range20Auc(bars, o.date, aucOf.get(stock) ?? null);
+          if (!r) stat.undecidable++;
+          else {
+            rows.push({
+              date: o.date,
+              stock,
+              pct: r.pct.toFixed(2),
+              days: r.days,
+              leg: 'auc',
+              updated_at: nowIso,
+            });
+          }
         }
-        rows.push({
-          date: o.date,
-          stock,
-          pct: r.pct.toFixed(2),
-          days: r.days,
-          leg: 'auc',
-          updated_at: nowIso,
-        });
+        if (need30.has(stock)) {
+          const r30 = win30 ? range30AuctionInWindow(bars, win30, aucOf.get(stock) ?? null) : null;
+          if (!r30) stat.r30Undecidable++;
+          else {
+            rows30.push({
+              date: o.date,
+              stock,
+              pct: r30.pct.toFixed(2),
+              days: r30.days,
+              leg: 'auc',
+              updated_at: nowIso,
+            });
+          }
+        }
       });
     }
     if (rows.length > 0) {
@@ -1142,13 +1247,35 @@ async function runRange20Auc(o: { date: string; dry: boolean }): Promise<Record<
       stat.computed += rows.length;
       if (!o.dry) stat.written += rows.length;
     }
+    if (rows30.length > 0) {
+      if (!o.dry) {
+        try {
+          await upsertRows(rows30);
+        } catch (e) {
+          stat.reason = 'stock_range30_pct(auc) 写入失败: ' + (e instanceof Error ? e.message : String(e));
+          logs.push('[range30auc] ❌ ' + stat.reason);
+          stat.ms = Date.now() - t0;
+          return stat;
+        }
+      }
+      stat.r30Computed += rows30.length;
+      if (!o.dry) stat.r30Written += rows30.length;
+    }
     if (i + CONCURRENCY < chunks.length) await sleep(GAP_MS);
   }
   stat.ok = stat.reason === '';
+  if (!o.dry) {
+    stat.r20Remaining = Math.max(0, stat.need - stat.computed);
+    stat.r30Remaining = Math.max(0, stat.r30Need - stat.r30Computed);
+  }
+  stat.r20Ready = !o.dry && stat.r20Remaining === 0;
+  stat.r30Ready = !o.dry && stat.r30Remaining === 0;
   logs.push('[range20auc] ✅ ' + o.date + ' 池 ' + stat.targets + ' 已有 ' + stat.existing + ' 待补 ' + stat.need
     + ' 取价 ' + done + '/' + codes.length + ' 写入 ' + stat.written
     + (stat.noAuc ? ' 无竞价 ' + stat.noAuc : '') + (stat.noBars ? ' 无日线 ' + stat.noBars : '')
     + (stat.undecidable ? ' 判不出 ' + stat.undecidable : '')
+    + '｜30日竞价 待补 ' + stat.r30Need + ' 写入 ' + stat.r30Written
+    + (stat.r30Undecidable ? ' 判不出 ' + stat.r30Undecidable : '')
     + ' 用时 ' + Math.round((Date.now() - t0) / 1000) + 's');
   stat.ms = Date.now() - t0;
   return stat;
@@ -1178,7 +1305,7 @@ async function runHeal(o: { date: string; dry: boolean }): Promise<Record<string
   };
   let cal: string[];
   try {
-    cal = await tradingCalendar(o.date, logs);
+    cal = await tradingCalendar(o.date, logs, t0 + HEAL_BUDGET_MS);
   } catch (e) {
     stat.reason = '交易日历失败: ' + (e instanceof Error ? e.message : String(e));
     return stat;
@@ -1274,11 +1401,39 @@ Deno.serve(async (req: Request) => {
       console.log('[range30-precompute][heal] ' + JSON.stringify(hstat).slice(0, 4000));
       return json(hstat, hstat.ok ? 200 : 500);
     }
-    // ★ [R30-R20AUC 2026-12-19] 20 日宽池 · 竞价口径（09:26 / 09:40）
+    // ★ [R30-R20AUC 2026-12-19 / R30-0926 2026-12-21]
+    // 复用已登记的 09:26 pg_cron：先顺序补 30 日当天新面孔，再算 20 日竞价宽池。
+    // 这样既不与 20 日同时抢上游，也不要求为了 09:26 硬指标另新增一条 SQL cron。
     if (url.searchParams.get('range20auc') === '1') {
-      const astat = await runRange20Auc({ date, dry });
-      console.log('[range30-precompute][range20auc] ' + JSON.stringify(astat).slice(0, 4000));
-      return json(astat, astat.ok ? 200 : 500);
+      const started = Date.now();
+      const totalBudgetMs = 85000; // 给 pg_net 120s 留出在飞请求/尾批写库余量
+      const r30stat = await runRange30Precompute({
+        date, mode: 'open', overwrite: false, dry, skip20: true, budgetMs: totalBudgetMs,
+      });
+      const remainingMs = totalBudgetMs - (Date.now() - started);
+      let astat: Record<string, unknown>;
+      if (remainingMs < 5000) {
+        astat = { ok: false, r30Ready: false, reason: '共享预算耗尽，20/30 日竞价阶段留到下一趟补漏' };
+      } else {
+        astat = await runRange20Auc({ date, dry, budgetMs: remainingMs });
+      }
+      const executionOk = astat.ok === true && r30stat.ok === true;
+      const ready = executionOk && r30stat.ready === true && astat.r20Ready === true && astat.r30Ready === true;
+      const reason = [r30stat.reason, astat.reason].filter(Boolean).join('；');
+      const combined = Object.assign({}, astat, {
+        ok: executionOk,
+        ready,
+        reason,
+        range30Open: r30stat,
+        range20Ready: astat.r20Ready === true,
+        range20Remaining: astat.r20Remaining,
+        range30Ready: r30stat.ready === true,
+        range30AuctionReady: astat.r30Ready === true,
+        range30Remaining: r30stat.remaining,
+        range30AuctionRemaining: astat.r30Remaining,
+      });
+      console.log('[range30-precompute][range20auc+r30open] ' + JSON.stringify(combined).slice(0, 4000));
+      return json(combined, executionOk && (dry || ready) ? 200 : 500);
     }
 
     const modeParam = String(url.searchParams.get('mode') ?? 'auto').trim();

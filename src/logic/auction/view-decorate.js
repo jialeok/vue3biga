@@ -31,6 +31,7 @@ import { buildTopicStatsMap } from './topic-stats.js';
 import { buildMainBoardSeq } from './board-seq.js';
 import { sealLotsOf } from './seal-volume.js';
 import { getPrevRankTable, resolvePrevRankLeg, resolveTodayLeg, PREV_LEG_AUC, PREV_RANK_KIND_10, PREV_RANK_KIND_20, PREV_RANK_KIND_30 } from './prev-rank-table.js';
+import { resolveRange30Leg } from './range30-auction-leg.js';
 import { buildRangeRankDelta, RANGE_DELTA_UNKNOWN_TEXT } from './range-rank-delta.js';
 
 /**
@@ -84,7 +85,9 @@ export function applyRangeRankDelta(items, o) {
   const _prevDate = getPreviousTradingDay(currentDate);
   // 基准恒 close；今天这列的口径【只用来拼文案】，两个语义别合并（见 prev-rank-table.js）
   const _prevLeg = resolvePrevRankLeg();
-  const _todayLeg = resolveTodayLeg(currentDate, _s.byAuctionLeg);
+  const _todayLeg = _kind === PREV_RANK_KIND_30
+    ? resolveRange30Leg(currentDate, _s.byAuctionLeg)
+    : resolveTodayLeg(currentDate, _s.byAuctionLeg);
   const _prevRec = _prevDate ? getPrevRankTable(_prevDate, _prevLeg, _kind) : null;
   const _deltaMap = buildRangeRankDelta(_todayMap, _prevRec);
   // 文案在这里拼好（§21 模板零计算）：两边各写清是哪把尺子，用户才能【一眼分辨】

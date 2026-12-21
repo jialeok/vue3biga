@@ -20,6 +20,8 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const TOML = fs.readFileSync(path.join(HERE, '../wrangler-bidding-auto-fetch.toml'), 'utf8');
 const INDEX = fs.readFileSync(path.join(HERE, 'index.js'), 'utf8');
+const EDGE = fs.readFileSync(path.join(HERE, '../../supabase/functions/range30-precompute/index.ts'), 'utf8');
+const DEPLOY_EDGE = fs.readFileSync(path.join(HERE, '../../.github/workflows/deploy-edge-range30.yml'), 'utf8');
 
 /** toml [triggers] 的 crons 是唯一真相（与 verify-deploy.mjs#expectedCrons 同源） */
 function crons() {
@@ -166,11 +168,45 @@ describe('[CLOUD-0927-HEAL] cron ↔ point 映射必须双向一致', () => {
     const body = INDEX.slice(at, next)
       .replace(/\/\*[\s\S]*?\*\//g, '')
       .replace(/\/\/.*$/gm, '');
-    expect(body).toContain('await runRange30Fill(env,');
+    expect(body).toContain('await runRange30OpenFill(env,');
     expect(body).not.toContain('readRange30StocksForDate');
     expect(body).not.toContain('exist.size > 0');
-    // 只填空不覆盖：收盘口径仍由 16:03 那趟负责，⛔ 9:27 不许写 overwrite=true
-    expect(body).toMatch(/endAtDate: false, overwrite: false/);
+    // close + auc 都按各自已有行只补缺；收盘覆盖仍由 16:03 那趟负责
+    expect(body).toContain('maxStocks: 200');
     expect(INDEX).toContain('[R30-0927-PARTIAL 2026-12-21');
+  });
+
+  it('[R30-P0-FIRST] 09:26 Worker 先补 30 日，再跑逐日腿与 20 日长任务', () => {
+    const at = INDEX.indexOf("if (point === 'ladder26') {");
+    const next = INDEX.indexOf('\n  if (point === ', at + 10);
+    const body = INDEX.slice(at, next);
+    const r30 = body.indexOf('r30 = await runRange30OpenFill');
+    const legs = body.indexOf('legs26 = await runDailyLegsHeal');
+    const r20 = body.indexOf('r20 = await runRange20Prefill');
+    expect(r30).toBeGreaterThan(-1);
+    expect(legs).toBeGreaterThan(r30);
+    expect(r20).toBeGreaterThan(legs);
+    expect(body).toContain('range30Ready: r30.ready === true');
+  });
+
+  it('[R30-0926-SUPABASE] 复用 09:26 pg_cron，先 30 日 open 补缺再 20 日，且 push 自动部署', () => {
+    const branchAt = EDGE.indexOf("if (url.searchParams.get('range20auc') === '1')");
+    const branch = EDGE.slice(branchAt, EDGE.indexOf('const modeParam', branchAt));
+    const r30 = branch.indexOf('await runRange30Precompute');
+    const r20 = branch.indexOf('await runRange20Auc');
+    expect(r30).toBeGreaterThan(-1);
+    expect(r20).toBeGreaterThan(r30);
+    expect(branch).toContain("date, mode: 'open', overwrite: false, dry, skip20: true");
+    expect(branch).toContain('range30Ready: r30stat.ready === true');
+    expect(branch).toContain('range30AuctionReady: astat.r30Ready === true');
+    expect(branch).toContain('skip20: true, budgetMs: totalBudgetMs');
+    expect(branch).toContain('runRange20Auc({ date, dry, budgetMs: remainingMs })');
+    expect(EDGE).toContain('range30AuctionInWindow(bars, win30');
+    expect(EDGE).toContain('await upsertRows(rows30)');
+    expect(EDGE).toContain('fetchBarsBatch(ch, barsStartMs, barsEndMs, t0 + BUDGET)');
+    expect(EDGE).toContain('Math.min(REQ_TIMEOUT_MS, leftMs)');
+    expect(EDGE).toContain('stat.r20Ready = !o.dry && stat.r20Remaining === 0');
+    expect(DEPLOY_EDGE).toContain('push:');
+    expect(DEPLOY_EDGE).toContain("'supabase/functions/range30-precompute/index.ts'");
   });
 });

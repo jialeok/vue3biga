@@ -101,4 +101,25 @@ describe('buildRangeRankDelta · 区间涨幅名次变化（10日/20日/30日共
     const p30 = prev([['C', 30], ['B', 20], ['A', 10]]);
     expect(buildRangeRankDelta(t30, p30).get('A').delta).toBe(2);
   });
+
+  it('★ 真实周一竞价窗口滚动后，与上周五比较会产生非零名次变化', () => {
+    const t = today([['东方海洋', 29.06], ['甲票', 40], ['乙票', 10]], 30);
+    const p = prev([['东方海洋', 56.17], ['甲票', 30], ['乙票', 5]]);
+    const d = buildRangeRankDelta(t, p);
+    expect(d.get('东方海洋').text).toBe('-1');
+    expect(d.get('甲票').text).toBe('+1');
+    expect(d.get('乙票').text).toBe('0');
+    expect(Array.from(d.values()).some(x => x.delta !== 0)).toBe(true);
+  });
+
+  it('★ 周一与上周五数值/顺序完全一致 ⇒ 可比票全部明确显示 0；新票仍是 —，不是空白', () => {
+    const t = today([['旧票A', 30], ['旧票B', 20], ['新票', 99]], 30);
+    const p = prev([['旧票A', 30], ['旧票B', 20]]);
+    const d = buildRangeRankDelta(t, p);
+    expect(d.get('旧票A').text).toBe('0');
+    expect(d.get('旧票B').text).toBe('0');
+    expect(d.get('旧票A').tone).toBe('flat');
+    expect(d.has('新票')).toBe(false);
+    expect(RANGE_DELTA_UNKNOWN_TEXT).toBe('—');
+  });
 });

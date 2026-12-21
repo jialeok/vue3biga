@@ -15,6 +15,8 @@ import { getRecentTradingDays } from './holiday-check.js';
 // P0 写入时已按当次响应如实落库，所以这里通常零请求返回；
 // 真正的兜底是 16:00 close 与次日窗口重刷。
 import { runAuctionExtrasPatch, runTodaySnapshotPatch } from './extras-workflow.js';
+// [R30-MORNING 2026-12-21] 当天名单/行情落库后立即补 30 日，不能把 09:26 的完整性交给下一条 cron。
+import { runRange30OpenFill } from './range30-fill.js';
 // [LADDER-FALLBACK 2026-11-06] 883410 名单源失败 ⇒ 常规组一只票都没有（P0）。
 //   降级不再「干脆不写名单」，改为末尾自愈：重试拿真实名单 / 仍失败写前一日正式成员兜底。
 import { healLadderWatchlist } from './ladder-heal.js';
@@ -1434,6 +1436,12 @@ function buildCompletenessSummary(today, missingDatesAfterNumcat, phantomDates, 
   if (isFinite(obpTotal) && obpTotal > 0 && isFinite(obpFilled) && obpFilled === 0) {
     summaryParts.push('⚠️ 今天抢筹幅度(open_bid_pct) 0/' + obpTotal + ' 整列为空（上游未就绪；9:26/9:27 会再抓）');
   }
+  // ⑧ [R30-MORNING 2026-12-21] 30 日涨幅必须按「当天名单 ∪ 行情」验收，不能只看宽池已有几百行。
+  if (x.range30Ready === false) {
+    const remaining = typeof x.range30Remaining === 'number' ? String(x.range30Remaining) : '未知';
+    summaryParts.push('❌ 今天 30 日涨幅 close/auc 仍有 ' + remaining +
+      ' 项未覆盖 ⇒ ready=false；09:26 Supabase / 09:27 Worker 会继续只补缺');
+  }
   // ⑥ [COVERAGE 2026-11-28] 窗口只回 1 个交易日 —— 11-27 那份残响应的另一特征。
   const returnedDates = Number(x.numcatDatesReturned);
   const expectedN = Number(expectedDates && expectedDates.length);
@@ -1599,6 +1607,24 @@ export async function runMorning(env) {
   //   误报成「P0 顶穿」——那正是排障日志里最不能失真的一个字段。
   const p0Overrun = todayWrite.totalMetricsWritten > 0 && bjSecondsOfDay() > P0_DEADLINE_BJ_SEC;
 
+  // ---- P0-③a [R30-MORNING 2026-12-21] 当天名单 30 日涨幅立即补缺 ----
+  // 09:05/09:20 的宽池不可能包含 09:25 才首次出现的票；必须在这条已经成功的 morning 主流程里直接补，
+  // 而不是等另一条可能未投递的 Cloudflare cron。已有行不覆盖，正常日只读确认后秒退。
+  let range30 = { ok: false, ready: false, written: 0, remaining: null, logs: ['[r30-morning] 未执行'] };
+  try {
+    range30 = await runRange30OpenFill(env, {
+      date: today, logs: [], maxStocks: 40
+    });
+    (range30.logs || []).forEach(l => logs.push('[r30-morning] ' + l));
+    mark('30日涨幅当天名单补缺 ready=' + (range30.ready === true) + ' 写入=' + (range30.written || 0));
+  } catch (e) {
+    range30 = {
+      ok: false, ready: false, written: 0, remaining: null,
+      logs: ['[r30-morning] 异常: ' + ((e && e.message) || e)]
+    };
+    logs.push(range30.logs[0]);
+  }
+
   // ---- P0-③b [COVERAGE 2026-11-28] 落库后的覆盖率硬校验（纯内存统计，零请求）----
   //   判据落地在 buildCompletenessSummary ⑤⑥：整列为空 ⇒ ❌，窗口只回 1 天 ⇒ ⚠️。
   const todayCov = buildTodayCoverage(metricsByDate[today]);
@@ -1685,6 +1711,8 @@ export async function runMorning(env) {
       todayVolumeTotal: todayCov.total,
       todayOpenBidFilled: todayCov.openBidFilled,
       todayOpenBidTotal: todayCov.total,
+      range30Ready: range30.ready === true,
+      range30Remaining: range30.remaining,
       numcatDatesReturned: expectedDates.length - missingDatesAfterNumcat.length
     }
   );
@@ -1773,6 +1801,11 @@ export async function runMorning(env) {
     finishedAtBj: bjClock(),
     rangeWritten: rangeWritten,
     rangeWriteFailed: rangeWriteFailed,
+    range30: range30,
+    range30Ready: range30.ready === true,
+    range30Written: range30.written || 0,
+    range30Remaining: typeof range30.remaining === 'number' ? range30.remaining : null,
+    range30AuctionReady: range30.auctionReady === true,
     yestVolDerived: yestVolDerivedCount,
     metricsWriteFailures: metricsWriteFailures,
     expectedDates: expectedDates,

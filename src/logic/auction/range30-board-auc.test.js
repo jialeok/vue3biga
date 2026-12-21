@@ -72,8 +72,9 @@ function sortWith(map) {
 
 describe('[R30-AUCLEG] 接线静态锁 —— 竞价口径开着时排序键必须是竞价那份 Map', () => {
   it('① `_range30MapFor` 必须按 byAuctionLeg 分支（⛔ 不许写死收盘口径）', () => {
+    expect(norm(VIEW_HELPERS)).toContain('const leg = resolveRange30Leg(currentDate, !!sortState.byAuctionLeg);');
     expect(norm(VIEW_HELPERS)).toContain(
-      'const _range30MapFor = function() { return sortState.byAuctionLeg ? getAuctionLegRange30(currentDate) : getRange30Pct(currentDate); };'
+      "return leg === 'auc' ? getAuctionLegRange30(currentDate) : getRange30Pct(currentDate);"
     );
     // 与十日 / 20日 必须是【同一个分支形状】（三处口径不能各写一套）
     expect(norm(VIEW_HELPERS)).toContain(
@@ -99,7 +100,8 @@ describe('[R30-AUCLEG] 接线静态锁 —— 竞价口径开着时排序键必�
     //   ⇒ 永远挡住结果表 ⇒ 0 只入榜 ⇒ ready=false。⛔ 别把这个形状锁回来。
     expect(R30_AUCLEG).toContain('const closeMap = pickCloseRange30Source(rows, published);');
     // §10：两份都没有 ⇒ 必须判不出（⛔ 不许拿空 Map 冒充「这天没有 30 日龙头」）
-    expect(R30_AUCLEG).toContain('if (!closeMap) return null;');
+    expect(R30_AUCLEG).toContain('if (!closeMap && (!auctionRows || auctionRows.size === 0)) return null;');
+    expect(R30_AUCLEG).toContain('mergeRealAuctionRange30(recovered, auctionRows)');
   });
 });
 

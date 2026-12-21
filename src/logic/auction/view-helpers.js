@@ -17,6 +17,7 @@ import { buildRenderOrder, resolveTopicTierOf } from './view-sort-order.js';
 //   ⛔ 本文件不再直接碰 topic-stats / board-seq / prev-rank-table —— 那些都是「组装完之后才能贴的标签」，
 //      留在 computeAuctionViewData 里就会继续和「四组装配 / 排序」搅在一起（用户：不要理到一起乱战）。
 import { applyRangeRankDelta, applyTopicStatsAndSeqNo } from './view-decorate.js';
+import { resolveRange30Leg } from './range30-auction-leg.js';
 // [RANGE20 2026-10-19 用户口径] 「20日涨幅」toggle（开关位由原「量比抢筹」改造）的取数入口。
 //   与十日涨幅的最大差别：云端【没有】20 日行（表主键 (date,stock)，20 日行会覆盖 10 日行）
 //   ⇒ 数据由 range20.js 在客户端按 20 个交易日复利现算、只放会话内存（详见该模块文件头）。
@@ -661,12 +662,12 @@ export function computeAuctionViewData(dataSource, sortStateOverride) {
   const _range20MapFor = function() {
     return sortState.byAuctionLeg ? getAuctionLegRange20(currentDate) : getRange20Pct(currentDate);
   };
-  // ★ [RANGE30 2026-11-18] 30日涨幅的同一个口径分支点：
-  //   关闭 = 收盘口径（range30.js 现算的「期末收盘 / 期初前收盘 − 1」）；
-  //   打开 = 9:26 竞价口径（把今天那根腿反解回竞价，range30-auction-leg.js）。
+  // ★ [RANGE30-AUC 2026-12-21] 早盘默认就是真实 9:25 竞价口径，不要求再手动打开 toggle；
+  //   历史日/收盘后关闭 = close，打开 = auc。排序键、行上数值和排名变化共用同一个分支。
   //   ⛔ 排序键与行上数值必须取【同一个 Map】（§6），§10 判不出 ⇒ null ⇒ 不显示数值 + 置底。
   const _range30MapFor = function() {
-    return sortState.byAuctionLeg ? getAuctionLegRange30(currentDate) : getRange30Pct(currentDate);
+    const leg = resolveRange30Leg(currentDate, !!sortState.byAuctionLeg);
+    return leg === 'auc' ? getAuctionLegRange30(currentDate) : getRange30Pct(currentDate);
   };
 
   // [LIMIT-STREAK 2026-09-11] 趋势/连板映射：只在题材模式计算（需求：「单独打开题材 toggle」看趋势/连板）。

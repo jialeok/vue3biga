@@ -32,7 +32,7 @@ function mockFetch(handler) {
 
 const {
   bucketRowsByKeySet, upsertMarketMetrics, upsertAuctionWatchlist,
-  readDailyLegsForStocks, readRange20StocksForDate,
+  readDailyLegsForStocks, readRange20StocksForDate, readRange30StocksForDate,
   upsertRange20Rows, readRange20TopForDate, readCodesFromMetricsByNames,
   readRecentTradeDates, readMetricsLegsWindow
 } = await import('./supabase-write.js');
@@ -371,5 +371,24 @@ describe('[RANGE-416] 分页读到尾部 ⇒ 正常收尾，⛔ 不许当读失�
       return { ok: false, status: 500, text: async () => 'boom', json: async () => [] };
     }));
     await expect(readRecentTradeDates(ENV, '2026-11-13', 20)).rejects.toThrow(/HTTP 500/);
+  });
+});
+describe('[R30-COVERAGE] 已有行必须同时满足 close + 有效 pct', () => {
+  it('空 pct / 非法 pct 不算覆盖；查询明确限定 leg=close', async () => {
+    const rows = [
+      { stock: '有效票', pct: '+12.30' },
+      { stock: '零值票', pct: '0.00' },
+      { stock: '空值票', pct: '' },
+      { stock: ' null 票', pct: null },
+      { stock: '非法票', pct: 'abc' }
+    ];
+    vi.stubGlobal('fetch', vi.fn(async function (url) {
+      calls.push({ url });
+      return { ok: true, status: 200, json: async () => rows, text: async () => JSON.stringify(rows) };
+    }));
+    const got = await readRange30StocksForDate(ENV, '2026-12-21');
+    expect(Array.from(got).sort()).toEqual(['有效票', '零值票']);
+    expect(calls[0].url).toContain('leg=eq.close');
+    expect(calls[0].url).toContain('select=stock,pct');
   });
 });

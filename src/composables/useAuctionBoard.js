@@ -24,7 +24,8 @@ import { getHighRatioStocksForDate, getJingYestHighlightSetForDate, getParallelS
 // ★★ [AUCTION-LEG-TOGGLE 2026-10-25 用户口径] 「竞价口径」toggle 的取数入口。
 //   打开且叠加了十日 / 20日涨幅时才取；两张 Map 都由 Data 层按日期缓存 + 单飞 ⇒ 0 新增额度。
 //   ⛔ 原「弱转强」toggle（loadWeakStrongSet / weakStrongSetRef）已随该功能整体删除。
-import { ensureAuctionLegRanges } from '../logic/auction/auction-leg-ranges.js';
+import { ensureAuctionLegRanges, getAuctionLegRange30 } from '../logic/auction/auction-leg-ranges.js';
+import { resolveRange30Leg } from '../logic/auction/range30-auction-leg.js';
 import { syncStockCloseFromAuction, syncStockTopicsFromAuction } from '../logic/auction/stock-sync.js';
 // [NOTE-EDIT-SHADOW 2026-11-18] 备注编辑的目标行解析（按股票名，不按下标）——纯函数，可单测（§15）
 import { resolveNoteEditTarget } from '../logic/auction/note-edit-target.js';
@@ -88,7 +89,10 @@ import { ensurePresence } from '../data/auction-presence.js';
 //   ⛔ 不随「竞价口径」toggle 变 —— 今天竞价也比昨收，今天收盘也比昨收（见 prev-rank-table.js 头注释）。
 //   装配在 Logic 层 prev-rank-table.js（读 stock_range20_pct 的 close 腿 → buildRankTable）。
 //   ⛔ 只在 20日涨幅开关打开时才读（关着时一条请求都不发，§11 默认零行为）。
-import { ensurePrevRankTable, getPrevRankTable, resolvePrevRankLeg, PREV_RANK_KIND_10, PREV_RANK_KIND_20, PREV_RANK_KIND_30 } from '../logic/auction/prev-rank-table.js';
+import {
+  ensurePrevRankTable, getPrevRankTable, resolvePrevRankLeg,
+  PREV_RANK_KIND_10, PREV_RANK_KIND_20, PREV_RANK_KIND_30
+} from '../logic/auction/prev-rank-table.js';
 // [TREND-PATCH-STORE 2026-10-23] 趋势「同花顺补缺值」的合并语义（纯函数，Logic 层，§3/§4）。
 //   抽到 Logic 层是为了用测试锁死三条语义：只填 null 位 / 今天整天替换 / 四腿任一缺即补。
 //   背景见 trend-patch-merge.js 头注释（新华传媒 600825 当天五条线全空 = paint 互相覆盖）。
@@ -153,6 +157,8 @@ let _r20WatchBound = false;
 let _r20Top5WatchBound = false;
 // ★ [RANGE30 2026-11-18] 「30日涨幅」取数 watch 同样只挂载一次。
 let _r30WatchBound = false;
+// 每天 09:25 后至少强制刷新一次真实 auc，防止 09:25 前生成的旧反解快照被误认为已就绪。
+let _range30MorningKickDate = '';
 // ★ [RANGE30 2026-11-18] 「30日涨幅前五 · 30天补位」检索 watch 同样只挂载一次。
 let _r30Top5WatchBound = false;
 // [PRESENCE 2026-10-23] 「涨幅前十 · 在列次数」预计算表取数 watch 同样只挂载一次。
@@ -261,13 +267,16 @@ export function useAuctionBoard() {
     watch(
       () => [sortState.byAuctionLeg, sortState.byRangePct, sortState.byRangePct20, sortState.byRangePct30, sortState.byTopic, uiStore.currentDate],
       () => {
-        if (!sortState.byAuctionLeg) return;
+        const autoRange30 = !!sortState.byRangePct30
+          && resolveRange30Leg(uiStore.currentDate, false) === 'auc';
+        // 早盘 30 日即使没手动开「竞价口径」也读真实 auc；其它场景保持原开关门控。
+        if (!sortState.byAuctionLeg && !autoRange30) return;
         // ★ [TOPIC-AUCTION-LEG 2026-11-01 用户口径] 题材 toggle 也是消费方：
         //   题材模式下竞价口径决定【同题材组内顺序 + 龙位徽章】（view-helpers#_buildDragonRankMap
         //   与统计条都走 _range10MapFor 这一个口径分支点）；不在这里放行，用户会看到
         //   「题材 + 竞价口径都打开了，组内顺序一点没变」—— 正是 2026-11-01 的报障。
         if (!sortState.byRangePct && !sortState.byRangePct20 && !sortState.byRangePct30 && !sortState.byTopic) return;
-        ensureAuctionLegRanges(uiStore.currentDate).catch(function(e) {
+        ensureAuctionLegRanges(uiStore.currentDate, { refresh30: !!sortState.byRangePct30 }).catch(function(e) {
           // §10：读失败必须留痕（视图层表现为「这两列暂时没有数值」，绝不拿收盘口径顶替）
           console.warn('[AUCTION-LEG] 竞价口径区间涨幅读取失败:', (e && e.message) || e);
         });
@@ -755,6 +764,51 @@ export function useAuctionBoard() {
     }
   }
 
+  // [R30-CLOUD-REFRESH 2026-12-21] 页面早于云端补数打开时，不刷新页面也要看到后到数值。
+  // 仅在当天 09:24~09:40、30日 toggle 打开且仍有缺行时重读；refreshCloud 不会重复拉已失败的 K 线。
+  async function refreshRange30Cloud() {
+    const date = uiStore.currentDate;
+    if (!sortState.byRangePct30 || !date || date !== beijingTodayYmd()) return;
+    const bj = new Date(Date.now() + 8 * 3600 * 1000);
+    const minutes = bj.getUTCHours() * 60 + bj.getUTCMinutes();
+    if (minutes < 9 * 60 + 24 || minutes >= 9 * 60 + 40) return;
+    const morningKick = minutes >= 9 * 60 + 25 && _range30MorningKickDate !== date;
+    // ⛔ 不在 rows 为空时消耗本次机会；只有真实 auc 读取成功后才登记完成。
+    const rows = (viewData.value && viewData.value.items) || [];
+    if (rows.length === 0) return;
+    const misses = function(map) {
+      return !map || rows.some(function(r) {
+        const name = r && r.stock ? String(r.stock).trim() : '';
+        return name && !map.has(name);
+      });
+    };
+    const useAuction30 = resolveRange30Leg(date, !!sortState.byAuctionLeg) === 'auc';
+    const closeMissing = misses(getRange30Pct(date));
+    const auctionMissing = useAuction30 && misses(getAuctionLegRange30(date));
+    const prevDate = getPreviousTradingDay(date);
+    const prevRec = prevDate ? getPrevRankTable(prevDate, 'close', PREV_RANK_KIND_30) : null;
+    const prevMissing = !prevRec || !prevRec.pcts || rows.some(function(r) {
+      const name = r && r.stock ? String(r.stock).trim() : '';
+      return name && !prevRec.pcts.has(name);
+    });
+    if (!closeMissing && !auctionMissing && !prevMissing && !morningKick) return;
+    try {
+      if (closeMissing) await ensureRange30(date, rows, { refreshCloud: true });
+      if (useAuction30) {
+        const refreshed30 = await ensureAuctionLegRanges(date, {
+          refresh30: true, dataFresh30: closeMissing
+        });
+        // 旧 map30 兜底 ≠ 本次成功；只有本次真实读取返回非空才消费 morningKick。
+        if (morningKick && refreshed30 === true) _range30MorningKickDate = date;
+      }
+      if (prevMissing && prevDate) {
+        await ensurePrevRankTable(prevDate, 'close', PREV_RANK_KIND_30, { force: true });
+      }
+    } catch (e) {
+      console.warn('[RANGE30] 早盘云端补数刷新失败:', (e && e.message) || e);
+    }
+  }
+
   // [LADDER-SRC 2026-11-03 用户口径] 「同花顺最近多板」源数据条数：日期一变就读一次 + 20s 快轮询自愈。
   //   为什么需要轮询：页面常在 9:25 之前打开，worker 的 9:25 日志要到 9:25:0x 才落库 ——
   //   不轮询就会「9:26 打开还是 `--`」，而用户恰恰是拿它去对炒股软件的。
@@ -769,6 +823,7 @@ export function useAuctionBoard() {
     if (_ladderSrcTimer) clearInterval(_ladderSrcTimer);
     _ladderSrcTimer = setInterval(function() {
       ensureLadderSource(uiStore.currentDate);
+      refreshRange30Cloud();
     }, LADDER_SRC_POLL_MS);
   }
 

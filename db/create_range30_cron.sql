@@ -22,7 +22,9 @@
 --   09:05  本 cron #1（30日宽池主算）     同花顺批量 ≈69 次，≈60s，09:06 前结束
 --   09:20  本 cron #2（30日宽池补漏）     已齐 ⇒ 只读日历+名单（3 次请求）秒退；有洞才补那几只
 --   09:25  20 日涨幅 auc 轮（range20）    数百次 —— 与上面两趟**不重叠**
---   09:25~09:27  Worker（Cloudflare）     抓名单/量比/当天名单 30 日补位（≈4 次批量）
+--   09:25  Worker morning              名单/行情落库后立即补当天 30 日（不等下一条 cron）
+--   09:26  本 cron range30-r20auc      先补 30 日新面孔，再算 20 日（顺序执行、不抢上游）
+--   09:26/09:27 Worker 其它兜底       只补当天缺口；已有有效行不覆盖
 --   09:35  本 cron #3（**名单后补漏**）  只补 9:25 后新进名单的票；常态 0 写入
 --   16:00/16:03  Worker 收盘轮            当天名单 30 日收盘覆盖（≈4 次批量）
 --   16:30  云端自愈（supabase-heal）      DB 侧为主
@@ -51,9 +53,8 @@
 --
 -- ★ 与「20 日涨幅」的 cron 是两套独立任务，⛔ 互不影响：
 --   · 20 日：db/create_range20_cron.sql → range20-precompute（09:25 写 leg='auc'，15:05 写 leg='close'）
---   · 30 日：本文件              → range30-precompute（09:05 / 09:20 / 16:40 都只写 leg='close'）
---     为什么 30 日没有 leg='auc'：竞价口径不落库，由前端 `range30-auction-leg.js`
---     用 recoverAuctionLeg 在「截至昨收」的收盘行上实时反解（与十日/二十日同一把尺子）。
+--   · 30 日：09:05/09:20/09:35 补 close；09:26 同一 Edge 顺序补 close + 真实 auc；16:40 覆盖 close。
+--     auc 使用包含今天的滚动 30 日窗口与 09:25 竞价腿，⛔ 不再用「截至昨收」close 冒充。
 --
 -- ★ 部署顺序（⛔ 不能反）
 --   ① 先部署函数：Supabase Dashboard → Edge Functions → Deploy a new function
@@ -173,13 +174,13 @@ select cron.schedule(
   $job$
 );
 
--- ⑥ 任务四：[R30-R20AUC 2026-12-19 用户口径] 20 日宽池 · 竞价口径（北京 09:26）
---    用户原话：「20 日那边要不要同一批做（需要扩云端补位池）？都要的，放在云端自动检测，
---      自动运行补就可以了」。
---    20 日补位候选池 = 近 20 交易日名单并集（≈225 只），原来 `stock_range20_pct` 只有
---    「当天名单 + 最强 40 只」⇒ 池里大半票没云端值 ⇒ 前端退回逐日腿近似（缺腿就错）。
---    本趟：历史腿 = 同花顺前复权日线（批量 10 只/次），T 腿 = 9:25 竞价涨幅
---    （当天名单 change_pct / 其余票竞价终态快照 stage=final）⇒ 只补缺的 auc 行。
+-- ⑥ 任务四：[R30-R20AUC 2026-12-19 / R30-0926 2026-12-21] 30日名单后补缺 + 20日竞价宽池（北京 09:26）
+--    本趟调用 Edge 后【先顺序执行 mode=open 的 30 日补缺】，再执行 range20auc：
+--      · 30 日按当天名单 ∪ 近 40 日名单逐只核对，专门补上 09:25 才首次出现的新面孔；
+--      · 已有有效 close 行不覆盖；随后才跑 20 日，两个任务不会同时抢同花顺上游；
+--      · 复用这条已登记的 cron，⛔ 不再为 09:26 另加一条并发任务。
+--    20 日补位候选池 = 近 20 交易日名单并集（≈225 只）；历史腿 = 同花顺前复权日线，
+--    T 腿 = 9:25 竞价涨幅（当天名单 change_pct / 其余票竞价终态快照 stage=final），只补缺的 auc 行。
 --    为什么是 09:26：09:25 竞价终态刚出（快照 data_status=final），且 09:05/09:20 那两趟已结束。
 do $$
 begin
@@ -264,6 +265,20 @@ select cron.schedule(
 --   select date, count(*), min(days), max(days) from stock_range30_pct
 --    where date >= to_char((now() at time zone 'Asia/Shanghai')::date - 3, 'YYYY-MM-DD')
 --    group by date order by date desc;
--- 09:26 之前是否已经齐了（工作日 09:20 之后跑，应看到当天 ≈680 行）：
---   select count(*) from stock_range30_pct
---    where date = to_char((now() at time zone 'Asia/Shanghai')::date, 'YYYY-MM-DD');
+-- 09:26 硬指标不是「表里已有几百行」，而是【当天名单 ∪ 当天行情】missing=0：
+--   with p as (
+--     select to_char((now() at time zone 'Asia/Shanghai')::date, 'YYYY-MM-DD') as d
+--   ), targets as (
+--     select w.stock from auction_watchlist w, p where w.date = (select d from p)
+--     union
+--     select m.stock from market_metrics m, p
+--      where m.date = (select d from p) and m.scope = 'auction'
+--   )
+--   select count(*) as targets, count(r.stock) as covered, count(*) - count(r.stock) as missing
+--   from targets t
+--   left join stock_range30_pct r
+--     on r.date = (select d from p) and r.stock = t.stock and r.leg = 'close'
+--    and nullif(r.pct, '') is not null;
+-- 竞价时段把上面 r.leg='close' 改成 'auc' 再跑一次，auc missing 同样必须为 0。
+-- 同时看 Edge 响应：range30Ready / range30AuctionReady 都为 true，两个 remaining 都为 0；
+-- pg_cron succeeded 只代表发出了 HTTP，不能代替覆盖验收。

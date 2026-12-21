@@ -38,6 +38,7 @@ import { getPrevRankFingerprintToken, resolveTodayLeg } from './prev-rank-table.
 //   不进指纹 ⇒ 数据到达后行缓存不失效 ⇒ 行上数值与整表顺序停在「还没到货」那一帧
 //   （与 dragon= / range20= 同款问题）。
 import { getAuctionLegRangesFingerprintToken } from './auction-leg-ranges.js';
+import { resolveRange30Leg } from './range30-auction-leg.js';
 import { useAuctionTagStore } from '../../stores/auctionTagStore.js';
 // [DRAGON 2026-09-09] 龙头徽章依赖异步加载的 10 日区间涨幅，必须进全局指纹，
 // 否则数据到达后行缓存不失效 → 徽章不显示（或陈旧）。
@@ -101,7 +102,9 @@ function computeGlobalFingerprint(dataSource, date, sortState) {
     //   直接决定【同题材组内的顺序与龙位徽章】（view-helpers#_buildDragonRankMap 走同一个口径
     //   分支点）⇒ 数据到货必须让行缓存与整表顺序失效，否则「打开了却还是原来的排法」。
     //   ⛔ 只有「题材开着」而不是无条件：题材关着时这份数据没有消费方（§11 默认零行为）。
-    'aleg=' + ((s.byAuctionLeg && (s.byRangePct || s.byRangePct20 || s.byRangePct30 || s.byTopic)) ? getAuctionLegRangesFingerprintToken() : 'off'),
+    'aleg=' + (((s.byAuctionLeg && (s.byRangePct || s.byRangePct20 || s.byRangePct30 || s.byTopic))
+      || (s.byRangePct30 && resolveRange30Leg(date, false) === 'auc'))
+      ? getAuctionLegRangesFingerprintToken() : 'off'),
     // [RANGE20 2026-10-19] ⛔ 原 `byRatio=`（量比抢筹）已随该 toggle 删除；开关位改成 `byRangePct20=`。
     // [TWO-MODES 2026-10-02] 原 `byParallel=` 已删（平行 toggle → 一字 toggle、平行并入竞/昨）；
     //   改成题材【排序口径】：它决定题材组的组间顺序 ⇒ 必须入签名，否则切「题材 / 一字」时
@@ -155,7 +158,8 @@ function computeGlobalFingerprint(dataSource, date, sortState) {
     //     今天列 9:26 未收盘 ⇒ 'auc'，15:00 后 ⇒ 'close'（range20= 换腿时本串一起变），
     //     ⇒ 两套数值绝不会在屏幕上混着显示。
     'rdelta=' + ((s.byRangePct || s.byRangePct20 || s.byRangePct30)
-      ? (resolveTodayLeg(date, !!s.byAuctionLeg) + ':' + getPrevRankFingerprintToken())
+      ? ((s.byRangePct30 ? resolveRange30Leg(date, !!s.byAuctionLeg) : resolveTodayLeg(date, !!s.byAuctionLeg))
+        + ':' + getPrevRankFingerprintToken())
       : 'off'),
     // [DRAGON-GROUP 2026-09-14] 龙头组名册签名（展示日 + 版本 + 条数）。它决定哪些行进龙头组区块、
     // 以及「龙」组内标记的显隐 → 名册变化必须清空行缓存（与上方 dragon= 同款理由）。

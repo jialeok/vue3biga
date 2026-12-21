@@ -72,36 +72,45 @@ let _latestDate = '';
  * 确保某日的两套「竞价口径区间涨幅」已加载（幂等；已加载直接返回）。
  *
  * @param {string} date YYYY-MM-DD（展示日）
- * @returns {Promise<void>} 永不 reject（失败降级为「该侧 null」，由调用方按 §10 处理）
+ * @param {{refresh30?:boolean, dataFresh30?:boolean}} [opts]
+ *        refresh30 = 只刷新 30 日；dataFresh30 = 调用方刚重读过结果表，本次只重建派生值，避免双读。
+ * @returns {Promise<boolean>} refresh30 时仅本次真实 r30 读取非空才为 true；旧值兜底不算成功。
  */
-export function ensureAuctionLegRanges(date) {
+export function ensureAuctionLegRanges(date, opts) {
   const d = String(date || '').trim();
   if (!d) return Promise.resolve();
   const s = _state.value;
+  const refresh30 = !!(opts && opts.refresh30);
+  const dataFresh30 = !!(opts && opts.dataFresh30);
   _latestDate = d;
-  if (s.date === d && s.loaded) return Promise.resolve();
+  if (s.date === d && s.loaded && !refresh30) return Promise.resolve();
   if (_inflight && _inflight.date === d) return _inflight.promise;
 
+  const reuseOthers = refresh30 && s.date === d && s.loaded;
   const promise = Promise.all([
-    // 十日那份读取器按契约会 throw（§10）；这里降级为 null，而不是让整个 ensure 失败 ——
-    // 二十日那一侧能出来就仍然可用（两侧互不拖累）。
-    readAuctionLegRangeMap(d).catch(function() { return null; }),
-    readAuctionLegRange20Pct(d).catch(function() { return null; }),
+    // refresh30 只补 30 日：十日/二十日直接复用已发布 Map，连读取器都不再调用。
+    reuseOthers ? Promise.resolve(s.map10) : readAuctionLegRangeMap(d).catch(function() { return null; }),
+    reuseOthers ? Promise.resolve(s.map20) : readAuctionLegRange20Pct(d).catch(function() { return null; }),
     // ★ [RANGE30] 30日：同款「一侧失败不拖累另两侧」
-    readAuctionLegRange30Pct(d).catch(function() { return null; })
+    readAuctionLegRange30Pct(d, {
+      force: refresh30 && !dataFresh30,
+      refresh: refresh30
+    }).catch(function() { return null; })
   ]).then(function(pair) {
     // ⚠️ 期间用户可能已经切走日期 ⇒ 别用旧日期的结果污染新日期。
     //   判据 = 「这次结果是不是【最新那个请求】的」（与 _latestDate 比，⛔ 不是与已发布的 state.date 比，
     //   否则第一次发布之后的新日期永远发不出去 —— 见 _latestDate 的注释）。
-    if (_latestDate !== d) return;
+    if (_latestDate !== d) return false;
     _state.value = {
       date: d,
       loaded: true,
       map10: pair[0] || null,     // 只有 null/undefined 才塌成「判不出」；空 Map 是「这天确实没有行」（§10 两者不混）
       map20: pair[1] || null,
-      map30: pair[2] || null,
+      // 强制刷新遇到瞬时读失败时保留同日旧值；⛔ 不把已有 30 日数值突然抹空。
+      map30: (refresh30 && !pair[2] && s.date === d) ? s.map30 : (pair[2] || null),
       version: _state.value.version + 1
     };
+    return refresh30 ? !!pair[2] : true;
   }).finally(function() {
     if (_inflight && _inflight.promise === promise) _inflight = null;
   });

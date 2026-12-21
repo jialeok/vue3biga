@@ -18,11 +18,10 @@
 --     归一化成 'close' ⇒ 30 日行写进去会被【二十日读取方】当成自己的行复用（污染榜单）。
 --   ⇒ 30 日结果单独一张表，days 语义明确为 30，互不覆盖（§6 单一真相）。
 --
--- 口径列 leg（与 range20 同名同义，便于复用同一套反解）：
---   'close' = 收盘口径（30 个交易日全部用收盘价）—— 唯一落库的口径；
---   'auc'   = 竞价口径【不落库】，读取时由 range30-auction-leg.js 用 market_metrics 的
---             auc_pct_chg / change_pct 把「今天那一根腿」反解回 9:25 竞价（与十日/二十日同一把尺子）。
---   ⇒ 这样竞价口径永远跟着当天的竞价涨幅实时变，不会留下一份「早上写死的假收盘腿」。
+-- 口径列 leg（与 range20 同名同义）：
+--   'close' = 收盘口径（30 个交易日全部用收盘价）；
+--   'auc'   = 09:25 竞价口径，云端用滚动到当天的 30 交易日窗口 + 当天竞价腿计算并落库。
+--   主键含 leg ⇒ 两种口径并存、互不覆盖；历史日无 auc 行时才走旧反解兼容路径。
 --
 -- 执行方式：Supabase Dashboard -> SQL Editor -> 新建 Query -> Run（幂等，可重复执行）
 -- ============================================================================
@@ -42,7 +41,7 @@ comment on table stock_range30_pct is
 comment on column stock_range30_pct.days is
   '窗口内实际有成交的 K 线根数（停牌/次新股会 < 30）；低于可信门槛的票不写行';
 comment on column stock_range30_pct.leg is
-  'close = 收盘口径（唯一落库）；竞价口径不落库，读取时按当天 auc_pct_chg 实时反解';
+  'close = 收盘口径；auc = 云端按当天 09:25 竞价腿计算的竞价口径；主键含 leg，两腿并存';
 
 -- 行级安全：与 stock_range20_pct / stock_range_pct / auction_watchlist 保持一致（anon 全开放）
 alter table stock_range30_pct enable row level security;

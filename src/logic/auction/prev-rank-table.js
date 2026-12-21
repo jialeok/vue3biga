@@ -72,6 +72,9 @@ export const PREV_RANK_KIND_30 = 'r30';
 const _cache = new Map();
 /** kind|date|leg -> Promise（单飞） */
 const _inflight = new Map();
+/** r30 昨日榜允许云端后补：非空但残缺的快照也只能缓存 15s，不能永久挡住排名变化。 */
+const _cacheAt = new Map();
+const PREV_R30_CACHE_TTL_MS = 15000;
 const CACHE_MAX = 48;
 
 /**
@@ -203,10 +206,12 @@ function _key(date, leg, kind) { return _normKind(kind) + '|' + date + '|' + leg
 
 function _put(key, rec) {
   _cache.set(key, rec);
+  _cacheAt.set(key, Date.now());
   while (_cache.size > CACHE_MAX) {
     const oldest = _cache.keys().next().value;
     if (oldest === undefined) break;
     _cache.delete(oldest);
+    _cacheAt.delete(oldest);
   }
   _version.value += 1;
 }
@@ -232,16 +237,19 @@ export function getPrevRankTable(date, leg, kind) {
  * @param {string} date YYYY-MM-DD（= 上一交易日）
  * @param {'auc'|'close'} leg
  * @param {'r10'|'r20'|'r30'} [kind] 区间涨幅种类（缺省 'r20'）
+ * @param {{force?:boolean}} [opts] force = 绕过名次表与底层结果表缓存，读取云端最新基准
  * @returns {Promise<{ranks:Map,pcts:Map,count:number}|null>} null = 判不出（该口径没有可信数据）
  * @throws 读取失败时抛错（§10；调用方走 apiStatus 让用户看见）
  */
-export async function ensurePrevRankTable(date, leg, kind) {
+export async function ensurePrevRankTable(date, leg, kind, opts) {
   const d = String(date || '').trim();
   const L = leg === PREV_LEG_AUC ? PREV_LEG_AUC : PREV_LEG_CLOSE;
   const K = _normKind(kind);
   if (!d) return null;
   const key = _key(d, L, K);
-  if (_cache.has(key)) return _cache.get(key);
+  const force = !!(opts && opts.force);
+  const fresh = K !== PREV_RANK_KIND_30 || Date.now() - (_cacheAt.get(key) || 0) < PREV_R30_CACHE_TTL_MS;
+  if (!force && _cache.has(key) && fresh) return _cache.get(key);
   if (_inflight.has(key)) return _inflight.get(key);
 
   const task = (async function() {
@@ -276,7 +284,7 @@ export async function ensurePrevRankTable(date, leg, kind) {
         // 30日：`stock_range30_pct` 只落 leg='close'（竞价腿由 range30-auction-leg 实时反解）；
         // 基准腿恒 close ⇒ 只支持 L==='close'。
         if (L === PREV_LEG_CLOSE) {
-          const map = await readRange30Rows(d);
+          const map = await readRange30Rows(d, { force: force });
           if (!map || map.size === 0) {
             // 读取失败 / 数据还没落库（readRange30Rows 失败返回 null，不缓存）⇒ 这里也不写缓存，留待下次重试
             cacheable = false;
@@ -304,6 +312,7 @@ export async function ensurePrevRankTable(date, leg, kind) {
 /** 清空会话缓存（仅供测试 / 换账户） */
 export function clearPrevRankTableCache() {
   _cache.clear();
+  _cacheAt.clear();
   _inflight.clear();
   _version.value += 1;
 }

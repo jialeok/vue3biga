@@ -17,6 +17,12 @@ name: Deploy Edge Function（range30-precompute）
 # 部署后本 workflow 会自动打一次 ?ping=1 连通性检查（不碰上游、不写库）。
 
 on:
+  # 函数源码或本流水线落到 main 后自动部署，避免「代码已修、线上仍跑旧函数」。
+  push:
+    branches: [main]
+    paths:
+      - 'supabase/functions/range30-precompute/index.ts'
+      - '.github/workflows/deploy-edge-range30.yml'
   workflow_dispatch:
     inputs:
       function:

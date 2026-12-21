@@ -272,6 +272,9 @@ function rowMemo(item) {
     // [RANGE20 2026-10-19] 「20日涨幅」toggle 下行上显示的数值 + 实际参与累乘的天数（悬停 n/20日）。
     //   同款理由必须入指纹：它是两阶段异步到货的（库内腿 → 同花顺补缺），漏掉则整行不重渲染。
     item.rangePct20, item.rangePct20Days,
+    // [RANGE30-CLOUD-REFRESH 2026-12-21] 30 日数值/有效天数同样是异步到货；
+    // 漏进指纹 ⇒ 云端已补齐、item 也已更新，v-memo 仍跳过该行，屏幕继续空白。
+    item.rangePct30, item.rangePct30Days,
     // [RANGE20-TOTAL-DRAGON 2026-10-20 用户口径] 「20日涨幅」toggle 下的「总龙一…总龙五」名次：
     //   名次是 rangePct20 到货后【异步】才有的（先没有值 → 置底无标，随后置顶打标），
     //   漏进指纹 ⇒ 数值到了、顺序也换了，但标签不出现（与 rangePct20 同款理由）。

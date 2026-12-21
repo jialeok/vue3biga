@@ -151,3 +151,46 @@ export function range30InWindow(bars, win, opts) {
     endClose: endBar.close
   };
 }
+/**
+ * 【纯函数】30 日涨幅 · 9:25 竞价口径。
+ * 窗口必须包含 T 当天；末端价 = 前一交易日收盘 × (1 + 竞价涨幅)，其余历史腿不动。
+ * 与「截至昨收的 close 行」不同：窗口会向前滚动一天，因此周一早盘不会机械地等于周五收盘。
+ */
+export function range30AuctionInWindow(bars, win, auctionPct, opts) {
+  if (!win || !win.baseDate || !win.start || !win.end || !Array.isArray(win.dates)) return null;
+  const auc = Number(auctionPct);
+  if (auctionPct === null || auctionPct === undefined || auctionPct === '' || !isFinite(auc)) return null;
+  if (win.dates.length < 2 || win.dates[win.dates.length - 1] !== win.end) return null;
+  const prevDate = win.dates[win.dates.length - 2];
+  const series = normalizeBars(bars);
+  const baseBar = barOnOrBefore(series, win.baseDate);
+  const prevBar = barOnOrBefore(series, prevDate);
+  if (!baseBar || !prevBar || prevBar.ymd <= baseBar.ymd) return null;
+
+  const endClose = prevBar.close * (1 + auc / 100);
+  if (!isFinite(endClose) || endClose <= 0) return null;
+  let legs = 1; // T 的竞价腿
+  for (let i = 0; i < series.length; i++) {
+    const d = series[i].ymd;
+    if (d >= win.start && d <= prevDate) legs++;
+  }
+  const o = opts || {};
+  const minLegs = o.minLegs === undefined || o.minLegs === null ? RANGE30_MIN_LEGS : Number(o.minLegs);
+  if (isFinite(minLegs) && minLegs > 0 && legs < minLegs) return null;
+
+  const pct = (endClose / baseBar.close - 1) * 100;
+  if (!isFinite(pct)) return null;
+  return {
+    pct: pct,
+    days: legs,
+    start: win.start,
+    end: win.end,
+    baseDate: baseBar.ymd,
+    baseClose: baseBar.close,
+    endDate: win.end,
+    endClose: endClose,
+    prevDate: prevBar.ymd,
+    prevClose: prevBar.close,
+    auctionPct: auc
+  };
+}
