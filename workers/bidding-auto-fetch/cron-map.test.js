@@ -201,6 +201,7 @@ describe('[CLOUD-0927-HEAL] cron ↔ point 映射必须双向一致', () => {
     expect(branch).toContain('range30AuctionReady: astat.r30Ready === true');
     expect(branch).toContain('skip20: true, budgetMs: totalBudgetMs');
     expect(branch).toContain('runRange20Auc({ date, dry, budgetMs: remainingMs })');
+    expect(EDGE).toContain("'/rest/v1/market_metrics?select=stock,code&date=eq.' + date + '&scope=eq.auction'");
     expect(EDGE).toContain('range30AuctionInWindow(bars, win30');
     expect(EDGE).toContain('await upsertRows(rows30)');
     expect(EDGE).toContain('fetchBarsBatch(ch, barsStartMs, barsEndMs, t0 + BUDGET)');

@@ -505,6 +505,14 @@ async function buildUniverse(
   } catch (e) {
     logs.push('当天名单读取失败: ' + (e instanceof Error ? e.message : String(e)));
   }
+  // 当天行情含 20/30 日补位等「只在 market_metrics、不在正式 watchlist」的票，必须并入同一候选池。
+  try {
+    pushRows(await sbGetAll(
+      '/rest/v1/market_metrics?select=stock,code&date=eq.' + date + '&scope=eq.auction',
+    ));
+  } catch (e) {
+    logs.push('当天行情读取失败: ' + (e instanceof Error ? e.message : String(e)));
+  }
 
   const uniStart = cal.length > days
     ? cal[cal.length - days]
