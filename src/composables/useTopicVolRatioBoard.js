@@ -3015,18 +3015,32 @@ export function useTopicVolRatioBoard() {
       //     · rows        = 当天看板行集（与「合计 N 行」同一份，`_boardTotal.rows`）
       //     · todayMap    = 今日 30日涨幅（9:25 竞价口径）全市场（值可 {pct}）
       //     · prevCloseMap = 昨日收盘口径 30 日涨幅全市场（⚠️ 只认数字 Map，见 .pcts）
+      //   ★ [SCREEN-SCOPE 2026-12-21 用户拍板] 名次变化的 Δ 口径退役：全市场 → 今日屏幕行。
+      //     用户 12-21 报障「12-18 汇源通信只变化 +5 没到 +8，却命中第48条（选股算 +53）」：
+      //     看板屏幕 Δ 已改成【今日屏幕行】口径，选股侧却还在全市场算 ⇒ 两把尺子没联动。
+      //     ⇒ 这里把 `todayFullMap` 从全市场收窄成【当天看板行集】（与 view-decorate#applyRangeRankDelta
+      //       的 SCREEN-SCOPE 对称）；delta 在「今日屏幕行 ∩ 昨日有名次」内算，屏幕行外的票不再干扰。
+      //     ⛔ buildBoardRankTable 本体不动（仍只有本调用点），阈值 Δ≥8 不变；市龙一 / 主板名次用它不受影响。
       //   §10：日期对不上 / 名次表读不到 ⇒ table=null ⇒ 规则层 status='no-table' 不触发（⛔ 不拿旧日期顶替）。
       const _r30WeakTable = (function() {
         const _rows = (_boardTotal && Array.isArray(_boardTotal.rows)) ? _boardTotal.rows : null;
         const _todayMap = (r30WeakTodayDate.value === d) ? r30WeakTodayMap.value : null;
         const _prevMap = (pd && r30WeakPrevDate.value === pd) ? r30WeakPrevPcts.value : null;
         if (!_rows || !_rows.length || !_todayMap) return null;
+        // 今日屏幕行 Map：只保留当天看板行集里的票，⛔ 不再把全市场 710 只交给 delta
+        const _screenMap = new Map();
+        _rows.forEach(function(r) {
+          const nm = String((r && r.stock) || '').trim();
+          if (!nm) return;
+          const v = _todayMap.get(nm);
+          if (v !== undefined) _screenMap.set(nm, v);
+        });
         try {
           return buildBoardRankTable({
             date: d,
             rows: _rows,
             todayMap: _todayMap,
-            todayFullMap: _todayMap,
+            todayFullMap: _screenMap,
             prevCloseMap: _prevMap
           });
         } catch (e) {

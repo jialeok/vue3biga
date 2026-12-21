@@ -318,6 +318,43 @@ describe('第四十八条 · judgeRange30WeakCatchup（§10 判不出 ≠ 没有
 });
 
 describe('第四十八条 · golden case（真实日期，走 buildBoardRankTable 唯一名次实现）', () => {
+  // ★ [SCREEN-SCOPE 2026-12-21] 本组 golden case 的 delta 由夹具按【当时的全市场口径】给定，
+  //   测的是「判定函数在给定 delta 时的行为」—— 判定函数本体与阈值 Δ≥8 未变，故这些用例保留。
+  //   ★ 新口径（2026-12-21 用户拍板）：delta 改由【调用点】按【今日屏幕行】口径喂进来
+  //   （useTopicVolRatioBoard#_r30WeakTable 收窄 todayFullMap），屏幕行外票不再干扰。
+  //   下面新增一条「屏幕行口径小 Δ」用例，验证 Δ<8 时 no-pick 不触发（汇源通信 +5 场景）。
+  it('★ [SCREEN-SCOPE 12-21] 屏幕行口径下 11~15 名 Δ 都是小值（汇源通信 +1）⇒ no-pick、不命中第48条', () => {
+    // 15 只主板票：市龙一第 1 名（95.84% <100% gate 成立）；汇源通信排第 12（在 11~15 名池内）
+    const rows = [];
+    const todayMap = new Map();
+    const prevMap = new Map();
+    for (let i = 1; i <= 15; i++) {
+      const code = '6000' + String(i).padStart(2, '0');
+      const nm = '票' + String(i).padStart(2, '0');
+      rows.push({ stock: nm, code: code });
+      todayMap.set(nm, 100 - i);           // 今日：票01(99) > 票02(98) > ... 汇源通信换成票12
+      prevMap.set(nm, 100 - i);            // 昨日完全相同 ⇒ 所有 Δ=0
+    }
+    // 把票12 换成 汇源通信（真实代码），验证屏幕行口径下它 Δ 小
+    rows[11] = { stock: '汇源通信', code: '000586' };
+    todayMap.delete('票12'); prevMap.delete('票12');
+    todayMap.set('汇源通信', 88);          // 今日第 12
+    prevMap.set('汇源通信', 87);           // 昨日：88 的名次 → 也在第 12 附近 ⇒ Δ≈+1（<8）
+    const tbl = buildBoardRankTable({
+      date: '2026-12-18', rows: rows, todayMap: todayMap,
+      todayFullMap: todayMap,   // 屏幕行口径（收窄后）
+      prevCloseMap: prevMap
+    });
+    const hy = _row(tbl, '汇源通信');
+    expect(hy.rank).toBeGreaterThanOrEqual(11);
+    expect(hy.rank).toBeLessThanOrEqual(15);
+    expect(Math.abs(hy.delta)).toBeLessThan(8);   // 屏幕行口径小位移
+    const r = judgeRange30WeakCatchup(tbl);
+    expect(r.gate).toBe(true);
+    expect(r.ok).toBe(false);
+    expect(r.status).toBe(RANGE30_WEAK_STATUS.NO_PICK);
+  });
+
   it('12-16：市龙一 东方海洋 98.18% ⇒ 选中 二六三（主板第 11 名，Δ+11）；大连热电（第 14 名，Δ+73）名次靠后不选', () => {
     const tbl = _golden1216();
     // 夹具自证：非主板 康力源 不占主板名次 ⇒ 二六三仍是主板第 11 名
@@ -784,6 +821,9 @@ describe('第四十八条 · 接线锁（静态断言）', () => {
     expect(COMPOSABLE).toContain('readAuctionLegRange30Pct(d)');
     expect(COMPOSABLE).toContain("ensurePrevRankTable(pd, 'close', 'r30')");
     expect(COMPOSABLE).toContain('buildBoardRankTable({');
+    // ★ [SCREEN-SCOPE 12-21] 钉住「delta 用屏幕行口径」：todayFullMap 必须是收窄后的 _screenMap，
+    //   ⛔ 不许退回去传全市场 _todayMap（那会让汇源通信算出 +53 而非屏幕的 +5）
+    expect(COMPOSABLE).toContain('todayFullMap: _screenMap');
     expect(COMPOSABLE).toContain('range30Weak: { table: _r30WeakTable, date: d, prevDate: pd || \'\' }');
     expect(COMPOSABLE).toContain('void r30WeakTodayMap.value;');
     expect(COMPOSABLE).toContain('void r30WeakPrevPcts.value;');
@@ -797,8 +837,8 @@ describe('第四十八条 · 接线锁（静态断言）', () => {
     expect(SETTLE).toContain("missing.push('30日涨幅竞价名次表（第48条）');");
   });
 
-  it('规则版本已 bump 到 99（真实 30 日竞价腿 + 历史日重算 + 升 sw）', function() {
-    expect(SNAPSHOT).toContain('export const TVRB_RULES_VERSION = 99;');
+  it('规则版本已 bump 到 100（★ 12-21 Δ 口径退役全市场→屏幕行，历史日重算 + 升 sw）', function() {
+    expect(SNAPSHOT).toContain('export const TVRB_RULES_VERSION = 100;');
   });
 
   it('手册有第四十八条全文；门面导出判定与文案；视图 / 样式各自独立', function() {
