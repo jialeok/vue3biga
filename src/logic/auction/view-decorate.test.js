@@ -52,6 +52,9 @@ vi.mock('./prev-rank-table.js', () => ({
   PREV_RANK_KIND_20: 'r20',
   PREV_RANK_KIND_30: 'r30',
 }));
+vi.mock('./range30-auction-leg.js', () => ({
+  resolveRange30Leg: () => 'auc',
+}));
 vi.mock('./range-rank-delta.js', () => ({
   buildRangeRankDelta: (todayMap, prevRec) => {
     h.deltaCalls.push({ todayMap, prevRec });
@@ -124,6 +127,41 @@ describe('[DECORATE] 区间涨幅名次变化（10日 / 20日 / 30日 共用）'
     const items = [{ stock: '', index: 0 }];
     applyRangeRankDelta(items, { sortState: on, topicOnlyMode: false, currentDate: '2026-11-05', range20MapOf: () => new Map() });
     expect(items[0].rangeRankDeltaText).toBeUndefined();
+  });
+
+  it('★ [SCREEN-SCOPE 12-21] 传给纯函数的集合 = 今日屏幕行，⛔ 不是全市场 Map（+100/+200 根因）', () => {
+    // 模拟全市场 710 只的 Map，屏幕只显示 A / B 两行
+    const full = new Map([
+      ['A', { pct: 10, days: 20 }], ['B', { pct: 8, days: 20 }],
+      ['C', { pct: 6, days: 20 }], ['D', { pct: 4, days: 20 }], ['E', { pct: 2, days: 20 }]
+    ]);
+    const items = mkItems(['A', 'B']);
+    applyRangeRankDelta(items, {
+      sortState: on, topicOnlyMode: false, currentDate: '2026-11-05', range20MapOf: () => full
+    });
+    const passed = h.deltaCalls[0].todayMap;
+    expect(passed).toBeInstanceOf(Map);
+    expect(passed.size).toBe(2);              // 只收屏幕 2 行，全表 5 只被挡在外面
+    expect(passed.has('A')).toBe(true);
+    expect(passed.has('B')).toBe(true);
+    expect(passed.has('C')).toBe(false);      // ⛔ 屏幕外票不进集合
+    expect(passed).not.toBe(full);            // 必须是新 Map，不是原表引用
+  });
+
+  it('★ [SCREEN-SCOPE 12-21] 只收「屏幕行 ∩ 今日 Map 有条目」，null 值原样透传由纯函数判不出', () => {
+    const full = new Map([
+      ['A', { pct: 10, days: 20 }],
+      ['B', { pct: null, days: 20 }],   // 屏幕有 B 行，但今日判不出
+      ['C', { pct: 6, days: 20 }]
+    ]);
+    const items = mkItems(['A', 'B', 'C']);   // 3 行都在屏幕上
+    applyRangeRankDelta(items, {
+      sortState: on, topicOnlyMode: false, currentDate: '2026-11-05', range20MapOf: () => full
+    });
+    const passed = h.deltaCalls[0].todayMap;
+    expect(passed.size).toBe(3);              // B 有屏幕行 ⇒ 进集合（值原样带 null，纯函数自己判不出）
+    expect(passed.get('B').pct).toBe(null);   // 原值透传，⛔ 不改写成 0 或别的
+    expect(passed.get('A').pct).toBe(10);
   });
 
   it('★ 单独打开 30日涨幅 ⇒ 走 r30 分支（取 range30MapOf，基准仍昨收），惰性不碰另两个 Map', () => {

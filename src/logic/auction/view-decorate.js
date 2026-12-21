@@ -31,6 +31,7 @@ import { buildTopicStatsMap } from './topic-stats.js';
 import { buildMainBoardSeq } from './board-seq.js';
 import { sealLotsOf } from './seal-volume.js';
 import { getPrevRankTable, resolvePrevRankLeg, resolveTodayLeg, PREV_LEG_AUC, PREV_RANK_KIND_10, PREV_RANK_KIND_20, PREV_RANK_KIND_30 } from './prev-rank-table.js';
+import { resolveRange30Leg } from './range30-auction-leg.js';
 import { buildRangeRankDelta, RANGE_DELTA_UNKNOWN_TEXT } from './range-rank-delta.js';
 
 /**
@@ -81,12 +82,29 @@ export function applyRangeRankDelta(items, o) {
 
   const currentDate = o.currentDate;
   const _todayMap = typeof _mapOf === 'function' ? _mapOf() : null;
+  // [SCREEN-SCOPE 2026-12-21 用户口径] 名次变化的可比集合 = 【今日屏幕行】，不是全市场 Map。
+  //   用户原话「只对比上个交易日，幅度不可能这么大」—— 全市场 710 只重排会算出 +160/-310，
+  //   而屏幕只有 ~39 行，名次位移天然该在几十以内（10-28 原举例 +6/-7）。
+  //   本模块拿到的 items 就是最终渲染顺序（fullOrder），只把屏幕上看得见的票交给纯函数；
+  //   ⛔ 不要图省事把 _todayMap 整个传下去 —— 那正是本次 +100/+200 的根因。
+  //   仍是「同一集合内两天各自重排」（range-rank-delta 的纪律不变），只是集合从全表换成屏幕。
+  const _screenMap = new Map();
+  if (_todayMap && typeof _todayMap.forEach === 'function') {
+    items.forEach(function(it) {
+      const nm = String((it && it.stock) || '').trim();
+      if (!nm) return;
+      const v = _todayMap.get(nm);
+      if (v) _screenMap.set(nm, v);   // 今日判不出（无值）⇒ 不进集合 ⇒ 行上 '—'（§10）
+    });
+  }
   const _prevDate = getPreviousTradingDay(currentDate);
   // 基准恒 close；今天这列的口径【只用来拼文案】，两个语义别合并（见 prev-rank-table.js）
   const _prevLeg = resolvePrevRankLeg();
-  const _todayLeg = resolveTodayLeg(currentDate, _s.byAuctionLeg);
+  const _todayLeg = _kind === PREV_RANK_KIND_30
+    ? resolveRange30Leg(currentDate, _s.byAuctionLeg)
+    : resolveTodayLeg(currentDate, _s.byAuctionLeg);
   const _prevRec = _prevDate ? getPrevRankTable(_prevDate, _prevLeg, _kind) : null;
-  const _deltaMap = buildRangeRankDelta(_todayMap, _prevRec);
+  const _deltaMap = buildRangeRankDelta(_screenMap, _prevRec);
   // 文案在这里拼好（§21 模板零计算）：两边各写清是哪把尺子，用户才能【一眼分辨】
   //   （原话「这样才能分辨出来」「不要搞混了」）。
   const _todayText = _todayLeg === PREV_LEG_AUC ? '今·9:26竞价口径' : '今·收盘口径';
