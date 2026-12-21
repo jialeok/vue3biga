@@ -1,7 +1,7 @@
 -- create_range30_cron.sql — 「30 日涨幅 · 宽池」预计算的定时触发（pg_cron + pg_net）
 -- ============================================================
 -- 配套 Edge Function：`range30-precompute`（代码见 supabase/functions/range30-precompute/index.ts）
--- 本文件只做一件事：按北京时间把该函数叫起来三次（两条开盘前 + 一条收盘后）。
+-- 本文件按北京时间把该函数叫起来：开盘前主算 / 补漏 / **名单后补漏** + 收盘覆盖等。
 --
 -- ★ 用户硬指标（2026-12-11）：「每天 9 点 26 分全部拿到数据，不能和其它任务冲突，
 --   导致获取数据失败不能正常运行。」
@@ -11,15 +11,23 @@
 --   ⚠️ 唯一无法提前的是「今天才首次进名单的新面孔」——它 9:25 才有名单，物理上只能 9:26 补，
 --     那几只由 Worker 的 09:26/09:27 用 4 次批量请求补（本函数的构建池里天然没有它们）。
 --
+-- ★★ [R30-OPEN-RETRY 2026-12-21 用户报障「下面那些股票 30日涨幅没数值」] 新增 09:35 补漏：
+--   12-21 实测四层同时失守：09:05/09:20 宽池 701 行（不含当天新进名单的 7 只）、
+--   Worker 09:26/09:27 两条 cron 都没跑、GitHub Actions 09:35 宽池也没跑 ⇒ 那 7 只整天空白。
+--   ⇒ 在**已验证稳定的 pg_cron**上再加一趟 09:35 `mode=open`：此刻 9:25 名单已落库，
+--   本函数候选池 = 当天名单 ∪ 近 40 日名单 ⇒ 新面孔一并补齐；常态已全覆盖 ⇒ 3 次只读秒退。
+--   （Worker 的 09:27 gate 也同步修成「按当天名单逐只核对」，见 workers/bidding-auto-fetch/index.js）
+--
 -- ★ 冲突矩阵（北京时间 · 谁 · 上游用量）—— ⛔ 改时点前先看这张表
 --   09:05  本 cron #1（30日宽池主算）     同花顺批量 ≈69 次，≈60s，09:06 前结束
 --   09:20  本 cron #2（30日宽池补漏）     已齐 ⇒ 只读日历+名单（3 次请求）秒退；有洞才补那几只
 --   09:25  20 日涨幅 auc 轮（range20）    数百次 —— 与上面两趟**不重叠**
 --   09:25~09:27  Worker（Cloudflare）     抓名单/量比/当天名单 30 日补位（≈4 次批量）
+--   09:35  本 cron #3（**名单后补漏**）  只补 9:25 后新进名单的票；常态 0 写入
 --   16:00/16:03  Worker 收盘轮            当天名单 30 日收盘覆盖（≈4 次批量）
 --   16:30  云端自愈（supabase-heal）      DB 侧为主
---   16:40  本 cron #3（30日宽池收盘）     ≈69 次，与 16:03 间隔 37 分钟
---   ⇒ 三条任务都是幂等 upsert（主键 date,stock,leg），即使意外重叠也只会算出同一个值，
+--   16:40  本 cron #4（30日宽池收盘）     ≈69 次，与 16:03 间隔 37 分钟
+--   ⇒ 各趟都是幂等 upsert（主键 date,stock,leg），即使意外重叠也只会算出同一个值，
 --     不会互相「覆盖成空」（本函数只 upsert 真算出来的行，算不出一律不写）。
 --
 -- ★ 为什么迁到 pg_cron（2026-12-11 用户口径）
@@ -32,7 +40,8 @@
 --
 -- ★★ 三条「谁写 stock_range30_pct（leg='close'）」—— ⛔ 别记混，也别新增第四个写入方
 --   ① 本 cron → range30-precompute（**宽池主路径**，≈680 只 = 当天名单 ∪ 近 40 个交易日名单）
---        · 09:05 / 09:20，mode=open ：窗口末日 = 上一个交易日 ⇒ 写「截至昨收」，**只填空不覆盖**；
+--        · 09:05 / 09:20 / 09:35，mode=open：窗口末日 = 上一个交易日 ⇒ 写「截至昨收」，**只填空不覆盖**；
+--          09:35 那趟在 9:25 名单落库之后，专治当天新进名单的票（12-21 事故）。
 --        · 16:40，mode=close：窗口末日 = 今天 ⇒ 写当天真实收盘，**覆盖**当天所有行。
 --   ② Cloudflare Worker（workers/bidding-auto-fetch/logic/range30-fill.js，**只算当天名单 ≈100 只**）
 --        · 09:26 / 09:27 只填空（同为「截至昨收」口径）；16:03 收盘覆盖。
@@ -120,7 +129,32 @@ select cron.schedule(
   $job$
 );
 
--- ⑤ 任务三：收盘后（北京 16:40）—— 写当天真实收盘，覆盖
+-- ★★ [R30-OPEN-RETRY 2026-12-21] 任务三：名单后补漏（北京 09:35）—— 只填空、不覆盖
+--    09:05/09:20 跑时 9:25 名单还没生成 ⇒ 「当天首次进名单的新面孔」不在宽池里；
+--    这一趟名单已齐，候选池自动带上它们。常态（09:26 Worker 已补齐）只读 3 次就秒退。
+--    ⛔ 不传 mode=close：开盘前必须写「截至昨收」，与 09:05/09:20 同口径。
+do $$
+begin
+  perform cron.unschedule('range30-open-retry');
+exception when others then null;
+end $$;
+select cron.schedule(
+  'range30-open-retry',
+  '35 1 * * 1-5',  -- UTC 01:35 周一~周五 = 北京 09:35
+  $job$
+  select net.http_post(
+    url := 'https://tonqfgeyxnnwicjopshn.supabase.co/functions/v1/range30-precompute?token=range30-cron-2026&mode=open',
+    headers := jsonb_build_object(
+      'Content-Type', 'application/json',
+      'Authorization', 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRvbnFmZ2V5eG5ud2ljam9wc2huIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg2NjY3NzEsImV4cCI6MjA5NDI0Mjc3MX0.el-W10JIjr9iQXEKNxV7nLNdhZfOQp6waTY7ZSH27Jg'
+    ),
+    body := '{}'::jsonb,
+    timeout_milliseconds := 120000
+  );
+  $job$
+);
+
+-- ⑤ 任务四：收盘后（北京 16:40）—— 写当天真实收盘，覆盖
 --    为什么是 16:40：同花顺日线实测 16:40 已有当天那根（腾讯前复权日线 16:20 还没有，
 --    那正是历史上「days=29 / 算成截至昨收」的来源）；与 Worker 16:03 收盘轮隔 37 分钟，不抢上游。
 select cron.schedule(
@@ -216,8 +250,8 @@ select cron.schedule(
 );
 
 -- ============ 部署后自检（在 SQL Editor 里逐条跑）============
--- 六条任务是否已登记（range30-open / range30-retry / range30-close / range30-r20auc /
---   range30-r20auc-retry / range30-heal，应全部 active=t）：
+-- 七条任务是否已登记（range30-open / range30-retry / range30-open-retry / range30-close /
+--   range30-r20auc / range30-r20auc-retry / range30-heal，应全部 active=t）：
 --   select jobname, schedule, active from cron.job where jobname like 'range30-%' order by jobname;
 -- 最近触发记录（status 应为 succeeded）：
 --   select jobname, status, start_time from cron.job_run_details

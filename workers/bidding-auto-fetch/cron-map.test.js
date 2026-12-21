@@ -152,4 +152,25 @@ describe('[CLOUD-0927-HEAL] cron ↔ point 映射必须双向一致', () => {
     expect(INDEX).toContain('persistRunResult');             // 运行日志
     expect(INDEX).toContain('[CLOUD-0927-HEAL]');            // 上线标记（字符串字面量）
   });
+
+  // ★★ [R30-0927-PARTIAL 2026-12-21 用户报障] 宽池已有行 ≠ 当天名单已补齐。
+  //   12-21 实测：宽池 09:05/09:20 写 701 行，但当天新进名单的 7 只没行；
+  //   09:26 那趟 cron 没跑，旧 9:27 兜底又用 `exist.size > 0` 直接跳过 ⇒ 整天空白。
+  //   ⇒ 静态锁住「9:27 必须真的调用逐只补缺器」，⛔ 不许再用行数闸门短路它。
+  it('[R30-0927-PARTIAL] 9:27 兜底按当天名单逐只核对，⛔ 不许用「当天已有行」短路', () => {
+    const at = INDEX.indexOf("if (point === 'snapshot') {");
+    expect(at).toBeGreaterThan(-1);
+    const next = INDEX.indexOf('\n  if (point === ', at + 10);
+    expect(next).toBeGreaterThan(at);
+    // 注释里会复盘旧闸门，判据只看真代码（⛔ 不能断言注释，esbuild 会删注释）
+    const body = INDEX.slice(at, next)
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\/\/.*$/gm, '');
+    expect(body).toContain('await runRange30Fill(env,');
+    expect(body).not.toContain('readRange30StocksForDate');
+    expect(body).not.toContain('exist.size > 0');
+    // 只填空不覆盖：收盘口径仍由 16:03 那趟负责，⛔ 9:27 不许写 overwrite=true
+    expect(body).toMatch(/endAtDate: false, overwrite: false/);
+    expect(INDEX).toContain('[R30-0927-PARTIAL 2026-12-21');
+  });
 });

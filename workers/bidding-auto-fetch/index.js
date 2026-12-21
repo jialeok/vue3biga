@@ -74,7 +74,7 @@ import { runJiwangCloseWrite } from './logic/jiwang-close-write.js';
 import { runPresenceRecompute } from './logic/presence-recompute.js';
 // [RUNLOG 2026-09-30] 把每轮的完整日志（含 ⏱ 埋点）落库到 bidding_fetch_log，
 //   否则 CF Worker 的埋点只进 Cloudflare Dashboard，事后无法复盘「9:26 为什么没数据」。
-import { writeRunLog, readMarketMetricsForDate, readRange30StocksForDate } from './data/supabase-write.js';
+import { writeRunLog, readMarketMetricsForDate } from './data/supabase-write.js';
 import { RANGE20_MIN_TARGETS } from '../../src/logic/auction/range-window.js';
 
 function jsonResponse(obj, status) {
@@ -692,26 +692,27 @@ async function dispatch(point, env, logs, opts) {
     //     ⇒ 三层同时失守 ⇒ `stock_range30_pct(2026-11-30)` **0 行** ⇒ 用户看到的是一整列空白。
     //
     //   ⇒ 9:27 是开盘前最后一个云端时点，必须在这里也能兜一次（与上面 20 日涨幅同一个道理）。
-    //   ⚠️ 成本控制：正常日 09:26 已补好，这里只花 **1 次查询** 确认「当天已有行」就返回，
-    //      ⛔ 不做第二遍全量补（那会白烧 10+ 次同花顺配额）；
-    //      只有当天一行都没有（= 09:26 真的丢了）才走完整补数，且仍然**只填空不覆盖**。
+    //
+    // ★★ [R30-0927-PARTIAL 2026-12-21 用户报障「下面那些股票 30日涨幅没数值、排名变化也不显示」]
+    //   根因（生产取证，不是渲染问题）：
+    //     · 09:05 / 09:20 Edge 宽池已写 701 行，但**当天新进名单的 7 只不在近 40 日宽池里**
+    //       （三星新材 / 中广核技 / 巨轮智能 / 扬州金泉 / 海能达 / 粤宏远Ａ / 茂硕电源）；
+    //     · 09:26 ladder26 那趟 Cloudflare cron 没跑（bidding_fetch_log 无记录）⇒ 当天名单没补；
+    //     · 旧 9:27 兜底用 `exist.size > 0` 当闸门：宽池已有 701 行 ⇒ 直接跳过，
+    //       ⛔ 完全没核对「当天名单里谁还缺行」⇒ 这 7 只整天空白，前端腾讯兜底又是 501 WAF。
+    //   ⇒ 判据必须从「当天**有**行吗」改成「当天名单 ∪ 行情里的票**都**有行吗」。
+    //   `runRange30Fill` 内部本来就按 targets 逐只算 need（缺谁补谁、已有行不覆盖），
+    //   它自己在 need=0 时只花 3 次查询就返回 ⇒ 这里⛔ 不许再用行数短路它（那是「整类漏票」的病根）。
+    //   ⚠️ 成本控制：正常日 09:26 已补齐 ⇒ 本轮 3 次只读查询、**0 次同花顺请求**；
+    //      只有真缺票才按缺的只数发批量请求，且仍然**只填空不覆盖**。
     //   ⚠️ 与 09:26 完全幂等：同一 (date,stock,leg) 算出同一个值，重复写没有副作用（§32）。
     let r30_27 = { ok: false, written: 0, skipped: '未执行', logs: ['[r30-0927] 未执行'] };
     try {
-      const exist = await readRange30StocksForDate(env, date || beijingToday());
-      if (exist.size > 0) {
-        r30_27 = {
-          ok: true, written: 0,
-          skipped: '当天已有 ' + exist.size + ' 行 ⇒ 不重复补（省同花顺配额）',
-          logs: ['[r30-0927] ✅ 当天 stock_range30_pct 已有 ' + exist.size + ' 行 ⇒ 0 请求']
-        };
-      } else {
-        r30_27 = await runRange30Fill(env, {
-          date: date, logs: [], endAtDate: false, overwrite: false
-        });
-        r30_27.logs = ['[r30-0927] ⚠️ 当天一行 30 日涨幅都没有（09:26 那趟丢了）⇒ 9:27 兜底补数']
-          .concat(r30_27.logs || []);
-      }
+      r30_27 = await runRange30Fill(env, {
+        date: date, logs: [], endAtDate: false, overwrite: false
+      });
+      r30_27.logs = ['[r30-0927] 9:27 兜底：按「当天名单 ∪ 行情」逐只核对覆盖，缺谁补谁']
+        .concat(r30_27.logs || []);
       console.log('[auto-fetch] [R30-0927-BACKUP] 30 日涨幅兜底: ok=' + r30_27.ok +
         ' written=' + r30_27.written + ' skipped=' + (r30_27.skipped || '') +
         ' 日志=' + JSON.stringify(r30_27.logs || []));
@@ -736,9 +737,9 @@ async function dispatch(point, env, logs, opts) {
       range20Targets: r20.targets === undefined ? null : r20.targets,
       range20Covered: r20.covered === undefined ? null : r20.covered,
       range20Skipped: r20.skipped || '',
-      // ★★ [R30-0927-BACKUP 2026-11-30] 9:27 的 30 日涨幅兜底留痕。
-      //   验收口径：range30Written>0 = 这一趟真的把「09:26 丢掉的那天」补回来了；
-      //   0 且 range30.skip 含「当天已有 N 行」= 正常日，09:26 已补好（幂等跳过）。
+      // ★★ [R30-0927-BACKUP 2026-11-30 / 2026-12-21] 9:27 的 30 日涨幅兜底留痕。
+      //   验收口径：range30Written>0 = 这一趟真的把当天名单里缺的行补回来了（哪怕宽池已有几百行）；
+      //   0 且 range30.skip 含「已全覆盖」= 正常日，09:26 已补好（幂等跳过，0 次上游请求）。
       //   ⛔ 别只看 ok：ok=false 时看 range30.logs 是「同花顺批量失败」还是「交易日序列不足」。
       range30: r30_27,
       range30Written: r30_27.written === undefined ? null : r30_27.written,

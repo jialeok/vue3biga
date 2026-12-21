@@ -59,6 +59,29 @@ describe('runRange30Fill — 当天名单补位（新面孔不再整天空白）
     expect(h.upserted[0].every(x => x.leg === 'close' && x.date === '2026-11-20')).toBe(true);
   });
 
+  // ★★ [R30-0927-PARTIAL 2026-12-21 用户报障「下面那些股票 30日涨幅没数值」]
+  //   宽池 Edge 已写 701 行，但当天名单里的 7 只新面孔不在宽池里；
+  //   09:26 没跑 + 9:27 旧闸门「exist.size>0 ⇒ 跳过」⇒ 这 7 只整天空白。
+  //   本例锁住正确的兜底判据：行多不等于覆盖全，缺谁补谁、已有的一根不碰。
+  it('★ 12-21 场景：宽池已有 701 行但当天名单缺 7 只 ⇒ 7 只全补，已有行不覆盖', async () => {
+    const newFaces = ['三星新材', '中广核技', '巨轮智能', '扬州金泉', '海能达', '粤宏远Ａ', '茂硕电源'];
+    h.have = new Array(701).fill(0).map((_, i) => '宽池票' + i);
+    h.wl = newFaces.concat(['九安医疗']).map((name, i) => ({ name, code: String(600100 + i) }));
+    h.metrics = h.wl.map(x => ({ name: x.name, code: x.code, auc_pct_chg: '+1.00' }));
+    h.have.push('九安医疗');
+    newFaces.forEach((name, i) => {
+      h.bars.set(String(600100 + i), barsFor(String(600100 + i), 100, 112));
+    });
+    const r = await runRange30Fill({}, { date: '2026-12-21', endAtDate: false, overwrite: false });
+    expect(r.ok).toBe(true);
+    expect(r.targets).toBe(8);
+    expect(r.need).toBe(7);
+    expect(r.written).toBe(7);
+    expect(h.upserted).toHaveLength(1);
+    expect(h.upserted[0].map(x => x.stock).sort()).toEqual(newFaces.slice().sort());
+    expect(h.upserted[0].every(x => x.leg === 'close' && x.date === '2026-12-21' && x.days === 30)).toBe(true);
+  });
+
   it('★ 已有行默认不覆盖；overwrite=true 才重算（16:03 收盘口径）', async () => {
     h.wl = [{ name: '盛剑科技', code: '603155' }];
     h.metrics = [{ name: '盛剑科技', code: '603155' }];
