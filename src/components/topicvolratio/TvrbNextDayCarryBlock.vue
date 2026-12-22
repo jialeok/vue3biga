@@ -27,7 +27,7 @@
   ── 数据形状（`out.nextDayCarry`，来源见 nextday-buy.js#buildNextDayCarryBlock）──────
     nextDayCarrySrcDate : string   选票日（= 上一交易日）
     reason              : string   一句话理由（展开面板首行）
-    picks : [{ seq, name, code, pctText, buyActionTag, actionNote }]
+    picks : [{ seq, name, code, pctText, buyActionTag, extraActionTags, actionNote }]
     notes : string[]               展开面板的说明条目（含「延迟一天更准」原话口径）
 -->
 <template>
@@ -51,6 +51,14 @@
     >
       <span class="tvrb-ndc-name tvrb-selectable">{{ p.name }}</span>
       <span class="tvrb-ndc-tag">{{ p.buyActionTag || '继承买' }}</span>
+      <!-- ★★ [NEXT-DAY-BID 2026-12-22 用户口径] 【继承买】旁边并列的【竞价买入】标签
+           （= 今天什么时段买 + 为什么；文案 / 配色全由 Logic 层给，§21 模板零计算） -->
+      <span
+        v-for="(t, ti) in (p.extraActionTags || [])"
+        :key="'ndc-extra-' + ti"
+        class="tvrb-ndc-tag"
+        :class="'tvrb-ndc-tag-' + (t.tone || 'now')"
+      >{{ t.tag }}</span>
       <span
         v-if="p.code"
         class="tvrb-ndc-meta"
@@ -167,6 +175,12 @@ const open = ref(false);
     line-height: 1.5;
     color: #92400e;
     white-space: nowrap;
+}
+
+/* 【竞价买入】= 决策看板「竞价买」同一档红色（`.tvrb-action-now` 同色 #dc2626） */
+.tvrb-ndc-tag.tvrb-ndc-tag-now {
+    background: #dc2626;
+    color: #fff;
 }
 
 .tvrb-ndc-meta {

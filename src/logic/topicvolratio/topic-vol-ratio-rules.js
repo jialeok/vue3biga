@@ -108,6 +108,8 @@ export {
   NEXT_DAY_BUY_TAG, NEXT_DAY_BUY_TONE,
   // ★★ [NEXT-DAY-BUY-2 2026-11-27 用户口径·九修] 次日承接块的标签 = 【继承买】（区分「昨天选、今天买」）
   NEXT_DAY_CARRY_TAG, NEXT_DAY_CARRY_TONE,
+  // ★★ [NEXT-DAY-BID 2026-12-22 用户口径·十修] 次日承接块并列第二枚标签 = 【竞价买入】（只加标签/文字）
+  NEXT_DAY_BID_TAG, NEXT_DAY_BID_TONE,
   NEW_DRAGON_LOOKBACK_DAYS, NEW_DRAGON_CERTIFY_TOP_N, NEW_DRAGON_FAMILY_MIN_COUNT, RANGE10_BACKUP_TONE, RANGE10_BACKUP_TAG, RANGE10_BACKUP_LABEL,
   // ★★ [ABNORMAL-10D 2026-11-13 用户口径] 第三十四条【监管异动】的常量
   //   ★ [2026-11-26] 旧的 `TVRB_RANGE10_CAP` / `TVRB_RANGE10_ABNORMAL` 已随旧口径一起删除，
@@ -170,3 +172,11 @@ export {
 
 // 原文件里的「纯转出」语句（`export { X };`）—— 符号本就不定义在本模块，这里从来源原样转出。
 export { RANGE10_BACKUP_RULE_NO } from './range10-backup.js';
+
+// ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条【弱势市场补涨票】的判定 + 文案（纯函数）
+export {
+  judgeRange30WeakCatchup, range30WeakCatchupBuyNote, range30WeakCatchupGrayNote,
+  range30WeakCatchupSellNote, range30WeakCatchupHitNote,
+  RANGE30_WEAK_LEADER_MAX, RANGE30_CATCHUP_RANK_FROM, RANGE30_CATCHUP_RANK_TO,
+  RANGE30_CATCHUP_MIN_DELTA, RANGE30_WEAK_STATUS,
+} from './range30-weak-catchup.js';

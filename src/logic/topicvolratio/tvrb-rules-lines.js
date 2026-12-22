@@ -4,7 +4,7 @@
 // ⛔ 文案里的数字必须用 tvrb-constants.js 的常量拼接，不许写死 ——
 //   否则用户点开规则看到的条文与实际选股不一致（那比没有说明更坏）。
 
-import { TVRB_MIN_COUNT, TVRB_MID_MAX, TVRB_PICK_MID, TVRB_PICK_BIG, TVRB_TOPIC_LIMIT, TVRB_SMALL_TOPIC_MAX, TVRB_CASH_ALERT_AVG_VR, EBB_PICK_TAG, EBB_NO_BUY_TAG, EBB_SECOND_BUY_TAG, EBB_TOPIC_BAN_TAG, CASH_NO_BUY_TAG, WEAK_HUDDLE_TAG, WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG, LEADER_NEAR_TOPIC_NO_BUY_TAG, LEADER_NEAR_TOPIC_RULE_NO, CATCH_UP_TAG, CATCH_UP_RANK_FROM, CATCH_UP_RANK_TO, CATCH_UP_MIN_COUNT, CATCH_UP_MAX_COUNT, CATCH_UP_MIN_STREAK, TOPIC_LEADER_LIMITDOWN_TAG, TOPIC_LEADER_LIMITDOWN_NO_BUY_TAG, NEW_DRAGON_TAG, RANGE10_BACKUP_TAG, ABNORMAL_RULE_NO, ABNORMAL_NO_BUY_TAG, ABNORMAL_TOPIC_BAN_TAG, ABNORMAL_TOPIC_BAN_DAY_OFFSET, TOP30_HUDDLE_RULE_NO, TOP30_HUDDLE_TAG, TOP30_HUDDLE_TOP_N, TOP30_HUDDLE_PICK_COUNT, NEW_DRAGON_LIFE_RULE_NO, NEW_DRAGON_LIFE_TAG, NEW_DRAGON_LIFE_END_TAG, NEW_DRAGON_LIFE_DEV_WARN_RULE_NO, NEW_DRAGON_LIFE_DEV_WARN_TAG, R29_TOPIC_GATE_MIN_COUNT, R29_TOPIC_GATE_NO_BUY_TAG } from './tvrb-constants.js';
+import { TVRB_MIN_COUNT, TVRB_MID_MAX, TVRB_PICK_MID, TVRB_PICK_BIG, TVRB_TOPIC_LIMIT, TVRB_SMALL_TOPIC_MAX, TVRB_CASH_ALERT_AVG_VR, EBB_PICK_TAG, EBB_NO_BUY_TAG, EBB_SECOND_BUY_TAG, EBB_TOPIC_BAN_TAG, CASH_NO_BUY_TAG, WEAK_HUDDLE_TAG, WEAK_HUDDLE_LIMITDOWN_NO_BUY_TAG, LEADER_NEAR_TOPIC_NO_BUY_TAG, LEADER_NEAR_TOPIC_RULE_NO, CATCH_UP_TAG, CATCH_UP_RANK_FROM, CATCH_UP_RANK_TO, CATCH_UP_MIN_COUNT, CATCH_UP_MAX_COUNT, CATCH_UP_MIN_STREAK, TOPIC_LEADER_LIMITDOWN_TAG, TOPIC_LEADER_LIMITDOWN_NO_BUY_TAG, NEW_DRAGON_TAG, RANGE10_BACKUP_TAG, ABNORMAL_RULE_NO, ABNORMAL_NO_BUY_TAG, ABNORMAL_TOPIC_BAN_TAG, ABNORMAL_TOPIC_BAN_DAY_OFFSET, TOP30_HUDDLE_RULE_NO, TOP30_HUDDLE_TAG, TOP30_HUDDLE_TOP_N, TOP30_HUDDLE_PICK_COUNT, NEW_DRAGON_LIFE_RULE_NO, NEW_DRAGON_LIFE_TAG, NEW_DRAGON_LIFE_END_TAG, NEW_DRAGON_LIFE_DEV_WARN_RULE_NO, NEW_DRAGON_LIFE_DEV_WARN_TAG, R29_TOPIC_GATE_MIN_COUNT, R29_TOPIC_GATE_NO_BUY_TAG, NEXT_DAY_BUY_TAG, NEXT_DAY_CARRY_TAG, NEXT_DAY_BID_TAG } from './tvrb-constants.js';
 // ★★ [DEV-RULE 2026-11-25] 手册第三十四条换官方口径 / 新增三十六、三十六·b ——
 //   阈值与标签一律取自 deviation-rule-facts（⛔ 手册里不许写死 100 / 200 / 0.9 这些数字）。
 import {
@@ -40,6 +40,14 @@ import { PREV_REVERSAL_NO_BUY_TAG, PREV_REVERSAL_SELL_TAG } from './tvrb-constan
 import { SINGLE_LD_RULE_NO, SINGLE_LD_D1_MAX_TEXT, SINGLE_LD_AUC_MAX_TEXT } from './single-limitdown-low-open.js';
 import { SINGLE_LD_NO_BUY_TAG, SINGLE_LD_SELL_TAG,
   SINGLE_LD_TOPIC_RULE_NO, SINGLE_LD_TOPIC_NO_BUY_TAG, SINGLE_LD_TOPIC_SELL_TAG } from './tvrb-constants.js';
+// ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条【弱势市场补涨票】：
+//   阈值 / 名次区间 / 判定口径 → 判定模块；标签 / 编号 → tvrb-constants（⛔ 不写死 100 / 11 / 15 / 8）
+import {
+  RANGE30_WEAK_LEADER_MAX, RANGE30_CATCHUP_RANK_FROM, RANGE30_CATCHUP_RANK_TO, RANGE30_CATCHUP_MIN_DELTA
+} from './range30-weak-catchup.js';
+import {
+  RANGE30_WEAK_CATCHUP_RULE_NO, RANGE30_WEAK_CATCHUP_TAG,
+  RANGE30_WEAK_CATCHUP_NO_BUY_TAG, RANGE30_WEAK_CATCHUP_SELL_TAG } from './tvrb-constants.js';
 
 
 /**
@@ -467,7 +475,17 @@ export function buildTvrbRulesLines() {
       '★【判不出新龙 ⇒ 新龙行不出现，但收紧照旧】：若前八里【没有】符合条件的新龙（例如八只全是同一题材、' +
       '或八只近 20 日都上过榜），或 20日涨幅前八 / 历史榜还没读到 ⇒ 买点侧回落常规选股，' +
       '但仍然【只选排名第一的入选题材、只取一只】（老周期已结束，今天不可能再买两个题材）；' +
-      '说明区会如实写出原因与【八只去留】（谁为什么被排除）。',
+      '说明区会如实写出原因与【八只去留】（谁为什么被排除）。' +
+      // ── ★★ [NEXT-DAY-BUY / NEXT-DAY-BID 2026-11-27 八修·九修 + 2026-12-22 用户口径] 次日买 → 继承买 + 竞价买入 ──
+      '★【买点时间 · 次日买 → 继承买 + 竞价买入】（2026-11-27 八修 / 九修 + 2026-12-22 追加标签，判定与选票一字未改）：' +
+      '切换日 T（今天）：新龙照旧选出（谁被选中、选几只都不变），但标签写【' + NEXT_DAY_BUY_TAG + '】、' +
+      '股票名打删除符 ⇒ 今天只观察、⛔ 不下单（不进 `buyNames`，不算今天买过的票）；' +
+      '下一交易日 T+1：自动出现在买点侧顶部【次日承接 · 新龙】里，标签是【' + NEXT_DAY_CARRY_TAG + '】+【' + NEXT_DAY_BID_TAG + '】' +
+      '（【继承买】= 来源是上一交易日的第二十八条；【竞价买入】= 今天在竞价时段买 + 为什么）；' +
+      '⚠️ 灰色行（禁买 / 退潮牵连 / 逼近红线）一只都不继承；只继承一天，⛔ 不往明天再传。' +
+      '★【为什么是竞价买入】（2026-12-22 用户口径）：上交易日已经下杀过（或者昨天是烂板），今天迎来【弱转强】机会 ⇒ ' +
+      '需要在竞价买入 —— 竞价时间也是出手最果断的时机，也是判断主力决心、市场对新龙认可度的时刻；' +
+      '对用户来说这是非常不错的、性价比较高的买点。',
     // ── ★★ [TOPIC-INNER-SELECT 2026-11-17 用户口径 · 原话] 第二题材量比不达标 ⇒ 在【本题材内】按十日涨幅前十选票 ──
     '二十九、【十日涨幅 · 题材内选票】（第二十九条 · 排名第二题材量比不达标时的替换方式）' +
       '★★ 2026-11-17 口径重写：触发后【不再整块作废】，改成【在本题材内选票】。' +
@@ -1061,6 +1079,37 @@ export function buildTvrbRulesLines() {
       '⚠️ 与第46条【并列·延伸】：46 灰龙一自己、47 灰同题材其它票；46 的「不替补」仍指不换票顶替。' +
       '与第38条【并列】（触发源不同，38=市龙一偏离红线、47=题材龙一因46灰），同一行并列多枚标签、⛔ 不互相覆盖。' +
       '⚠️ §10：读不到 top20Hits / rank20 ⇒ 判不出谁是题材龙一 ⇒ 本条【不施加限制】并如实写进说明区。',
+    '四十八条、【弱势市场补涨票】（★ 2026-12-19 用户口径，编号 ' + RANGE30_WEAK_CATCHUP_RULE_NO + '）' +
+      '★ 用户原话（逐字）：「当天市龙一30日涨幅竞价口径小于100%，说明是弱势市场，原因是市龙头只打宽度，' +
+      '高度不够，不打高度情况下，选择市场补涨的票，从11-15名中挑选，排名变化≥8的票，如果出现多只，' +
+      '只选排名最靠前那只，作为当天股票列表补涨票。（那些避让条件也写下）。如果不出现按照旧规则走就可以了。' +
+      '……需要同时满足条件。」「这个规则不会当空仓通道，只要市龙一符合条件加上我说的个股排名范围内' +
+      '排名变化符合条件就触发。否则按照旧规则运行。」' +
+      '★ 触发（两条同时成立，缺一不算触发 —— 不出现就按旧规则照常跑，⛔ 不是空仓通道）：' +
+      '① 当天【市龙一】= 30日涨幅（9:25 竞价口径）主板第 1 名，它的涨幅【＜ ' + RANGE30_WEAK_LEADER_MAX +
+      '%】⇒ 弱势市场（龙头只打宽度、高度不够）；' +
+      '② 【主板名次 ' + RANGE30_CATCHUP_RANK_FROM + '~' + RANGE30_CATCHUP_RANK_TO + ' 名】（只算主板名次，' +
+      '非主板只是占位、没有序号）里，有【排名变化 ≥ ' + RANGE30_CATCHUP_MIN_DELTA + '】的票' +
+      '（排名变化 = 昨收盘口径名次 − 今竞价口径名次，今日屏幕行可比集合内算 ★ 2026-12-21 口径：原全市场已退役，与看板屏幕排名变化同一把尺子）。' +
+      '★ 动作：在满足②的票里【只取名次最靠前的那 1 只】，作为当天【' + RANGE30_WEAK_CATCHUP_TAG + '】买点' +
+      '（独立买点块，渲染在灰化容器之外；标签【' + RANGE30_WEAK_CATCHUP_TAG + '】）。' +
+      '★ 让路与避让（用户逐条拍板）：' +
+      '（a）本条命中 ⇒ 第二十八 / 二十九 / 三十 / 三十一 / 三十二 / 三十五条【今天全部让路、不出票】；' +
+      '（b）第三十七条【续命】只是持有规则，不受影响、保持不变；' +
+      '（c）第三十四条【全场空仓】更严，优先（异动日本条让位）；' +
+      '（d）第四十~四十三条新周期优先级更高，命中时清空本槽位；' +
+      '（e）叠加：常规题材块里【主板 11~15 名范围内、但不是选中那只】的票 ⇒ 灰化不买' +
+      '（标签【' + RANGE30_WEAK_CATCHUP_NO_BUY_TAG + '】，⛔ 不替补、⛔ 不顺延）；' +
+      '不在 11~15 名范围内的票 ⇒ 正常保留、照常显示（可叠加）；选中那只若也在题材块里 ⇒ 原行保留 + 独立块再加一行；' +
+      '（f）卖点侧同步（铁律 4）：被灰化行原来标【持有】的改【' + RANGE30_WEAK_CATCHUP_SELL_TAG + '】+ 同一句原因。' +
+      '★ 为什么（大白话）：市龙一都压不到 100%（龙头只打宽度、高度不够）说明是弱势市场；' +
+      '弱势里不打高度、改打低位补涨 —— 从主板 11~15 名里挑排名飞快上升（Δ ≥ ' + RANGE30_CATCHUP_MIN_DELTA +
+      '）且名次最靠前的那个，就是当天要买的补涨票。' +
+      '⚠️ 验证案例：08-04 柳钢股份（主板第 14、Δ+36）；12-16 二六三（第 11、Δ+11；同日候选还有' +
+      '大连热电第 14、Δ+73 ⇒ 只取名次最靠前的二六三，大连热电所在题材块里那只同步灰化，' +
+      '首开股份不在 11~15 名范围内 ⇒ 照常可买）；12-17 首开股份（第 14、Δ+44；当日空仓提醒照旧命中，' +
+      '第二十八 / 三十条里的铁流股份让路）；12-18 兰石重装（第 14、Δ+29；第二十九条十日候补让路）。' +
+      '⚠️ §10：30日涨幅（竞价口径）名次表 / 昨日收盘口径名次表读不到 ⇒ 本条【判不出 ⇒ 不触发、按旧规则运行】并如实写进说明区。',
     '三十三、【历史案例对照 · 用户口径复盘】' +
       '★ 用法：每次口径调整都对应下面某一天的真实数据。复核时先看是哪一天的哪一条，再看判定是否一致。' +
       '★（本节由用户要求长期维护：以后每次讨论到的实盘案例都追加在这里。）',

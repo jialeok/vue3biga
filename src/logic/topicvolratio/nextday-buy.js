@@ -49,7 +49,9 @@ import {
   NEXT_DAY_BUY_TAG,
   NEXT_DAY_BUY_TONE,
   NEXT_DAY_CARRY_TAG,
-  NEXT_DAY_CARRY_TONE
+  NEXT_DAY_CARRY_TONE,
+  NEXT_DAY_BID_TAG,
+  NEXT_DAY_BID_TONE
 } from './tvrb-constants.js';
 import { _num, _findMemberByName, _isBuyablePick } from './tvrb-utils.js';
 import { formatRangePct } from '../decision/decision-rules.js';
@@ -60,6 +62,18 @@ import { formatRangePct } from '../decision/decision-rules.js';
 export const NEXT_DAY_BUY_NOTE =
   '切换题材的【新龙延迟一天（= 今天）买】更准确：切换日那天老龙刚被二次确认退潮，杀跌还没走完；' +
   '隔一天刚好是第三天，老龙已经彻底杀完，新龙就从这一天开始吹响反攻号角。';
+
+/**
+ * ★★ [NEXT-DAY-BID 2026-12-22 用户口径 · 规则手册十修] 为什么【竞价买入】—— 唯一文案（买点侧 / 承接块共用）。
+ *
+ * 用户原话（逐字）：「说明理由上交易日下杀过后或者昨天是烂板，今天是弱转强机会，需要在竞价买入，
+ *   因为竞价时间也是出手最果断的时机，也是判断主力的决心和对新龙认可，对于用户来说这个是非常不错的
+ *   性价比较高的买点，标注在次日的继承旁边，并添加说明。」
+ */
+export const NEXT_DAY_BID_NOTE =
+  '【' + NEXT_DAY_BID_TAG + '】为什么要在竞价时段买：上交易日已经下杀过（或者昨天是烂板），' +
+  '今天迎来【弱转强】机会 ⇒ 需要在竞价买入。竞价时间也是出手最果断的时机，' +
+  '也是判断主力决心、市场对新龙认可度的时刻；对用户来说这是非常不错的、性价比较高的买点。';
 
 /**
  * 把第二十八条的买点块改成【次日买】（原地改，只动标签 / 旗子 / 文案，⛔ 一个票都不增删）。
@@ -88,15 +102,17 @@ export function markNextDayBuy(block, info) {
     p.nameDel = true;
     p.actionNote = String(p.actionNote || '') +
       ' ⏰【次日买】本只的选股结论成立，但【今天不下单】（股票名已打删除符）：' +
-      '按第二十八条口径把买点顺延到下一交易日。' + NEXT_DAY_BUY_NOTE;
+      '按第二十八条口径把买点顺延到下一交易日。' + NEXT_DAY_BUY_NOTE +
+      ' 下一交易日在【次日承接 · 新龙】里以【' + NEXT_DAY_CARRY_TAG + '】+【' + NEXT_DAY_BID_TAG +
+      '】出现 ⇒ 明天要在竞价时段买入。' + NEXT_DAY_BID_NOTE;
   });
   if (!Array.isArray(block.notes)) block.notes = [];
   block.notes.push('⏰【第二天才买 · 第二十八条】本块的选票结论【一个字都没改】' +
     '（谁被选中、选几只都照原规则），改的只是【买点时间】：' + dText +
     '今天只做观察、⛔ 不下单（股票名已打删除符 = 明天买，不是今天买）；' +
     '下一交易日会自动出现在买点侧顶部的【次日承接 · 新龙】里，标签是【' + NEXT_DAY_CARRY_TAG + '】' +
-    '（= 昨天选、今天买；与今天现选的票分开展示，来源一眼可辨）。' +
-    NEXT_DAY_BUY_NOTE);
+    ' + 【' + NEXT_DAY_BID_TAG + '】（= 昨天选、今天买；与今天现选的票分开展示，来源一眼可辨）。' +
+    NEXT_DAY_BUY_NOTE + NEXT_DAY_BID_NOTE);
   block.buyNextDay = true;
   block.buyNextDaySrcDate = d;
   return block;
@@ -192,11 +208,14 @@ export function buildNextDayCarryBlock(carry, list) {
       //   同一只票今天可能也被别的规则选中并显示【新龙买】/ 其它标签，两行标签必须能区分来源。
       buyActionTag: NEXT_DAY_CARRY_TAG,
       buyActionTone: NEXT_DAY_CARRY_TONE,
+      // ★★ [NEXT-DAY-BID 2026-12-22 用户口径] 在【继承买】旁边并列第二枚标签【竞价买入】
+      //   （= 今天什么时段买 + 为什么；⛔ 不改判定 / 不改名单，只是标注 + 说明）
+      extraActionTags: [{ tag: NEXT_DAY_BID_TAG, tone: NEXT_DAY_BID_TONE }],
       actionNote: '【第二十八条 · 继承买】本只是 ' + srcDateText +
         ' 切换日选出的新龙，按口径延后一天 ⇒ 今天才买。' +
         '【继承买】= 来源是【上一交易日的第二十八条】，不是今天现选的票；' +
         '若同一只票今天也被别的规则选中，会另有一行、带着那条规则自己的标签（来源不同，各看各的）。' +
-        NEXT_DAY_BUY_NOTE
+        NEXT_DAY_BUY_NOTE + NEXT_DAY_BID_NOTE
     };
   });
 
@@ -213,10 +232,12 @@ export function buildNextDayCarryBlock(carry, list) {
     ruleNo: SWITCH_RULE_NO,
     // ★ 一句话理由（2026-11-28 用户「简洁美观」）：卡片收起时只看到这一行 + 票行，
     //   完整口径（第三天 / 老龙杀完 / 反攻号角）放在 notes 第 1 条，展开「为什么是今天买？」才看。
-    reason: srcDateText + ' 切换日选出的新龙【当天不买】，今天才买 —— 老龙已彻底杀完，新龙从今天开始反攻。',
+    reason: srcDateText + ' 切换日选出的新龙【当天不买】，今天才买 —— 老龙已彻底杀完，新龙从今天开始反攻；' +
+      '今天【' + NEXT_DAY_BID_TAG + '】（弱转强机会，竞价时段出手最果断）。',
     picks: picks,
     notes: [
       NEXT_DAY_BUY_NOTE,
+      NEXT_DAY_BID_NOTE,
       '名单来自 ' + srcDateText + ' 存档里第二十八条的 `nextDayBuy`（' + names.join('、') + '）：' +
       '只继承【一天】，今天兑现完就结束（不会再往明天传）。',
       '那天被灰掉的票（禁买 / 退潮牵连 / 逼近红线）一只都没继承 —— 灰色行没有买入的硬逻辑，继承它就会误买。',
