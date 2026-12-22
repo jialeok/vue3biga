@@ -17,8 +17,10 @@ vi.mock('./auction-pull-window.js', () => ({ beijingTodayStr: () => '2026-10-26'
 vi.mock('../date/trading-day-helpers.js', () => ({ isTradingDay: vi.fn() }));
 vi.mock('../app-state.js', () => ({ state: { _auctionMemCache: {} } }));
 vi.mock('../../data/debug-log.js', () => ({ _dbgLog: () => {} }));
+vi.mock('./board-total-count.js', () => ({ computeAuctionBoardTotal: vi.fn() }));
 
 import { diagnoseTodayAuction, _reasonFromDetail, _humanize } from './fetch-health.js';
+import { computeAuctionBoardTotal } from './board-total-count.js';
 import { fetchMorningFetchLog } from '../../data/fetch-log.js';
 import { _todayDataArrived } from './morning-sync.js';
 import { isTradingDay } from '../date/trading-day-helpers.js';
@@ -38,6 +40,7 @@ function seedRows(n, withYest) {
 beforeEach(() => {
   vi.clearAllMocks();
   state._auctionMemCache = {};
+  computeAuctionBoardTotal.mockReturnValue(null);   // 缺省判不出展示行 ⇒ 回退全表（既有测试语义不变）
   isTradingDay.mockReturnValue(true);
   _todayDataArrived.mockReturnValue(false);
   fetchMorningFetchLog.mockResolvedValue([]);
@@ -144,6 +147,45 @@ describe('diagnoseTodayAuction — 什么时候该提示 / 不该提示', () => 
     rows.forEach(function(r, i) { if (i >= 20) r.yestVolume = ''; }); // 30/50 = 60%
     _todayDataArrived.mockReturnValue(true);
     expect((await diagnoseTodayAuction(TODAY)).need).toBe(false);
+  });
+});
+
+// ★★ [BOARD-DENOM 2026-12-22] 分母只算【看板展示行】（computeAuctionBoardTotal），
+//   不被 15:07 池子补建塞进 market_metrics 的非名单行稀释（§6 单一数据源）。
+describe('diagnoseTodayAuction — 昨量分母只算看板展示行', () => {
+  it('★★ 展示行昨量齐、232 行池子行昨量全空 ⇒ 不提示（12-22 误报不再复现）', async () => {
+    const board = [];
+    for (let i = 0; i < 40; i++) board.push({ stock: '展示' + i, yestVolume: '8888', auc_pct_chg: '+1.00%' });
+    const pool = [];
+    for (let i = 0; i < 232; i++) pool.push({ stock: '池子' + i, yestVolume: '', auc_vol_ratio: '1.50' });
+    state._auctionMemCache = { [TODAY]: board.concat(pool) };
+    computeAuctionBoardTotal.mockReturnValue({ rows: board });
+    _todayDataArrived.mockReturnValue(true);
+    expect((await diagnoseTodayAuction(TODAY)).need).toBe(false);
+    expect(computeAuctionBoardTotal).toHaveBeenCalledWith(TODAY);
+  });
+
+  it('★★ 展示行昨量整列缺失、池子行却有昨量 ⇒ 仍必须提示（11-19 场景不漏报）', async () => {
+    const board = [];
+    for (let i = 0; i < 38; i++) board.push({ stock: '展示' + i, yestVolume: '', auc_pct_chg: '+1.00%' });
+    const pool = [];
+    for (let i = 0; i < 79; i++) pool.push({ stock: '池子' + i, yestVolume: '8888' });
+    state._auctionMemCache = { [TODAY]: board.concat(pool) };
+    computeAuctionBoardTotal.mockReturnValue({ rows: board });
+    _todayDataArrived.mockReturnValue(true);
+    const r = await diagnoseTodayAuction(TODAY);
+    expect(r.need).toBe(true);
+    expect(r.level).toBe('info');
+    expect(r.title).toContain('昨日成交量');
+  });
+
+  it('展示行判不出（null / 抛错）⇒ 保守回退全表，诊断不闭嘴（§10）', async () => {
+    seedRows(50, false);
+    _todayDataArrived.mockReturnValue(true);
+    computeAuctionBoardTotal.mockReturnValue(null);
+    expect((await diagnoseTodayAuction(TODAY)).need).toBe(true);
+    computeAuctionBoardTotal.mockImplementation(function() { throw new Error('groups fail'); });
+    expect((await diagnoseTodayAuction(TODAY)).need).toBe(true);
   });
 });
 

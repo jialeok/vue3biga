@@ -24,6 +24,7 @@ import { beijingTodayStr } from './auction-pull-window.js';
 import { isTradingDay } from '../date/trading-day-helpers.js';
 import { state } from '../app-state.js';
 import { _dbgLog } from '../../data/debug-log.js';
+import { computeAuctionBoardTotal } from './board-total-count.js';
 
 /** 额度类失败的关键词（上游返回 403「今日调用额度已用完」） */
 const QUOTA_KEYS = ['额度', 'quota', 'Quota', '403'];
@@ -93,10 +94,24 @@ export async function diagnoseTodayAuction(date) {
   //   ⚠️ 覆盖率判据（与 buy-data-gate 同款）：低于 30% 才算「整列缺失」；
   //      个别票（新股/停牌）天然没有昨量 ⇒ 不误报（§10 缺失不伪装）。
   if (masterArrived) {
-    const hasYest = rows.filter(function(r) {
+    // ★★ [BOARD-DENOM 2026-12-22] 昨量覆盖率的分母 =【当天看板实际展示行】，
+    //   ⛔ 不再用 state._auctionMemCache[date] 的全表并集（§6 单一数据源：与顶部「合计 N 行」
+    //   同源 computeAuctionBoardTotal，纯读内存、0 请求、0 写库、0 副作用）。
+    //   根因取证（12-22）：15:07 的 20/30 日涨幅池补建往 market_metrics 塞了 232 行
+    //   【不在今日名单里、也不写 yest_volume】的池子行；9:25 名单+补位行的昨量 76/77 全齐，
+    //   却被全表分母稀释为 79/311=25.4% < 30% ⇒ 傍晚误弹「今日行情未到」+
+    //   「用同花顺补今日」。收窄到展示行后：展示行齐 ⇒ 不提示；展示行昨量真缺
+    //   （如 11-19 猫抓 403、昨量整列空）⇒ 照常提示，补数入口不丢。
+    //   §10：展示行判不出（total=null / 抛错）⇒ 保守回退全表，宁可多提示也不漏提示。
+    let checkRows = rows;
+    try {
+      const total = computeAuctionBoardTotal(date);
+      if (total && Array.isArray(total.rows) && total.rows.length > 0) checkRows = total.rows;
+    } catch (e) { /* 展示行判不出 ⇒ 保守回退全表，诊断不闭嘴 */ }
+    const hasYest = checkRows.filter(function(r) {
       return r && (_hasVal(r.yestVolume) || _hasVal(r.yest_volume));
     }).length;
-    if (rows.length > 0 && hasYest / rows.length >= 0.3) return none;
+    if (checkRows.length > 0 && hasYest / checkRows.length >= 0.3) return none;
     return {
       need: true,
       level: 'info',
