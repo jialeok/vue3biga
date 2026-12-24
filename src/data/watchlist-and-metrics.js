@@ -15,6 +15,8 @@ import { filterStaleWatchlistRows } from '../logic/auction/stale-watchlist-row.j
 import { startStockTopicsRealtime, stopStockTopicsRealtime, startCoreTopicsRealtime, stopCoreTopicsRealtime } from './stock-topics.js';
 import { startTempCoreTopicsRealtime, stopTempCoreTopicsRealtime } from './temp-core-topics.js';
 import { startStockCodeMapRealtime, stopStockCodeMapRealtime } from './stock-code-map.js';
+// ★★ [SUBNEW-BAN 2026-12-24 用户口径] 第四十九条【次新股不选】：启动时一次性拉上市日期表到内存（非阻塞）
+import { loadCloudStockListingDates } from './stock-listing-date.js';
 import { startBiddingRealtime, stopBiddingRealtime } from './bidding-data.js';
 import { startJiwangRealtime, stopJiwangRealtime } from './jiwang-data.js';
 import { startLimitPoolRealtime, stopLimitPoolRealtime } from './limit-pool.js';
@@ -210,6 +212,9 @@ import { createQueryMemo } from './query-memo.js';
             startCoreTopicsRealtime(); // 同时启动 core_topics 表的 Realtime 订阅（核心词，多端编辑实时刷新题材分组）
             startTempCoreTopicsRealtime(); // 临时核心词（〇·a）：一端关停/恢复 ⇒ 其它端题材分类实时跟着变
             startStockCodeMapRealtime(); // 同时启动 stockcodemap 表的 Realtime 订阅（股票代码映射唯一真相源）
+            // ★★ [SUBNEW-BAN 2026-12-24 用户口径] 第四十九条【次新股不选】的上市日期表：
+            //   启动时一次性拉入内存（非阻塞；失败只打日志 ⇒ 判不出 ⇒ 本条不施加限制，§10）。
+            try { loadCloudStockListingDates(); } catch (e) { /* 非阻塞，失败不影响启动 */ }
             startBiddingRealtime(); // 同时启动 bidding_data 表的 Realtime 订阅（竞价变化看板）
             startJiwangRealtime(); // 同时启动 jiwang_data 表的 Realtime 订阅（记忘看板）
             startLimitPoolRealtime(); // 同时启动 limit_pool 表的 Realtime 订阅（涨跌停看板；15:40 limit-pool-fetch 写完后自动刷新）

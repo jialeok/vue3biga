@@ -2,6 +2,10 @@ import { reactive } from 'vue';
 
 export const state = reactive({
     _scMapCache: null,
+    // ★★ [SUBNEW-BAN 2026-12-24 用户口径] 第四十九条【次新股不选】的上市日期内存缓存
+    //   { byName:{股票名:'YYYY-MM-DD'}, byNorm:{归一股票名:...}, byCode:{代码:...} }
+    //   唯一写入者：data/stock-listing-date.js（§6）。读不到 ⇒ null ⇒ 规则判不出、不施加限制（§10）。
+    _listingDateMap: null,
     _hotFullRowCache: {},
     _marketMetricsTableAvailable: false,
     _auctionTableAvailable: false,

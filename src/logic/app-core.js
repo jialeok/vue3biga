@@ -9,6 +9,8 @@ import { pushHotTrendsToCloud } from '../data/hot-stocks.js';
 import { pushJiwangNow, scheduleJiwangPush } from '../data/jiwang-data.js';
 import { _closeAuctionShield, _openAuctionShield, _initAuctionMemCache } from '../data/session-and-shield.js';
 import { loadCloudStockCodeMap, upsertStockCodeMap } from '../data/stock-code-map.js';
+// ★★ [SUBNEW-BAN 2026-12-24 用户口径] 第四十九条【次新股不选】：上市日期表重载入口
+import { loadCloudStockListingDates } from '../data/stock-listing-date.js';
 import { buildTopicCache, invalidateTopicCache, loadCloudTopics, pushStockTopicsToCloud, scanDataSourceForTopics } from '../data/stock-topics.js';
 import { _moduleKey, getJiwangData, getNumericVolume, getStocksData, getSupabase, loadAllData } from '../data/supabase-client.js';
 import { remainingBoards } from '../data/remaining-boards.js';
@@ -207,6 +209,8 @@ export function _uiDateSafe() { try { return useUiStore().currentDate; } catch (
             loadCloudTopics().then(function() { invalidateTopicCache(); buildTopicCache(); renderAuction(); }).catch(function() {});
             // 重新加载云端股票代码映射
             loadCloudStockCodeMap().then(function() { if (typeof renderAuction === 'function') renderAuction(); }).catch(function() {});
+            // ★★ [SUBNEW-BAN 2026-12-24 用户口径] 重新加载上市日期表（第四十九条【次新股不选】）
+            loadCloudStockListingDates().then(function() { if (typeof renderAuction === 'function') renderAuction(); }).catch(function() {});
             } catch (e) {
                 _dbgLog('[AUCTION-ERR] manualPullCloud ' + (e && e.message || e));
             }

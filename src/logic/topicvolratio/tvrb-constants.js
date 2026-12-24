@@ -1254,6 +1254,21 @@ export const RANGE30_WEAK_CATCHUP_NO_BUY_TONE = EBB_NO_BUY_TONE;
 /** 卖点侧被让位行的动作标签（铁律 4：买点侧说不买 ⇒ 卖点侧不能还标【持有】） */
 export const RANGE30_WEAK_CATCHUP_SELL_TAG = '补涨让位 · 走弱卖';
 
+// ★★ [SUBNEW-BAN 2026-12-24 用户口径] 第四十九条【次新股不选】（全局买点侧否决）
+//   用户原话（逐字）：「题材量比选股侧不应该选入次新股，像12月23日选了埃泰克，这个是次新股，
+//     不能选，应该灰化并添加说明，所有的规则都不要选次新股，应该要灰化并添加说明，
+//     因为次新股不稳定，很容易吃大面。」
+//   口径：展示日 − 上市日 < 365 自然日（同花顺「新股与次新股 885598」口径：上市时间小于 365 天）。
+//   ⚠️ 判定 / 阈值本体在 `sub-new-ban.js`（§6 一份实现，⛔ 不在这里写第二遍）。
+/** 规则编号（与手册第四十九条逐字一致） */
+export const SUBNEW_RULE_NO = '四十九';
+/** 买点侧命中行的动作标签（「不买」档：必须并入 `NO_BUY_ACTION_TAGS`，否则计数会虚高） */
+export const SUBNEW_NO_BUY_TAG = '次新股 · 上市不足一年不买';
+/** 配色档：与其它「不买」同一档深墨 */
+export const SUBNEW_NO_BUY_TONE = EBB_NO_BUY_TONE;
+/** 卖点侧命中行的动作标签（铁律 4：买点侧不买 ⇒ 卖点侧必须给「走」的动作） */
+export const SUBNEW_SELL_TAG = '次新股 · 走弱卖';
+
 // ══════════════════════════════════════════════════════════════════════════════════════
 // ★★ [BUYABLE-COUNT 2026-11-19 用户口径] 「今天不能下单」的行尾标签总表（§6 唯一清单）
 //
@@ -1316,5 +1331,7 @@ export const NO_BUY_ACTION_TAGS = [
     // ★ [SINGLE-LD-TOPIC 2026-12-12 用户口径] 第四十七条：题材龙一因46灰化 ⇒ 同题材其它票连带不买
     SINGLE_LD_TOPIC_NO_BUY_TAG,
     // ★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条：11~15 名内未被选中的行让位灰化 ⇒ 不买
-    RANGE30_WEAK_CATCHUP_NO_BUY_TAG
+    RANGE30_WEAK_CATCHUP_NO_BUY_TAG,
+    // ★ [SUBNEW-BAN 2026-12-24 用户口径] 第四十九条：次新股（展示日 − 上市日 < 365 自然日）⇒ 不买
+    SUBNEW_NO_BUY_TAG
 ];

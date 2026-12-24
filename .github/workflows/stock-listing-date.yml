@@ -1,0 +1,79 @@
+name: 上市日期表 · 每日补新（第四十九条 次新股不选 · 北京 06:20）
+
+# ════════════════════════════════════════════════════════════════════════════════════════
+# ★★ [SUBNEW-BAN 2026-12-24 用户口径] 第四十九条【次新股不选】的数据源维护：
+#   次新口径 = 同花顺「新股与次新股 885598」：上市时间小于 365 天（自然日）。
+#   表：stock_listing_date(code, stock, listing_date, source, updated_at)（db/create_stock_listing_date.sql）
+#   数据源：东财 F10 CompanySurvey/PageAjax 的 LISTING_DATE（同花顺接口/网页 F10 都没有上市日期）。
+#   脚本：db/scripts/backfill-stock-listing-date.mjs（只补「表里还没有」的 code；--force 才全量刷新）
+#
+#   为什么每天跑：新上市的票会陆续进看板名单 ⇒ 表里没有它的上市日期 ⇒ 第四十九条判不出（不施加限制）。
+#   日常一趟通常 0~几只新票（只对缺行发 F10 请求），成本很低。
+# ════════════════════════════════════════════════════════════════════════════════════════
+
+on:
+  schedule:
+    - cron: '20 22 * * *'    # UTC 22:20 = 北京 06:20（开盘前，把昨晚/昨天新上市的票补上）
+  workflow_dispatch:
+    inputs:
+      force:
+        description: '重抓已有行（全量刷新，默认 false）'
+        required: false
+        default: 'false'
+      limit:
+        description: '可选：只处理前 N 只（调试用，留空=全部）'
+        required: false
+        default: ''
+
+concurrency:
+  group: stock-listing-date
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: 回填 / 补新 stock_listing_date
+        env:
+          # anon public key 已公开在前端 bundle / SQL 文件里，属公开钥匙，不是机密；
+          # 表 RLS 策略是 allow_all（见 db/create_stock_listing_date.sql）。
+          SUPABASE_URL: https://tonqfgeyxnnwicjopshn.supabase.co
+          SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRvbnFmZ2V5eG5ud2ljam9wc2huIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg2NjY3NzEsImV4cCI6MjA5NDI0Mjc3MX0.el-W10JIjr9iQXEKNxV7nLNdhZfOQp6waTY7ZSH27Jg
+          FORCE_INPUT: ${{ inputs.force }}
+          LIMIT_INPUT: ${{ inputs.limit }}
+        run: |
+          set -euo pipefail
+          ARGS="--run"
+          if [ "${FORCE_INPUT}" = "true" ]; then ARGS="${ARGS} --force"; fi
+          if [ -n "${LIMIT_INPUT}" ]; then ARGS="${ARGS} --limit=${LIMIT_INPUT}"; fi
+          echo "node db/scripts/backfill-stock-listing-date.mjs ${ARGS}"
+          node db/scripts/backfill-stock-listing-date.mjs ${ARGS} | tee /tmp/listing-date.log
+
+      - name: 验收（§10 不假绿）
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("node:fs");
+            const raw = fs.readFileSync("/tmp/listing-date.log", "utf8").trim();
+            const line = raw.split(/\r?\n/).filter((l) => l.trim().startsWith("{")).pop() || "";
+            let j;
+            try { j = JSON.parse(line); } catch (e) { console.error("::error::解析脚本输出失败"); process.exit(1); }
+            if (!j || j.ok !== true) {
+              console.error("::error::脚本返回 ok=false（todo=" + (j && j.todo) + "，fetched=" + (j && j.fetched) +
+                "，failed=" + (j && j.failed) + "）");
+              process.exit(1);
+            }
+            console.log("✅ stock_listing_date：todo " + (j.todo || 0) + " 只，抓到 " + (j.fetched || 0) +
+              " 只，写入 " + (j.written || 0) + " 行" +
+              (j.todo === 0 ? "（表已全，本趟 0 写入属正常）" : ""));
+          '

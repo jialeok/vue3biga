@@ -26,7 +26,9 @@ import { _applyPrevEbbSecondNoBuy, _applyLeaderLimitDownNoBuy, _applySecondTopic
   // ★★ [SINGLE-LD-TOPIC 2026-12-12 用户口径] 第四十七条：题材龙一因46灰 ⇒ 同题材其它票连带灰
   _applySingleLimitDownTopicBan,
   // ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条：弱势市场补涨票（独立块 + 11~15 名未选中灰化 + 卖点同步）
-  _buildRange30WeakCatchupBlock, _applyRange30WeakCatchupGray, _applyRange30WeakCatchupSellSync } from './tvrb-blocks.js';
+  _buildRange30WeakCatchupBlock, _applyRange30WeakCatchupGray, _applyRange30WeakCatchupSellSync,
+  // ★★ [SUBNEW-BAN 2026-12-24 用户口径] 第四十九条：次新股不选（全局买点侧否决 + 灰化 + 卖点同步）
+  _applySubNewNoBuy } from './tvrb-blocks.js';
 // ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条的唯一判定 + 总说明（纯函数，§6 一份实现）
 import { judgeRange30WeakCatchup, range30WeakCatchupHitNote } from './range30-weak-catchup.js';
 // ★★ [PREV-LIMITDOWN 2026-12-08 用户口径 · 铁律 4] 第四十四条的卖点侧说明（与买点侧同源同措辞）
@@ -41,7 +43,9 @@ import { judgePrevReversalNoLimit, prevReversalSellNote } from './prev-reversal-
 import { judgeSingleLimitDownLowOpen, singleLimitDownLowOpenSellNote } from './single-limitdown-low-open.js';
 // ★★ [SINGLE-LD-TOPIC 2026-12-12 用户口径 · 铁律 4] 第四十七条：卖点侧说明（与买点侧同源）
 import { singleLdTopicBanSellNote } from './single-ld-topic-ban.js';
-import { PREV_REVERSAL_SELL_TAG, SINGLE_LD_SELL_TAG, SINGLE_LD_TOPIC_SELL_TAG } from './tvrb-constants.js';
+// ★★ [SUBNEW-BAN 2026-12-24 用户口径 · 铁律 4] 第四十九条：卖点侧说明（与买点侧同源）
+import { subNewSellNote } from './sub-new-ban.js';
+import { PREV_REVERSAL_SELL_TAG, SINGLE_LD_SELL_TAG, SINGLE_LD_TOPIC_SELL_TAG, SUBNEW_SELL_TAG } from './tvrb-constants.js';
 // ★★ [PREV-LIMITDOWN 2026-12-08 用户口径] 第四十四条的事实取数：D-1 / D-2 收盘涨幅 + 今日竞价涨幅。
 //   · `getPreviousTradingDay` = 交易日链唯一实现（跳过周末 / 节假日），用 D-1 反推 D-2；
 //   · `getStockHistoryValue` = 逐日行内存缓存（首屏整段拉入）⇒ 同步、0 请求、0 抓取额度；
@@ -49,6 +53,9 @@ import { PREV_REVERSAL_SELL_TAG, SINGLE_LD_SELL_TAG, SINGLE_LD_TOPIC_SELL_TAG } 
 import { getPreviousTradingDay } from '../date/trading-day-helpers.js';
 import { getStockHistoryValue } from '../../data/watchlist-helpers.js';
 import { getStockCode } from '../../data/stock-code-map.js';
+// ★★ [SUBNEW-BAN 2026-12-24 用户口径] 第四十九条【次新股不选】的上市日期取值器：
+//   云端表 `stock_listing_date` → 内存缓存（启动一次性拉入）⇒ 同步、0 请求、0 抓取额度。
+import { getListingDate } from '../../data/stock-listing-date.js';
 // ★★ [NEXT-DAY-BUY 2026-11-27 用户口径 · 规则手册八修] 第二十八条「次日买」与「次日承接块」
 //    独立成一个模块（⛔ 不并进 tvrb-blocks 的当天买通道）：本文件的职责只是**接线**。
 import { markNextDayBuy, finalizeNextDayBuy } from './nextday-buy.js';
@@ -3246,6 +3253,28 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
     }, list, fOpts);
   }
 
+  // ★★ [SUBNEW-BAN 2026-12-24 用户口径] 第四十九条【次新股不选】—— **全局买点侧否决**。
+  //
+  //   用户原话（逐字）：「题材量比选股侧不应该选入次新股，像12月23日选了埃泰克，这个是次新股，
+  //     不能选，应该灰化并添加说明，所有的规则都不要选次新股，应该要灰化并添加说明，
+  //     因为次新股不稳定，很容易吃大面。」
+  //
+  //   口径：展示日 − 上市日 < 365 自然日（同花顺「新股与次新股 885598」口径）= 次新股
+  //     ⇒ 这一行灰化 + 标签【次新股 · 上市不足一年不买】+ 说明 + 剔出 buyNames（⛔ 不删票 / ⛔ 不替补 / ⛔ 不顺延）。
+  //   ⚠️ 必须排在【所有买点通道之后、卖点段之前】：
+  //     · 之后 ⇒ 任何通道（常规块 / 候补 / 抱团 / 补涨 / 新龙 / 承接 / 续命 / 绕异动 / 新周期 / 第48条补涨票）
+  //       选出来的票都要过这一关 —— 用户「所有的规则都不要选次新股」；
+  //     · 之前 ⇒ 剔出 buyNames 要赶在卖点判「今天又进买点 ⇒ 持有」之前（铁律 4）。
+  //   ⚠️ 已经被别的规则判为不买的行 ⇒ 按【并列叠加】处理（追加标签 + 前置说明，⛔ 不覆盖原标签原说明）。
+  //   §10：上市日期读不到 / 展示日读不到 ⇒ 判不出 ⇒ 不施加限制并如实写进 notes。
+  //   结果留在 `out.subNewBan` 供卖点侧同步（facts / names）。
+  out.subNewBan = _applySubNewNoBuy(out, {
+    date: _pldDate,
+    listingDateOf: function (n) {
+      try { return getListingDate(n) || ''; } catch (e) { return ''; }
+    }
+  });
+
   // ★ 卖点段 —— decision-rules 的【同一份实现】；⛔ 候选池不依赖本看板选股（= 昨日打过买标签的票），
   //   只有「今天又进买点」这一条换成【本看板自己的名单】（本看板内部自洽）。
   const sellRows = o.sellRows || [];
@@ -3458,6 +3487,32 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
           it.holdTag = '';
           it.singleLdTopicBlocked = true;
           it.actionNote = singleLdTopicBanSellNote(_leader, '') + (_old ? ' ' + _old : '');
+        });
+      });
+    })();
+
+    // ★★ [SUBNEW-BAN 2026-12-24 用户口径 · 铁律 4] 第四十九条卖点侧同步：
+    //   买点侧说「次新股 ⇒ 今天不买」，卖点侧原来标【持有】的必须改成【次新股 · 走弱卖】+ 同一原因。
+    //   ⚠️ 排在 44/45/46/47/48 之后、第41条【持有昨日龙】之前：
+    //      44~48 更具体（命中时以它们为准，铁律 5）；41 是覆盖级（命中时以 41 为准）。
+    (function () {
+      const _sn = out.subNewBan || {};
+      const _names = Array.isArray(_sn.names) ? _sn.names : [];
+      if (!_names.length) return;
+      const _set = new Set(_names.map(function (n) { return String(n || '').trim(); }).filter(Boolean));
+      const _facts = (_sn.facts instanceof Map) ? _sn.facts : new Map();
+      (out.sell || []).forEach(function (g) {
+        (g && Array.isArray(g.items) ? g.items : []).forEach(function (it) {
+          if (!it || !it.name || !_set.has(String(it.name).trim())) return;
+          if (it.singleLimitDownNoBuy === true || it.prevReversalNoLimit === true ||
+              it.singleLdTopicBlocked === true || it.range30WeakGray === true) return;  // 更具体的原因优先（铁律 5）
+          const _rec = _facts.get(String(it.name).trim());
+          const _old = String(it.actionNote || '').trim();
+          it.sellActionTag = SUBNEW_SELL_TAG;
+          it.sellActionTone = 'sell';
+          it.holdTag = '';
+          it.subNewNoBuy = true;
+          it.actionNote = subNewSellNote(_rec ? _rec.judged : null) + (_old ? ' ' + _old : '');
         });
       });
     })();

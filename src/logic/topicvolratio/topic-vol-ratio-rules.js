@@ -180,3 +180,10 @@ export {
   RANGE30_WEAK_LEADER_MAX, RANGE30_CATCHUP_RANK_FROM, RANGE30_CATCHUP_RANK_TO,
   RANGE30_CATCHUP_MIN_DELTA, RANGE30_WEAK_STATUS,
 } from './range30-weak-catchup.js';
+
+// ★★ [SUBNEW-BAN 2026-12-24 用户口径] 第四十九条【次新股不选】的判定 + 文案（纯函数）
+export {
+  judgeSubNew, subNewNoBuyNote, subNewSellNote,
+  SUBNEW_LISTING_DAYS, SUBNEW_STATUS_HIT, SUBNEW_STATUS_NOT_SUBNEW,
+  SUBNEW_STATUS_DATE_UNKNOWN, SUBNEW_STATUS_LISTING_UNKNOWN,
+} from './sub-new-ban.js';

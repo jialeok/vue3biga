@@ -296,8 +296,11 @@ describe('静态锁 — 接线不许被改回去', () => {
     // ★ [SINGLE-LIMITDOWN-OVERLAY 2026-12-10 用户口径] 出口再加一层第四十六条叠加（历史日同样要灰化 + 标签）。
     //   锁的本意不变：⛔ 绝不能把存档 plan 原样返回上屏。
     expect(body).toMatch(/const _ldPlan = applySingleLimitDownOverlay\(_prvPlan,/);
+    // ★ [SUBNEW-BAN 2026-12-24 用户口径] 出口再加一层第四十九条【次新股不选】叠加（历史日同样要灰化 + 标签）。
+    //   锁的本意不变：⛔ 绝不能把存档 plan 原样返回上屏。
+    expect(body).toMatch(/const _subNewPlan = applySubNewOverlay\(_ldPlan,/);
     // ★ [NEWDRAGON-HOLD-OVERLAY 2026-12-10 用户口径] 最后一层：第三十七条历史存档标签改写（只持有 · 冲高就出）。
-    expect(body).toMatch(/return applyNewDragonLifeOverlay\(_ldPlan, \{ prevLifeNames: _prevLife \}\)/);
+    expect(body).toMatch(/return applyNewDragonLifeOverlay\(_subNewPlan, \{ prevLifeNames: _prevLife \}\)/);
     expect(body).not.toContain('return snap.plan;');
     expect(body).not.toContain('return pub.plan;');
     // 第二层必须在第一层之上叠加，⛔ 不许各自独立从 data.plan 起算

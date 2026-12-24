@@ -52,6 +52,8 @@ import {
   SINGLE_LD_TOPIC_NO_BUY_TAG,
   // ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条：11~15 名内未被选中的行让位灰化 ⇒ 不买
   RANGE30_WEAK_CATCHUP_NO_BUY_TAG,
+  // ★★ [SUBNEW-BAN 2026-12-24 用户口径] 第四十九条：次新股（展示日 − 上市日 < 365 天）⇒ 不买
+  SUBNEW_NO_BUY_TAG,
   TOP30_HUDDLE_TAG,
   CATCH_UP_TAG,
   WEAK_HUDDLE_TAG,
@@ -67,7 +69,7 @@ function read(rel) {
 }
 
 describe('[BUYABLE-COUNT] 「不买」标签总表', () => {
-  it('二十二枚已知「不买 / 不开新仓」标签全部登记', () => {
+  it('二十三枚已知「不买 / 不开新仓」标签全部登记', () => {
     expect(NO_BUY_ACTION_TAGS).toEqual([
       EBB_NO_BUY_TAG,
       CASH_NO_BUY_TAG,
@@ -106,7 +108,9 @@ describe('[BUYABLE-COUNT] 「不买」标签总表', () => {
       // ★★ [SINGLE-LD-TOPIC 2026-12-12 用户口径] 第四十七条：题材龙一因46灰 ⇒ 同题材其它票连带不买
       SINGLE_LD_TOPIC_NO_BUY_TAG,
       // ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条：11~15 名内未被选中的行让位灰化 ⇒ 不买
-      RANGE30_WEAK_CATCHUP_NO_BUY_TAG
+      RANGE30_WEAK_CATCHUP_NO_BUY_TAG,
+      // ★★ [SUBNEW-BAN 2026-12-24 用户口径] 第四十九条：次新股（展示日 − 上市日 < 365 天）⇒ 不买
+      SUBNEW_NO_BUY_TAG
     ]);
     expect(new Set(NO_BUY_ACTION_TAGS).size).toBe(NO_BUY_ACTION_TAGS.length);   // 不许重复
   });

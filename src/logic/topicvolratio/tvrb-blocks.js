@@ -35,7 +35,9 @@ SINGLE_LD_TOPIC_NO_BUY_TAG, SINGLE_LD_TOPIC_NO_BUY_TONE, SINGLE_LD_TOPIC_RULE_NO
 // ★★ [RANGE30-WEAK-CATCHUP 2026-12-19 用户口径] 第四十八条「市龙一<100% ⇒ 11~15名补涨票」标签
 RANGE30_WEAK_CATCHUP_RULE_NO, RANGE30_WEAK_CATCHUP_TAG, RANGE30_WEAK_CATCHUP_TONE,
 RANGE30_WEAK_CATCHUP_BLOCK_TOPIC, RANGE30_WEAK_CATCHUP_NO_BUY_TAG, RANGE30_WEAK_CATCHUP_NO_BUY_TONE,
-RANGE30_WEAK_CATCHUP_SELL_TAG } from './tvrb-constants.js';
+RANGE30_WEAK_CATCHUP_SELL_TAG,
+// ★★ [SUBNEW-BAN 2026-12-24 用户口径] 第四十九条「次新股 · 上市不足一年不买」的标签 / 编号
+SUBNEW_RULE_NO, SUBNEW_NO_BUY_TAG, SUBNEW_NO_BUY_TONE } from './tvrb-constants.js';
 // ★★ [PREV-LIMITDOWN 2026-12-08 用户口径] 第四十四条的唯一判定 + 说明文案（纯函数，§6 一份实现）
 import { judgePrevLimitDownLowOpen, prevLimitDownLowOpenNote,
   PREV_LIMITDOWN_LOW_OPEN_RULE_NO, PREV_LIMITDOWN_LOW_OPEN_MAX_TEXT,
@@ -104,6 +106,9 @@ import { judgeSingleLdTopicBan, singleLdTopicBanNote,
 import { range30WeakCatchupBuyNote, range30WeakCatchupGrayNote, range30WeakCatchupSellNote,
   RANGE30_CATCHUP_RANK_FROM, RANGE30_CATCHUP_RANK_TO, RANGE30_WEAK_LEADER_MAX,
   RANGE30_CATCHUP_MIN_DELTA } from './range30-weak-catchup.js';
+// ★★ [SUBNEW-BAN 2026-12-24 用户口径] 第四十九条【次新股不选】的唯一判定 + 文案（纯函数，§6 一份实现）
+import { judgeSubNew, subNewNoBuyNote, SUBNEW_LISTING_DAYS,
+  SUBNEW_STATUS_DATE_UNKNOWN, SUBNEW_STATUS_LISTING_UNKNOWN } from './sub-new-ban.js';
 // ★ [ABN-TB] 题材串切段（与核心词归一同一套分隔符，§6 不另写 split）
 import { splitTopicSegments } from '../topic/core-category.js';
 // ★ [ABN-TB] 「买点块清单」的唯一遍历（plan.blocks + buy 八槽 + 六个独立通道）——
@@ -1378,6 +1383,128 @@ export function _applySingleLimitDownTopicBan(out) {
     out.notes.push('⚠️【第' + SINGLE_LD_TOPIC_RULE_NO + '条 · 题材龙一连带】题材【' +
       res.unknown.join('、') + '】虽有第46条灰化行，但读不到【20日涨幅前十】留痕（top20Hits / rank20）' +
       ' ⇒ 判不出谁是本题材的20日题材龙一，本条【没有执行连带灰化】（§10：判不出 ≠ 没有龙头）。');
+  }
+  return res;
+}
+
+/**
+ * ★★ [SUBNEW-BAN 2026-12-24 用户口径，逐字] 第四十九条【次新股不选】（全局买点侧否决）
+ *
+ *   用户原话：「题材量比选股侧不应该选入次新股，像12月23日选了埃泰克，这个是次新股，不能选，
+ *     应该灰化并添加说明，所有的规则都不要选次新股，应该要灰化并添加说明，
+ *     因为次新股不稳定，很容易吃大面。」
+ *
+ * 口径：展示日 − 上市日 < 365 自然日（同花顺「新股与次新股 885598」口径）。
+ *   **所有规则 / 所有通道一律适用**（不区分它本来是哪条规则选出来的）。
+ *
+ * 动作（⛔ 只灰不删、⛔ 不替补、⛔ 不顺延；⛔ 不碰客观数据）：
+ *   · 命中行 ⇒ 标签【`SUBNEW_NO_BUY_TAG`】+ `noBuyRowGray` + 清仓位/持有；
+ *   · 剔出 `buyNames`（不计入「选股 N 只」）；卖点侧的【走弱卖】由 plan 层写（铁律 4）。
+ *   · ★ 已经被别的规则灰化的行【不跳过】：照常判定，命中就并列追加一枚本规则标签（`extraActionTags`）
+ *     + 前置本条说明，⛔ 不覆盖原标签 / 原说明（铁律 5）。
+ *   · 幂等：`p.subNewNoBuy === true` 的行不再叠第二次（显示层叠加 + 规则层收口各跑一遍）。
+ *
+ * §10：展示日 / 上市日期读不到（或上市日晚于展示日）⇒ 判不出 ⇒ 不施加限制，但把「判不出」写进 notes。
+ *
+ * @param {object} out buildTopicVolRatioPlan 正在组装的计划（原地改）
+ * @param {{date?:string, listingDateOf?:Function}} [opts]
+ *        `date` = 展示日（YYYY-MM-DD）；`listingDateOf(name)` = 股票名 → 上市日期（YYYY-MM-DD，读内存缓存，0 请求）。
+ * @returns {{count:number, names:string[], stacked:string[], unknown:string[], facts:Map<string,object>}}
+ */
+export function _applySubNewNoBuy(out, opts) {
+  const res = { count: 0, names: [], stacked: [], unknown: [], facts: new Map() };
+  if (!out) return res;
+  const o = opts || {};
+  const date = String(o.date || '').trim();
+  const listingDateOf = (typeof o.listingDateOf === 'function') ? o.listingDateOf : null;
+  // §10：展示日 / 上市日期取值器缺一 ⇒ 本条判不出 ⇒ 零行为（⛔ 不猜）
+  if (!date || !listingDateOf) return res;
+
+  const seenRows = new Set();
+  const unknownRows = new Set();
+  const nameSet = new Set();      // 新灰化的票名（去重）
+  const stackedSet = new Set();   // 已灰行并列叠加的票名（去重）
+  const hitSet = new Set();       // 全部命中票名（去重）—— res.count 按票名算，与 pickCount / 计数口径同源
+  const factsFor = function (p, nm) {
+    let ld = '';
+    try { ld = listingDateOf(nm); } catch (e) { ld = ''; }
+    if (!ld && p && p.listingDate) ld = p.listingDate;
+    return { date: date, listingDate: String(ld || '').trim() };
+  };
+
+  eachBuyBlock(out, function (b) {
+    if (!b || typeof b !== 'object') return;
+    const picks = Array.isArray(b.picks) ? b.picks : [];
+    let hit = 0;
+    picks.forEach(function (p) {
+      if (!p || !p.name) return;
+      if (seenRows.has(p)) return;
+      seenRows.add(p);
+      const nm = String(p.name).trim();
+      if (p.subNewNoBuy === true) return;   // 幂等
+      const alreadyNoBuy = !_isBuyablePick(p);
+      const facts = factsFor(p, nm);
+      const judged = judgeSubNew(facts);
+      if (judged.status === SUBNEW_STATUS_DATE_UNKNOWN || judged.status === SUBNEW_STATUS_LISTING_UNKNOWN) {
+        unknownRows.add(nm);
+        return;
+      }
+      if (!judged.hit) return;
+      const note = subNewNoBuyNote(facts, judged);
+      p.subNewNoBuy = true;
+      res.facts.set(nm, { facts: facts, judged: judged });
+      hitSet.add(nm);
+      if (out.buyNames && typeof out.buyNames.delete === 'function') out.buyNames.delete(nm);
+      if (alreadyNoBuy) {
+        const prevTag = String(p.buyActionTag || '').trim();
+        const prevNote = String(p.actionNote || '').trim();
+        const extra = Array.isArray(p.extraActionTags) ? p.extraActionTags.slice() : [];
+        extra.push({ tag: SUBNEW_NO_BUY_TAG, tone: SUBNEW_NO_BUY_TONE });
+        p.extraActionTags = extra;
+        p.actionNote = note +
+          (prevTag ? '⚠️ 这一行【同时】被另一条规则判为不买（标签【' + prevTag + '】）——两条规则各自成立、互相印证，' +
+            '⛔ 不是同一条规则的重复；那条标签与说明原样保留。' : '') +
+          (prevNote ? '｜原说明：' + prevNote : '');
+        stackedSet.add(nm);
+        hit++;
+        return;
+      }
+      p.position = '';
+      p.holdTag = '';
+      p.buyActionTag = SUBNEW_NO_BUY_TAG;
+      p.buyActionTone = SUBNEW_NO_BUY_TONE;
+      p.noBuyRowGray = true;
+      p.actionNote = note;
+      nameSet.add(nm);
+      hit++;
+    });
+    if (hit > 0 && hit === picks.length) {
+      b.subNewGray = true;
+      if (!Array.isArray(b.notes)) b.notes = [];
+      b.notes.push('⚠️ 本题材的票是【次新股】（展示日 − 上市日 < ' + SUBNEW_LISTING_DAYS +
+        ' 自然日）⇒ 今天【一律不买】（只灰化显示，其它题材不受影响）。');
+    }
+  });
+
+  res.names = Array.from(nameSet);
+  res.stacked = Array.from(stackedSet);
+  res.count = hitSet.size;
+  res.unknown = Array.from(unknownRows);
+  if (res.count > 0 && Array.isArray(out.notes)) {
+    out.notes.push('⚠️【第' + SUBNEW_RULE_NO + '条 · ' + SUBNEW_NO_BUY_TAG + '】' +
+      res.count + ' 只票是【次新股】（展示日 ' + date + ' − 上市日 < ' + SUBNEW_LISTING_DAYS +
+      ' 自然日）⇒ 今天【不买】：' + (res.names.length ? res.names.join('、') : '（无新增灰化行）') + '。' +
+      (res.stacked.length
+        ? '其中 ' + res.stacked.length + ' 只本来就已被别的规则判为不买（' + res.stacked.join('、') +
+          '）⇒ 本条按【叠加】处理：并列多一枚【' + SUBNEW_NO_BUY_TAG + '】标签 + 前置本条说明，' +
+          '⛔ 不覆盖原标签，两条规则同时生效、互相印证。'
+        : '') +
+      '⚠️ 全局买点侧否决：所有规则 / 所有通道一律适用；⛔ 不删票、⛔ 不替补、⛔ 不顺延；其它票照常。');
+  }
+  if (res.unknown.length > 0 && Array.isArray(out.notes)) {
+    out.notes.push('⚠️【第' + SUBNEW_RULE_NO + '条 · ' + SUBNEW_NO_BUY_TAG + '】有 ' +
+      res.unknown.length + ' 只票的【上市日期】读不到（或上市日晚于展示日）⇒ 本条对它们【判不出 ⇒ 没有施加限制】' +
+      '（§10：判不出 ≠ 已确认不是次新）：' + res.unknown.join('、') + '。');
   }
   return res;
 }

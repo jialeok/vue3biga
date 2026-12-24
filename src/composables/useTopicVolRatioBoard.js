@@ -317,6 +317,10 @@ import { applyAbnormalOverlay, isAbnormalAllGray, buildAbnormalFactFromMaps } fr
 import { applyPrevReversalOverlay } from '../logic/topicvolratio/prev-reversal-overlay.js';
 // ★★ [SINGLE-LIMITDOWN-OVERLAY 2026-12-10 用户口径] 第四十六条：历史日期显示层叠加（与 45 同款）
 import { applySingleLimitDownOverlay } from '../logic/topicvolratio/single-limitdown-overlay.js';
+// ★★ [SUBNEW-BAN 2026-12-24 用户口径] 第四十九条【次新股不选】：历史日期显示层叠加（与 46 同款）
+import { applySubNewOverlay } from '../logic/topicvolratio/sub-new-overlay.js';
+// ★★ [SUBNEW-BAN 2026-12-24 用户口径] 第四十九条的上市日期取值器（内存缓存，0 请求）
+import { getListingDate } from '../data/stock-listing-date.js';
 // ★★ [NEWDRAGON-HOLD-OVERLAY 2026-12-10 用户口径] 第三十七条：历史存档上的旧标签统一改写成「只持有 · 冲高就出」
 import {
   applyNewDragonLifeOverlay,
@@ -3782,6 +3786,15 @@ export function useTopicVolRatioBoard() {
         try { return dd ? getStockHistoryValue(dd, n, 'aucPctChg') : null; } catch (e) { return null; }
       }
     });
+    // ★★ [SUBNEW-BAN 2026-12-24 用户口径] 第四十九条【次新股不选】与 45 / 46 同款显示层叠加：
+    //   历史日读的是定稿存档（rules_sig 早于本条）⇒ 用当日真实上市日期再叠一遍，
+    //   只做「灰化 + 标签 + 说明」，⛔ 不改写存档、⛔ 不删票、⛔ 不重选股；幂等。
+    const _subNewPlan = applySubNewOverlay(_ldPlan, {
+      date: d,
+      listingDateOf: function (n) {
+        try { return getListingDate(n) || ''; } catch (e) { return ''; }
+      }
+    });
     // ★★ [NEWDRAGON-HOLD-OVERLAY 2026-12-10 用户口径] 第三十七条：历史存档里的旧标签 + 一字买入提示
     //   必须在上屏前统一改写成【只持有 · 冲高就出】（4-15 华远控股就是这种票）。
     // ★★ [LIFE-ONE-DAY 2026-12-11 用户口径] 续命只续一天：存档里连挂两天的续命票（10-29 上海九百）
@@ -3789,7 +3802,7 @@ export function useTopicVolRatioBoard() {
     const _prevLife = (prevBuyPlanNames.value && prevBuyPlanNames.value.date === _pd)
       ? (prevBuyPlanNames.value.lifeNames || null)
       : null;
-    return applyNewDragonLifeOverlay(_ldPlan, { prevLifeNames: _prevLife });
+    return applyNewDragonLifeOverlay(_subNewPlan, { prevLifeNames: _prevLife });
   });
 
   // ════════════════════════════════════════════════════════════════════════════════════════
