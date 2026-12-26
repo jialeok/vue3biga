@@ -1,0 +1,374 @@
+// ===========================================================================
+// boll-signal.js — 「题材量比」买点/卖点侧的 1 分钟 BOLL 信号（Logic 层，纯函数）
+//
+// 用户口径（2026-12-26 校准确认）：
+//   · 只看早盘 09:30~09:40 的 10 分钟（含 09:30 集合竞价 bar，共 11 根 1 分钟 bar）；
+//   · BOLL 参数 20 / 2，使用【样本标准差 N-1】；
+//   · 买点侧：第一次连续 2 分钟收盘价【下破下轨】= 买入信号；
+//   · 卖点侧：第一次连续 2 分钟收盘价【上穿上轨】= 卖出信号；
+//   · 只算第一次，不是每一次穿越都算信号。
+//
+// 数据口径（已用 002005 德豪润达 2026-12-25 与同花顺软件校准）：
+//   · 同花顺 1 分钟线每天 241 根：09:30 集合竞价 bar + 09:31~11:30 + 13:01~15:00；
+//   · 腾讯 mkline m1 数据与同花顺收盘价 241/241 一致；
+//   · BOLL 窗口 = 前 19 根 + 当前 bar（跨日连续，09:30 的前 19 根来自上一交易日尾盘）。
+//
+// §21：本模块只做纯计算，组件不参与任何阈值判断。
+// §10：数据不足 / 目标日无数据都返回显式状态，绝不用 0 或空字符串伪装成「未触发」。
+// ===========================================================================
+
+export const BOLL_PERIOD = 20;
+export const BOLL_MULTIPLIER = 2;
+
+/** 信号观察窗口：09:30 ~ 09:40（含端点，共 11 根 1 分钟 bar） */
+export const SIGNAL_WINDOW_START = '0930';
+export const SIGNAL_WINDOW_END = '0940';
+
+/** 状态常量：UI 只读这些字符串，不在模板里做业务判断 */
+export const BOLL_STATUS = {
+    LOADING: 'loading',
+    ERROR: 'error',
+    NO_DATA: 'no-data',
+    WAITING: 'waiting',
+    MONITORING: 'monitoring',
+    TRIGGERED: 'triggered',
+    NO_SIGNAL: 'no-signal'
+};
+
+/** 北京时间（UTC+8）的 Date 分量：不依赖运行机器时区 */
+function _bjNow(nowMs) {
+    const utc = new Date(nowMs);
+    return new Date(utc.getTime() + (utc.getTimezoneOffset() + 480) * 60000);
+}
+
+/** 北京时间 YYYY-MM-DD（纯函数，测试可传固定 nowMs） */
+export function toBjDateStr(nowMs) {
+    const d = _bjNow(nowMs);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+}
+
+/** 北京时间 HH:MM（纯函数） */
+export function toBjHm(nowMs) {
+    const d = _bjNow(nowMs);
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+/** 北京时间 HH:MM:SS（纯函数） */
+export function toBjTimeText(nowMs) {
+    const d = _bjNow(nowMs);
+    const h = String(d.getHours()).padStart(2, '0');
+    const m = String(d.getMinutes()).padStart(2, '0');
+    const s = String(d.getSeconds()).padStart(2, '0');
+    return `${h}:${m}:${s}`;
+}
+
+/**
+ * 计算 BOLL(20,2)，样本标准差 N-1。
+ * rows 的元素必须包含 c（收盘价）；返回同一数组（原地补 ma / ub / lb 字段）。
+ * 前 19 根 ma 为 null（窗口不足，不参与信号判断）。
+ */
+export function computeBoll(rows) {
+    const list = Array.isArray(rows) ? rows : [];
+    for (let i = 0; i < list.length; i++) {
+        if (i < BOLL_PERIOD - 1) {
+            list[i].ma = null;
+            list[i].ub = null;
+            list[i].lb = null;
+            continue;
+        }
+        let sum = 0;
+        for (let k = i - BOLL_PERIOD + 1; k <= i; k++) sum += Number(list[k].c);
+        const ma = sum / BOLL_PERIOD;
+        let ss = 0;
+        for (let k = i - BOLL_PERIOD + 1; k <= i; k++) {
+            const d = Number(list[k].c) - ma;
+            ss += d * d;
+        }
+        // 样本标准差：分母 N-1（与同花顺软件校准一致）
+        const sd = Math.sqrt(ss / (BOLL_PERIOD - 1));
+        list[i].ma = ma;
+        list[i].ub = ma + BOLL_MULTIPLIER * sd;
+        list[i].lb = ma - BOLL_MULTIPLIER * sd;
+    }
+    return list;
+}
+
+/** 从 rows 中取目标日（YYYY-MM-DD）的 09:30~09:40 窗口 */
+export function pickSignalWindow(rows, targetDate) {
+    const key = String(targetDate || '').replace(/-/g, '');
+    if (!key) return [];
+    return (Array.isArray(rows) ? rows : []).filter(function(r) {
+        const t = String(r.t || '');
+        if (t.slice(0, 8) !== key) return false;
+        const hm = t.slice(8, 12);
+        return hm >= SIGNAL_WINDOW_START && hm <= SIGNAL_WINDOW_END;
+    });
+}
+
+/** HHMM -> HH:MM */
+function _hmText(hm) {
+    const s = String(hm || '');
+    return s.length === 4 ? s.slice(0, 2) + ':' + s.slice(2) : s;
+}
+
+/**
+ * 生成「买点侧 / 卖点侧」的 BOLL 信号结果。
+ *
+ * @param {Array<object>} rows 腾讯 m1 全量序列（已 computeBoll）
+ * @param {object} opts
+ *   · targetDate  {string} 信号观察日 YYYY-MM-DD（买点「次日买」由调用方先算成次日）
+ *   · role        {'buy'|'sell'} 买点侧 = 下破下轨；卖点侧 = 上穿上轨
+ *   · nowMs       {number} 当前毫秒（测试可固定；缺省 Date.now()）
+ * @returns {object}
+ */
+export function buildBollSignal(rows, opts) {
+    const o = opts || {};
+    const role = o.role === 'sell' ? 'sell' : 'buy';
+    const targetDate = String(o.targetDate || '');
+    const nowMs = Number.isFinite(Number(o.nowMs)) ? Number(o.nowMs) : Date.now();
+    const nowHm = toBjHm(nowMs);
+    const today = toBjDateStr(nowMs);
+    const ruleText = role === 'sell'
+        ? 'BOLL(20,2) 样本标准差｜只看 09:30-09:40｜第一次连续 2 分钟收盘价上穿上轨 → 卖出信号'
+        : 'BOLL(20,2) 样本标准差｜只看 09:30-09:40｜第一次连续 2 分钟收盘价下破下轨 → 买入信号';
+
+    if (!targetDate) {
+        return _result(BOLL_STATUS.NO_DATA, role, targetDate, null, [], '没有可用的目标日期', ruleText, nowMs);
+    }
+
+    const all = Array.isArray(rows) ? rows : [];
+    if (all.length === 0) {
+        return _result(BOLL_STATUS.NO_DATA, role, targetDate, null, [], '分钟数据为空（数据源未返回）', ruleText, nowMs);
+    }
+
+    const rule = role === 'sell' ? '上穿上轨' : '下破下轨';
+    const futureBars = pickSignalWindow(all, targetDate);
+
+    // 未来日期（次日买 → 次日还没到）直接等待，不猜；必须排在「无数据」之前，
+    // 否则「未来日没有 bar」会被误报成数据缺失（§10）。
+    if (targetDate > today) {
+        return _result(
+            BOLL_STATUS.WAITING,
+            role,
+            targetDate,
+            null,
+            futureBars,
+            `等待 ${targetDate} 开盘（次日买）`,
+            ruleText,
+            nowMs
+        );
+    }
+
+    const dayBars = all.filter(function(r) {
+        return String(r.t || '').slice(0, 8) === targetDate.replace(/-/g, '');
+    });
+    if (dayBars.length === 0) {
+        return _result(
+            BOLL_STATUS.NO_DATA,
+            role,
+            targetDate,
+            null,
+            [],
+            '目标日无分钟数据（免费源仅保留最近约 2.6 个交易日）',
+            ruleText,
+            nowMs
+        );
+    }
+
+    const windowBars = pickSignalWindow(all, targetDate);
+
+    // 第一次连续 2 根：role=buy 看收盘 < 下轨；role=sell 看收盘 > 上轨
+    let runAbove = 0;
+    let runBelow = 0;
+    let signal = null;
+    for (let i = 0; i < windowBars.length; i++) {
+        const b = windowBars[i];
+        if (b.ma === null || b.ma === undefined) continue;
+        const above = Number(b.c) > Number(b.ub);
+        const below = Number(b.c) < Number(b.lb);
+        runAbove = above ? runAbove + 1 : 0;
+        runBelow = below ? runBelow + 1 : 0;
+        const hit = role === 'sell' ? runAbove >= 2 : runBelow >= 2;
+        if (hit) {
+            signal = {
+                type: role,
+                index: i,
+                time: String(b.t).slice(8, 12),
+                timeText: _hmText(String(b.t).slice(8, 12)),
+                price: Number(b.c),
+                ub: Number(b.ub),
+                lb: Number(b.lb)
+            };
+            break; // 用户口径：只算第一次，不是每一次穿越都算
+        }
+    }
+
+    if (signal) {
+        return _result(
+            BOLL_STATUS.TRIGGERED,
+            role,
+            targetDate,
+            signal,
+            windowBars,
+            `${role === 'buy' ? '买点' : '卖点'}信号 ${signal.timeText}`,
+            ruleText,
+            nowMs
+        );
+    }
+
+    // 未触发：按「今天/历史」区分进度
+    if (targetDate === today) {
+        const nowCompact = nowHm.replace(':', '');
+        if (nowCompact < SIGNAL_WINDOW_START) {
+            return _result(BOLL_STATUS.WAITING, role, targetDate, null, windowBars,
+                `等待 09:30 开盘（${rule}）`, ruleText, nowMs);
+        }
+        if (nowCompact < SIGNAL_WINDOW_END) {
+            const last = windowBars.length ? _hmText(String(windowBars[windowBars.length - 1].t).slice(8, 12)) : nowHm;
+            return _result(BOLL_STATUS.MONITORING, role, targetDate, null, windowBars,
+                `监控中 已到 ${last}（${windowBars.length}/11 根）`, ruleText, nowMs);
+        }
+    }
+
+    return _result(
+        BOLL_STATUS.NO_SIGNAL,
+        role,
+        targetDate,
+        null,
+        windowBars,
+        `09:30-09:40 未触发（${rule}）`,
+        ruleText,
+        nowMs
+    );
+}
+
+function _result(status, role, targetDate, signal, bars, progressText, ruleText, nowMs) {
+    return {
+        ok: status !== BOLL_STATUS.ERROR,
+        status: status,
+        role: role,
+        targetDate: targetDate,
+        signal: signal,
+        bars: bars,
+        progressText: progressText,
+        ruleText: ruleText,
+        latest: _latestBoll(bars),
+        updatedText: toBjTimeText(nowMs)
+    };
+}
+
+/** 最新一根的 BOLL 值（给面板图例用） */
+function _latestBoll(bars) {
+    const list = Array.isArray(bars) ? bars : [];
+    for (let i = list.length - 1; i >= 0; i--) {
+        const b = list[i];
+        if (b.ma !== null && b.ma !== undefined) {
+            return { mid: Number(b.ma), ub: Number(b.ub), lb: Number(b.lb), timeText: _hmText(String(b.t).slice(8, 12)) };
+        }
+    }
+    return null;
+}
+
+/**
+ * 生成面板绘图坐标（0~100 x；主图 0~56 y；成交量 0~18；BOLL 副图 0~26）。
+ * 组件只渲染，不做任何比例/阈值计算（§21）。
+ */
+export function buildBollPanelView(bars, signal) {
+    const list = Array.isArray(bars) ? bars : [];
+    if (list.length === 0) return null;
+
+    const valid = list.filter(function(b) { return b.ma !== null && b.ma !== undefined; });
+    if (valid.length === 0) return null;
+
+    let priceLo = Infinity;
+    let priceHi = -Infinity;
+    let bollLo = Infinity;
+    let bollHi = -Infinity;
+    let volMax = 0;
+    list.forEach(function(b) {
+        priceLo = Math.min(priceLo, Number(b.l), Number(b.c));
+        priceHi = Math.max(priceHi, Number(b.h), Number(b.c));
+        if (b.ma !== null && b.ma !== undefined) {
+            bollLo = Math.min(bollLo, Number(b.lb));
+            bollHi = Math.max(bollHi, Number(b.ub));
+        }
+        volMax = Math.max(volMax, Number(b.v) || 0);
+    });
+    if (!(priceHi > priceLo)) { priceLo -= 0.01; priceHi += 0.01; }
+    if (!(bollHi > bollLo)) { bollLo -= 0.01; bollHi += 0.01; }
+    if (!(volMax > 0)) volMax = 1;
+
+    const pricePad = (priceHi - priceLo) * 0.08;
+    const bollPad = (bollHi - bollLo) * 0.08;
+    priceLo -= pricePad; priceHi += pricePad;
+    bollLo -= bollPad; bollHi += bollPad;
+
+    const n = list.length;
+    const xOf = function(i) { return n <= 1 ? 50 : (i / (n - 1)) * 100; };
+    const yPrice = function(v) { return 2 + ((priceHi - Number(v)) / (priceHi - priceLo)) * 52; };
+    const yBoll = function(v) { return 2 + ((bollHi - Number(v)) / (bollHi - bollLo)) * 22; };
+    const barW = Math.min(6, 64 / Math.max(1, n));
+
+    const candles = list.map(function(b, i) {
+        const up = Number(b.c) >= Number(b.o);
+        const above = b.ma !== null && b.ma !== undefined && Number(b.c) > Number(b.ub);
+        const below = b.ma !== null && b.ma !== undefined && Number(b.c) < Number(b.lb);
+        return {
+            x: xOf(i),
+            yHigh: yPrice(b.h),
+            yLow: yPrice(b.l),
+            yOpen: yPrice(b.o),
+            yClose: yPrice(b.c),
+            color: up ? '#dc2626' : '#16a34a',
+            tone: above ? 'above' : (below ? 'below' : 'normal'),
+            strokeWidth: above || below ? 1.8 : 1,
+            isSignal: !!(signal && signal.index === i)
+        };
+    });
+
+    const pointsOf = function(key) {
+        const arr = [];
+        list.forEach(function(b, i) {
+            if (b.ma === null || b.ma === undefined) return;
+            arr.push(xOf(i).toFixed(2) + ',' + yBoll(b[key]).toFixed(2));
+        });
+        return arr.join(' ');
+    };
+
+    const volumeBars = list.map(function(b, i) {
+        const h = (Number(b.v) || 0) / volMax * 16;
+        return {
+            x: xOf(i) - barW / 2,
+            y: 18 - h,
+            w: barW,
+            h: h,
+            color: Number(b.c) >= Number(b.o) ? '#fca5a5' : '#86efac'
+        };
+    });
+
+    return {
+        candles: candles,
+        upperLine: pointsOf('ub'),
+        midLine: pointsOf('ma'),
+        lowerLine: pointsOf('lb'),
+        volumeBars: volumeBars,
+        signalMarker: signal ? (function() {
+            const sc = candles[signal.index] || candles[0];
+            return {
+                x: sc.x,
+                y: Math.max(2, sc.yHigh - 4),
+                text: signal.type === 'buy' ? '买' : '卖',
+                tone: signal.type
+            };
+        })() : null,
+        latest: _latestBoll(list),
+        axis: {
+            start: list.length ? _hmText(String(list[0].t).slice(8, 12)) : '',
+            mid: n > 2 ? _hmText(String(list[Math.floor((n - 1) / 2)].t).slice(8, 12)) : '',
+            end: list.length ? _hmText(String(list[n - 1].t).slice(8, 12)) : ''
+        }
+    };
+}

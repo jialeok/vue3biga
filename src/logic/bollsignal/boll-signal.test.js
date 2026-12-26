@@ -1,0 +1,207 @@
+import { describe, it, expect } from 'vitest';
+import {
+    BOLL_STATUS,
+    computeBoll,
+    buildBollSignal,
+    buildBollPanelView,
+    pickSignalWindow,
+    toBjDateStr,
+    toBjHm
+} from './boll-signal.js';
+
+/** 构造一段 1 分钟 bar（只关心收盘价时 o/h/l 跟随 c） */
+function bar(t, c, extra) {
+    return Object.assign({ t: t, o: c, h: c, l: c, c: c, v: 100 }, extra || {});
+}
+
+/** 002005 德豪润达 2026-12-25 早盘真实收盘价（与同花顺软件校准过） */
+function build002005Rows() {
+    const rows = [];
+    // 12-24 最后 19 根：14:42~15:00，全部收 2.40
+    for (let m = 42; m <= 59; m++) rows.push(bar('2026122414' + String(m).padStart(2, '0'), 2.40));
+    rows.push(bar('202612241500', 2.40));
+    // 12-25 09:30~09:40（09:30 为集合竞价 bar）
+    const prices = [2.30, 2.39, 2.37, 2.41, 2.38, 2.41, 2.49, 2.60, 2.55, 2.61, 2.55];
+    prices.forEach(function(c, i) {
+        const hm = i === 0 ? '0930' : '09' + String(30 + i).padStart(2, '0');
+        rows.push(bar('20261225' + hm, c));
+    });
+    return rows;
+}
+
+const NOW_AFTER_CLOSE = Date.parse('2026-12-25T09:45:00+08:00');
+
+describe('computeBoll：BOLL(20,2) 样本标准差 N-1', () => {
+    it('20 根窗口：19 根 2.40 + 1 根 2.30 → MA/UB/LB 与同花顺口径一致', () => {
+        const rows = [];
+        for (let i = 0; i < 19; i++) rows.push(bar('2026122414' + String(42 + i).padStart(2, '0'), 2.40));
+        rows.push(bar('202612241500', 2.30));
+        computeBoll(rows);
+        const last = rows[19];
+        expect(last.ma).toBeCloseTo(2.395, 6);
+        expect(last.ub).toBeCloseTo(2.4397, 4);
+        expect(last.lb).toBeCloseTo(2.3503, 4);
+        expect(rows[18].ma).toBeNull();
+    });
+
+    it('样本标准差不是总体标准差（N-1 与 N 的差异）', () => {
+        const rows = [];
+        for (let i = 0; i < 19; i++) rows.push(bar('2026122414' + String(42 + i).padStart(2, '0'), 2.40));
+        rows.push(bar('202612241500', 2.30));
+        computeBoll(rows);
+        const last = rows[19];
+        const sampleSd = Math.sqrt(0.0095 / 19);
+        expect(last.ub - last.ma).toBeCloseTo(sampleSd * 2, 6);
+    });
+});
+
+describe('buildBollSignal：只算第一次、只看 09:30~09:40', () => {
+    it('002005 2026-12-25 卖点侧：09:37 第一次连续 2 分钟上穿上轨', () => {
+        const rows = build002005Rows();
+        computeBoll(rows);
+        const res = buildBollSignal(rows, {
+            targetDate: '2026-12-25',
+            role: 'sell',
+            nowMs: NOW_AFTER_CLOSE
+        });
+        expect(res.status).toBe(BOLL_STATUS.TRIGGERED);
+        expect(res.signal).toBeTruthy();
+        expect(res.signal.time).toBe('0937');
+        expect(res.signal.price).toBeCloseTo(2.60, 6);
+        expect(res.signal.ub).toBeCloseTo(2.519, 3);
+        expect(res.signal.lb).toBeCloseTo(2.296, 3);
+        expect(res.bars.length).toBe(11);
+    });
+
+    it('002005 2026-12-25 买点侧：没有连续 2 分钟下破下轨 → 未触发', () => {
+        const rows = build002005Rows();
+        computeBoll(rows);
+        const res = buildBollSignal(rows, {
+            targetDate: '2026-12-25',
+            role: 'buy',
+            nowMs: NOW_AFTER_CLOSE
+        });
+        expect(res.status).toBe(BOLL_STATUS.NO_SIGNAL);
+        expect(res.signal).toBeNull();
+        expect(res.progressText).toContain('未触发');
+    });
+
+    it('买点侧：连续 2 分钟下破下轨 → 09:32 第一次买入信号', () => {
+        const rows = [];
+        for (let i = 0; i < 19; i++) rows.push(bar('2026122414' + String(42 + i).padStart(2, '0'), 10.00));
+        const prices = [10.00, 9.00, 8.90, 9.00, 9.10, 9.20, 9.10, 9.00, 9.10, 9.20, 9.10];
+        prices.forEach(function(c, i) {
+            const hm = i === 0 ? '0930' : '09' + String(30 + i).padStart(2, '0');
+            rows.push(bar('20261225' + hm, c));
+        });
+        computeBoll(rows);
+        const res = buildBollSignal(rows, {
+            targetDate: '2026-12-25',
+            role: 'buy',
+            nowMs: NOW_AFTER_CLOSE
+        });
+        expect(res.status).toBe(BOLL_STATUS.TRIGGERED);
+        expect(res.signal.time).toBe('0932');
+        expect(res.signal.price).toBeCloseTo(8.90, 6);
+    });
+
+    it('连续多根突破也只返回第一次信号', () => {
+        const rows = [];
+        for (let i = 0; i < 19; i++) rows.push(bar('2026122414' + String(42 + i).padStart(2, '0'), 10.00));
+        const prices = [10.00, 9.00, 8.90, 8.80, 8.70, 8.60, 8.50, 8.40, 8.30, 8.20, 8.10];
+        prices.forEach(function(c, i) {
+            const hm = i === 0 ? '0930' : '09' + String(30 + i).padStart(2, '0');
+            rows.push(bar('20261225' + hm, c));
+        });
+        computeBoll(rows);
+        const res = buildBollSignal(rows, {
+            targetDate: '2026-12-25',
+            role: 'buy',
+            nowMs: NOW_AFTER_CLOSE
+        });
+        expect(res.status).toBe(BOLL_STATUS.TRIGGERED);
+        expect(res.signal.time).toBe('0932');
+        expect(res.signal.index).toBe(2);
+    });
+
+    it('目标日无数据 → no-data，不是「未触发」', () => {
+        const rows = build002005Rows();
+        computeBoll(rows);
+        const res = buildBollSignal(rows, {
+            targetDate: '2026-12-22',
+            role: 'sell',
+            nowMs: NOW_AFTER_CLOSE
+        });
+        expect(res.status).toBe(BOLL_STATUS.NO_DATA);
+        expect(res.progressText).toContain('无分钟数据');
+    });
+
+    it('次日买且次日未到 → waiting', () => {
+        const rows = build002005Rows();
+        computeBoll(rows);
+        const res = buildBollSignal(rows, {
+            targetDate: '2026-12-28',
+            role: 'buy',
+            nowMs: NOW_AFTER_CLOSE
+        });
+        expect(res.status).toBe(BOLL_STATUS.WAITING);
+        expect(res.progressText).toContain('等待');
+    });
+
+    it('盘中 09:35 无信号 → monitoring 进度提示', () => {
+        const rows = [];
+        for (let i = 0; i < 19; i++) rows.push(bar('2026122414' + String(42 + i).padStart(2, '0'), 10.00));
+        const prices = [10.00, 10.00, 10.00, 10.00, 10.00, 10.00];
+        prices.forEach(function(c, i) {
+            const hm = i === 0 ? '0930' : '09' + String(30 + i).padStart(2, '0');
+            rows.push(bar('20261225' + hm, c));
+        });
+        computeBoll(rows);
+        const res = buildBollSignal(rows, {
+            targetDate: '2026-12-25',
+            role: 'buy',
+            nowMs: Date.parse('2026-12-25T09:35:30+08:00')
+        });
+        expect(res.status).toBe(BOLL_STATUS.MONITORING);
+        expect(res.progressText).toContain('监控中');
+    });
+});
+
+describe('pickSignalWindow', () => {
+    it('只取 09:30~09:40，不含 09:41', () => {
+        const rows = build002005Rows();
+        rows.push(bar('202612250941', 2.55));
+        const win = pickSignalWindow(rows, '2026-12-25');
+        expect(win.length).toBe(11);
+        expect(win[0].t.slice(8)).toBe('0930');
+        expect(win[win.length - 1].t.slice(8)).toBe('0940');
+    });
+});
+
+describe('buildBollPanelView', () => {
+    it('美国线 / BOLL 三线 / 成交量 / 信号标记都能生成坐标', () => {
+        const rows = build002005Rows();
+        computeBoll(rows);
+        const res = buildBollSignal(rows, {
+            targetDate: '2026-12-25',
+            role: 'sell',
+            nowMs: NOW_AFTER_CLOSE
+        });
+        const view = buildBollPanelView(res.bars, res.signal);
+        expect(view).toBeTruthy();
+        expect(view.candles.length).toBe(11);
+        expect(view.volumeBars.length).toBe(11);
+        expect(view.signalMarker).toBeTruthy();
+        expect(view.signalMarker.text).toBe('卖');
+        expect(view.upperLine.split(' ').length).toBeGreaterThan(0);
+        expect(view.midLine.split(' ').length).toBeGreaterThan(0);
+        expect(view.lowerLine.split(' ').length).toBeGreaterThan(0);
+    });
+});
+
+describe('北京时间格式化', () => {
+    it('2026-12-25 09:45 +08:00 → 日期 / 时分正确', () => {
+        expect(toBjDateStr(NOW_AFTER_CLOSE)).toBe('2026-12-25');
+        expect(toBjHm(NOW_AFTER_CLOSE)).toBe('09:45');
+    });
+});

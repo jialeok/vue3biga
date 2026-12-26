@@ -240,6 +240,17 @@
           class="tvrb-action"
           :class="'tvrb-action-' + p.buyActionTone"
         >{{ p.buyActionTag }}</span>
+        <!-- ★★ [BOLL-SIGNAL 2026-12-26 用户口径] 买点侧 1 分钟 BOLL 信号进度标签：
+             第一次连续 2 分钟收盘价下破下轨 = 买入信号（标签红色）；未触发显示监控/未触发进度。
+             ⛔ 独立进度：不参与本看板的选股加载，也不依赖 p.* 的行情字段（本组件自己取腾讯 1 分钟线）。 -->
+        <BollSignalBadge
+          v-if="p.code"
+          :code="p.code"
+          :name="p.name"
+          role="buy"
+          :trade-date="bollTradeDate"
+          :is-next-day-buy="!!p.nameDel"
+        />
         <!-- ★★ [NEW-DRAGON-LIFE 2026-11-28 用户口径] 简洁版合并后叠加的其它规则标签：
              同一只票被多条规则同时选中 ⇒ 原版各占一行（相互印证）；简洁版并成一行、标签并列。
              文案 / 配色档全由 Logic 层给（§21 模板零计算）；没有就是空数组，不渲染。 -->
@@ -263,6 +274,17 @@
           :days="p.devDays"
           :as-of="devAsOf"
           @close="toggleDevTrend(p.name)"
+        />
+        <!-- ★★ [BOLL-SIGNAL 2026-12-26 用户口径] 1 分钟 BOLL 信号展开面板
+             （点行内「买点/未触发」进度标签才挂载；默认零请求、零 DOM）。 -->
+        <BollSignalPanel
+          v-if="p.code && bollOpenSet.has(bollKey('buy', p))"
+          :code="p.code"
+          :name="p.name"
+          role="buy"
+          :trade-date="bollTradeDate"
+          :is-next-day-buy="!!p.nameDel"
+          @close="toggleBollOpen(bollKey('buy', p))"
         />
         <!-- 逐行说明文字（为什么是竞价买 / 尾盘买…）；【简洁】模式下由 CSS 隐藏 -->
         <div
@@ -330,6 +352,11 @@ import TvrbTopicHead from './TvrbTopicHead.vue';
 import TbbPenPanel from '../tick/TbbPenPanel.vue';
 // ★★ [DEV-TREND 2026-11-28] 官方偏离值 5 日趋势图（点徽标才挂载的纯展示组件）
 import TvrbDevTrend from './TvrbDevTrend.vue';
+// ★★ [BOLL-SIGNAL 2026-12-26] 买点侧 1 分钟 BOLL 信号：进度标签 + 展开面板（独立模块）
+import BollSignalBadge from '../bollsignal/BollSignalBadge.vue';
+import BollSignalPanel from '../bollsignal/BollSignalPanel.vue';
+import { useBollSignalUI } from '../../composables/useBollSignal.js';
+import { useUiStore } from '../../stores/uiStore.js';
 
 defineProps({
   block: {
@@ -370,6 +397,24 @@ const devAsOf = computed(function() {
   const m = board && board.deviationMeta;
   return String((m && m.value && m.value.asOf) || '');
 });
+
+// ★★ [BOLL-SIGNAL 2026-12-26] 信号观察日 = 当前看板日期（历史复盘 = 那一天）。
+//   买点「次日买」的票由组件内部换算成下一个交易日，⛔ 不在这里判「今天/明天」。
+const uiStore = useUiStore();
+const bollTradeDate = computed(function() {
+  return String(uiStore.currentDate || '');
+});
+const { bollOpenSet, toggleBollOpen } = useBollSignalUI();
+
+/** 买点/卖点同一只票同一天共用一个展开开关；次日买单独一个 key */
+function bollKey(role, item) {
+  return [
+    role,
+    item && item.code ? item.code : '',
+    bollTradeDate.value,
+    role === 'buy' && item && item.nameDel ? 'next' : 'same'
+  ].join('|');
+}
 
 /** 序号 / 股票名的悬停提示（纯文案常量，避免模板里写死字符串两处不一致） */
 const penTip = '点击展开 / 收起这一分钟（09:30~09:31）的分笔明细';
