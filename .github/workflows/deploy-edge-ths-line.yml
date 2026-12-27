@@ -61,10 +61,16 @@ jobs:
           supabase functions deploy "$FN" --project-ref "$PROJECT_REF"
 
       - name: 连通性自检（?ping=1，不打上游）
+        env:
+          # anon key 是公开 key（前端源码里也有）；verify_jwt=true 时必须带它
+          SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRvbnFmZ2V5eG5ud2ljam9wc2huIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg2NjY3NzEsImV4cCI6MjA5NDI0Mjc3MX0.el-W10JIjr9iQXEKNxV7nLNdhZfOQp6waTY7ZSH27Jg
         run: |
           set -euo pipefail
           URL="https://${PROJECT_REF}.supabase.co/functions/v1/${FN}?ping=1"
-          BODY=$(curl -sS --max-time 30 "$URL" -w '\n%{http_code}')
+          BODY=$(curl -sS --max-time 30 "$URL" \
+            -H "apikey: ${SUPABASE_ANON_KEY}" \
+            -H "Authorization: Bearer ${SUPABASE_ANON_KEY}" \
+            -w '\n%{http_code}')
           CODE=$(printf '%s' "$BODY" | tail -n1)
           JSON=$(printf '%s' "$BODY" | sed '$d')
           echo "HTTP ${CODE}"
