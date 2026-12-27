@@ -165,21 +165,43 @@
           />
         </svg>
       </div>
-
     </template>
 
     <div class="boll-panel-foot">
       <span :class="{ 'boll-panel-ok': state.status === 'triggered' }">{{ state.progressText }}</span>
+      <button
+        v-if="state.explainRows && state.explainRows.length"
+        class="boll-explain-btn"
+        type="button"
+        @click="showExplain = !showExplain"
+      >
+        {{ showExplain ? '收起说明' : '规则说明' }}
+      </button>
       <span
         v-if="state.updatedText"
         class="boll-panel-updated"
       >更新 {{ state.updatedText }}</span>
     </div>
+
+    <!-- 规则说明：默认收起；点「规则说明」展开，逐步写清第 1 根 / 第 2 根 / 结论 -->
+    <div
+      v-if="showExplain && state.explainRows && state.explainRows.length"
+      class="boll-explain"
+    >
+      <div
+        v-for="(row, i) in state.explainRows"
+        :key="'ex' + i"
+        class="boll-explain-row"
+      >
+        <span class="boll-explain-label">{{ row.label }}</span>
+        <span class="boll-explain-text">{{ row.text }}</span>
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup>
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { useBollSignal } from '../../composables/useBollSignal.js';
 import { buildBollPanelView } from '../../logic/bollsignal/boll-signal.js';
 
@@ -208,10 +230,13 @@ const view = computed(function() {
   return buildBollPanelView(s.bars, s.signal);
 });
 
+/** 规则说明默认收起（用户 2026-12-27：点「规则说明」才展开） */
+const showExplain = ref(false);
+
 const defaultRuleText = computed(function() {
   return props.role === 'sell'
-    ? 'BOLL(20,2) 样本标准差｜只看 09:30-09:40｜第一次连续 2 分钟收盘价上穿上轨 → 卖出信号'
-    : 'BOLL(20,2) 样本标准差｜只看 09:30-09:40｜第一次连续 2 分钟收盘价下破下轨 → 买入信号';
+    ? 'B2 卖点：BOLL(20,2) 样本标准差｜只看 9:30-9:40｜第一次连续 2 分钟收盘价上穿上轨 → 卖出信号'
+    : 'B1 买点：BOLL(20,2) 样本标准差｜只看 9:30-9:40｜第一次连续 2 分钟收盘价下破下轨 → 买入信号';
 });
 
 function fmt(n) {
@@ -446,5 +471,51 @@ function fmt(n) {
 .boll-panel-updated {
   margin-left: auto;
   color: #94a3b8;
+}
+
+/* 规则说明按钮：低调灰色，不抢主图注意力 */
+.boll-explain-btn {
+  padding: 0 4px;
+  border: 1px solid #cbd5e1;
+  border-radius: 3px;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 9px;
+  line-height: 13px;
+  cursor: pointer;
+}
+
+.boll-explain-btn:hover {
+  color: #1f2937;
+  border-color: #94a3b8;
+}
+
+/* 规则说明展开区：与选股规则说明同类的「小字说明框」，用灰色不用黄底 */
+.boll-explain {
+  margin-top: 4px;
+  padding: 5px 7px;
+  border: 1px solid #e2e8f0;
+  border-left: 3px solid #94a3b8;
+  border-radius: 6px;
+  background: #f8fafc;
+  font-size: 9px;
+  line-height: 14px;
+  color: #475569;
+}
+
+.boll-explain-row {
+  display: flex;
+  gap: 5px;
+}
+
+.boll-explain-label {
+  flex: 0 0 auto;
+  font-weight: 700;
+  color: #334155;
+}
+
+.boll-explain-text {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 </style>

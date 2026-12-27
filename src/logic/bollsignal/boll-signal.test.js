@@ -6,7 +6,8 @@ import {
     buildBollPanelView,
     pickSignalWindow,
     toBjDateStr,
-    toBjHm
+    toBjHm,
+    toBjTimeText
 } from './boll-signal.js';
 
 /** 构造一段 1 分钟 bar（只关心收盘价时 o/h/l 跟随 c） */
@@ -67,10 +68,15 @@ describe('buildBollSignal：只算第一次、只看 09:30~09:40', () => {
         expect(res.status).toBe(BOLL_STATUS.TRIGGERED);
         expect(res.signal).toBeTruthy();
         expect(res.signal.time).toBe('0937');
+        expect(res.signal.timeText).toBe('9:37');
         expect(res.signal.price).toBeCloseTo(2.60, 6);
         expect(res.signal.ub).toBeCloseTo(2.519, 3);
         expect(res.signal.lb).toBeCloseTo(2.296, 3);
         expect(res.bars.length).toBe(11);
+        expect(res.ruleText).toContain('B2');
+        expect(res.explainRows.length).toBeGreaterThan(0);
+        expect(res.explainRows.some(function(r) { return r.text.includes('9:36'); })).toBe(true);
+        expect(res.explainRows.some(function(r) { return r.text.includes('9:37'); })).toBe(true);
     });
 
     it('002005 2026-12-25 买点侧：没有连续 2 分钟下破下轨 → 未触发', () => {
@@ -84,6 +90,8 @@ describe('buildBollSignal：只算第一次、只看 09:30~09:40', () => {
         expect(res.status).toBe(BOLL_STATUS.NO_SIGNAL);
         expect(res.signal).toBeNull();
         expect(res.progressText).toContain('未触发');
+        expect(res.ruleText).toContain('B1');
+        expect(res.explainRows.some(function(r) { return r.label === '结果'; })).toBe(true);
     });
 
     it('买点侧：连续 2 分钟下破下轨 → 09:32 第一次买入信号', () => {
@@ -191,6 +199,9 @@ describe('buildBollPanelView', () => {
         expect(view).toBeTruthy();
         expect(view.candles.length).toBe(11);
         expect(view.volumeBars.length).toBe(11);
+        expect(view.timeMarks.length).toBe(11);
+        expect(view.timeMarks[0].text).toBe('9:30');
+        expect(view.timeMarks[10].text).toBe('9:40');
         expect(view.signalMarker).toBeTruthy();
         expect(view.signalMarker.text).toBe('卖');
         expect(view.upperLine.split(' ').length).toBeGreaterThan(0);
@@ -200,8 +211,9 @@ describe('buildBollPanelView', () => {
 });
 
 describe('北京时间格式化', () => {
-    it('2026-12-25 09:45 +08:00 → 日期 / 时分正确', () => {
+    it('2026-12-25 09:45 +08:00 → 日期 / 时分正确（显示时间不补前导 0）', () => {
         expect(toBjDateStr(NOW_AFTER_CLOSE)).toBe('2026-12-25');
         expect(toBjHm(NOW_AFTER_CLOSE)).toBe('09:45');
+        expect(toBjTimeText(NOW_AFTER_CLOSE)).toBe('9:45:00');
     });
 });

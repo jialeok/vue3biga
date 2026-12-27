@@ -1,0 +1,146 @@
+#!/usr/bin/env node
+// ===========================================================================
+// audit-boll-rules.mjs — 布尔线规则审计（B0 / B1 / B2）
+//
+// 用法：
+//   node src/components/bollsignal/rules/audit-boll-rules.mjs
+//   BOLL_ROOT=/path/to/biga-main node src/components/bollsignal/rules/audit-boll-rules.mjs
+//
+// 防假绿铁律：判定文件 / 规则文件读不到 ⇒ exit 2，绝不输出「全 PASS」。
+// ===========================================================================
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const MARK = path.join('src', 'logic', 'bollsignal', 'boll-signal.js');
+
+function walkUp(from) {
+    let cur = path.resolve(from);
+    for (let i = 0; i < 12; i++) {
+        if (fs.existsSync(path.join(cur, MARK))) return cur;
+        const up = path.dirname(cur);
+        if (up === cur) break;
+        cur = up;
+    }
+    return '';
+}
+
+function resolveRoot() {
+    if (process.env.BOLL_ROOT) {
+        const r = path.resolve(process.env.BOLL_ROOT);
+        if (fs.existsSync(path.join(r, MARK))) return r;
+        console.error('BOLL_ROOT=' + r + ' 下找不到 ' + MARK);
+        return '';
+    }
+    const a = walkUp(process.cwd());
+    if (a) return a;
+    const b = walkUp(HERE);
+    if (b) return b;
+    try {
+        const g = execFileSync('git', ['rev-parse', '--show-toplevel'], {
+            cwd: HERE, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']
+        }).trim();
+        if (g && fs.existsSync(path.join(g, MARK))) return g;
+    } catch { /* git 不可用，忽略 */ }
+    return '';
+}
+
+const ROOT = resolveRoot();
+if (!ROOT) {
+    console.error('✗ 定位不到项目根目录（找不到 ' + MARK + '）。');
+    console.error('  请在项目根目录下运行，或设置 BOLL_ROOT。');
+    console.error('  ⛔ 拒绝在「读不到判定文件」的状态下输出结论 —— 那会给出假绿。');
+    process.exit(2);
+}
+
+const REQUIRED = [
+    'src/logic/bollsignal/boll-signal.js',
+    'src/logic/bollsignal/boll-signal.test.js',
+    'src/components/bollsignal/BollSignalPanel.vue',
+    'src/components/bollsignal/rules/BOLL_RULES.md'
+];
+const missing = REQUIRED.filter(function(p) { return !fs.existsSync(path.join(ROOT, p)); });
+if (missing.length) {
+    console.error('✗ 以下必需文件不存在，审计无法进行：\n  ' + missing.join('\n  '));
+    console.error('  项目根目录=' + ROOT);
+    process.exit(2);
+}
+const F = Object.fromEntries(REQUIRED.map(function(p) {
+    return [p, fs.readFileSync(path.join(ROOT, p), 'utf8')];
+}));
+
+const code = F['src/logic/bollsignal/boll-signal.js'];
+const test = F['src/logic/bollsignal/boll-signal.test.js'];
+const panel = F['src/components/bollsignal/BollSignalPanel.vue'];
+const rules = F['src/components/bollsignal/rules/BOLL_RULES.md'];
+
+let bad = 0;
+function say(ok, msg) {
+    console.log((ok ? '  OK   ' : '  FAIL ') + msg);
+    if (!ok) bad++;
+}
+
+console.log('项目根目录：' + ROOT + '\n');
+
+// ── 1. 规则编号登记 ─────────────────────────────────────────────
+console.log('=== 1. 规则编号登记（B0/B1/B2） ===');
+say(/B0/.test(rules), 'BOLL_RULES.md 登记了 B0（数据闸门）');
+say(/B1/.test(rules), 'BOLL_RULES.md 登记了 B1（买点·下破下轨）');
+say(/B2/.test(rules), 'BOLL_RULES.md 登记了 B2（卖点·上穿上轨）');
+
+// ── 2. 判定代码的 ruleText 编号与方向不交叉 ─────────────────────
+console.log('\n=== 2. 判定代码 ruleText（B1 买点 / B2 卖点） ===');
+const buyLine = (code.match(/'B1 买点：[^']*'/) || [''])[0];
+const sellLine = (code.match(/'B2 卖点：[^']*'/) || [''])[0];
+say(buyLine.length > 0, 'boll-signal.js 有 B1 买点 ruleText');
+say(sellLine.length > 0, 'boll-signal.js 有 B2 卖点 ruleText');
+say(buyLine.includes('下破下轨'), 'B1 规则文案含「下破下轨」');
+say(buyLine !== '' && !buyLine.includes('上穿上轨'), 'B1 规则文案不写上穿上轨（不借卖点口径）');
+say(sellLine.includes('上穿上轨'), 'B2 规则文案含「上穿上轨」');
+say(sellLine !== '' && !sellLine.includes('下破下轨'), 'B2 规则文案不写下破下轨（不借买点口径）');
+
+// ── 3. BOLL 参数 / STD 口径 ─────────────────────────────────────
+console.log('\n=== 3. BOLL 参数与 STD 口径 ===');
+say(/export const BOLL_PERIOD = 20;/.test(code), 'BOLL_PERIOD = 20');
+say(/export const BOLL_MULTIPLIER = 2;/.test(code), 'BOLL_MULTIPLIER = 2');
+say(/ss \/ \(BOLL_PERIOD - 1\)/.test(code), 'STD 使用样本标准差 N-1（分母 19）');
+say(/SIGNAL_WINDOW_START = '0930'/.test(code) && /SIGNAL_WINDOW_END = '0940'/.test(code),
+    '观察窗口 9:30~9:40');
+
+// ── 4. 时间显示不补前导 0 ──────────────────────────────────────
+console.log('\n=== 4. 时间显示（H:MM） ===');
+say(/return Number\(s\.slice\(0, 2\)\) \+ ':' \+ s\.slice\(2\)/.test(code),
+    '_hmText 使用 Number(...) 去掉前导 0（9:30 格式）');
+say(!/const h = String\(d\.getHours\(\)\)\.padStart\(2, '0'\)/.test(code),
+    'toBjTimeText 不再补小时前导 0');
+
+// ── 5. 规则说明 explainRows ─────────────────────────────────────
+console.log('\n=== 5. 规则说明 explainRows ===');
+say(/explainRows:\s*_buildExplainRows/.test(code), 'buildBollSignal 返回 explainRows');
+say(/_buildExplainRows\(/.test(code), '存在 explainRows 生成函数');
+say(panel.includes('规则说明') && panel.includes('boll-explain'), '面板有「规则说明」按钮与展开区');
+
+// ── 6. 状态与两侧标签 ──────────────────────────────────────────
+console.log('\n=== 6. 状态常量与两侧标签 ===');
+['NO_DATA', 'WAITING', 'MONITORING', 'TRIGGERED', 'NO_SIGNAL'].forEach(function(k) {
+    say(new RegExp(k + "\\s*:\\s*'").test(code), '状态常量 ' + k + ' 存在');
+});
+
+// ── 7. 单测存在 G1/G2 口径 ─────────────────────────────────────
+console.log('\n=== 7. Golden case 回放锁 ===');
+say(test.includes('002005') && test.includes('9:37'), '单测含 002005 / 9:37（G1 卖点）');
+say(test.includes('没有连续 2 分钟下破下轨'), '单测含 G2 买点未触发断言');
+
+// ── 8. 与选股规则隔离 ─────────────────────────────────────────
+console.log('\n=== 8. 与选股规则隔离 ===');
+// 只禁「实现文件引用」；「与 topicvolratio 目录不混放」这种隔离声明允许出现
+say(!/src\/logic\/topicvolratio\/|tvrb-plan\.js/.test(rules), 'BOLL_RULES.md 不引用选股规则实现文件');
+say(rules.includes('股票规则完全独立') || rules.includes('完全独立'), '规则文件声明与选股规则独立');
+
+console.log('\n' + (bad === 0
+    ? '✅ 全部通过（0 FAIL）'
+    : '❌ 有 ' + bad + ' 项 FAIL，请先修复再改规则'));
+process.exit(bad === 0 ? 0 : 1);

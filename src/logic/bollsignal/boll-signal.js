@@ -56,13 +56,12 @@ export function toBjHm(nowMs) {
     return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-/** 北京时间 HH:MM:SS（纯函数） */
+/** 北京时间 H:MM:SS（纯函数；用户 2026-12-27：显示不补前导 0，省空间） */
 export function toBjTimeText(nowMs) {
     const d = _bjNow(nowMs);
-    const h = String(d.getHours()).padStart(2, '0');
     const m = String(d.getMinutes()).padStart(2, '0');
     const s = String(d.getSeconds()).padStart(2, '0');
-    return `${h}:${m}:${s}`;
+    return `${d.getHours()}:${m}:${s}`;
 }
 
 /**
@@ -108,10 +107,17 @@ export function pickSignalWindow(rows, targetDate) {
     });
 }
 
-/** HHMM -> HH:MM */
+/** HHMM -> H:MM（用户 2026-12-27：不补前导 0，时间刻度更简洁） */
 function _hmText(hm) {
     const s = String(hm || '');
-    return s.length === 4 ? s.slice(0, 2) + ':' + s.slice(2) : s;
+    if (s.length !== 4) return s;
+    return Number(s.slice(0, 2)) + ':' + s.slice(2);
+}
+
+/** 价格显示：固定两位小数（判不出返回 '-'，⛔ 不拿 0 冒充） */
+function _fmt(v) {
+    const n = Number(v);
+    return Number.isFinite(n) ? n.toFixed(2) : '-';
 }
 
 /**
@@ -132,8 +138,8 @@ export function buildBollSignal(rows, opts) {
     const nowHm = toBjHm(nowMs);
     const today = toBjDateStr(nowMs);
     const ruleText = role === 'sell'
-        ? 'BOLL(20,2) 样本标准差｜只看 09:30-09:40｜第一次连续 2 分钟收盘价上穿上轨 → 卖出信号'
-        : 'BOLL(20,2) 样本标准差｜只看 09:30-09:40｜第一次连续 2 分钟收盘价下破下轨 → 买入信号';
+        ? 'B2 卖点：BOLL(20,2) 样本标准差｜只看 9:30-9:40｜第一次连续 2 分钟收盘价上穿上轨 → 卖出信号'
+        : 'B1 买点：BOLL(20,2) 样本标准差｜只看 9:30-9:40｜第一次连续 2 分钟收盘价下破下轨 → 买入信号';
 
     if (!targetDate) {
         return _result(BOLL_STATUS.NO_DATA, role, targetDate, null, [], '没有可用的目标日期', ruleText, nowMs);
@@ -224,7 +230,7 @@ export function buildBollSignal(rows, opts) {
         const nowCompact = nowHm.replace(':', '');
         if (nowCompact < SIGNAL_WINDOW_START) {
             return _result(BOLL_STATUS.WAITING, role, targetDate, null, windowBars,
-                `等待 09:30 开盘（${rule}）`, ruleText, nowMs);
+                `等待 9:30 开盘（${rule}）`, ruleText, nowMs);
         }
         if (nowCompact < SIGNAL_WINDOW_END) {
             const last = windowBars.length ? _hmText(String(windowBars[windowBars.length - 1].t).slice(8, 12)) : nowHm;
@@ -239,7 +245,7 @@ export function buildBollSignal(rows, opts) {
         targetDate,
         null,
         windowBars,
-        `09:30-09:40 未触发（${rule}）`,
+        `9:30-9:40 未触发（${rule}）`,
         ruleText,
         nowMs
     );
@@ -255,9 +261,80 @@ function _result(status, role, targetDate, signal, bars, progressText, ruleText,
         bars: bars,
         progressText: progressText,
         ruleText: ruleText,
+        // ★ [BOLL-RULE-EXPLAIN 2026-12-27] 规则说明的逐条依据（用户点「规则说明」展开看）
+        explainRows: _buildExplainRows(status, role, signal, bars, progressText),
         latest: _latestBoll(bars),
         updatedText: toBjTimeText(nowMs)
     };
+}
+
+/**
+ * 生成「规则说明」展开内容：为什么在哪个时刻买/卖，逐步写清第 1 根、第 2 根和结论。
+ * ⛔ 判不出 / 无信号也如实写「没有连续 2 根」，⛔ 不编造命中理由。
+ */
+function _buildExplainRows(status, role, signal, bars, progressText) {
+    const ruleNo = role === 'sell' ? 'B2' : 'B1';
+    const ruleName = role === 'sell'
+        ? '卖点：第一次连续 2 分钟收盘价上穿上轨'
+        : '买点：第一次连续 2 分钟收盘价下破下轨';
+    const side = role === 'sell' ? '上轨' : '下轨';
+    const action = role === 'sell' ? '上穿' : '下破';
+    const rows = [
+        { label: '规则编号', text: ruleNo },
+        { label: '规则', text: ruleName + '（BOLL 20,2 · 样本标准差）' }
+    ];
+
+    if (status === BOLL_STATUS.TRIGGERED && signal) {
+        const prev = bars && signal.index > 0 ? bars[signal.index - 1] : null;
+        const cur = bars ? bars[signal.index] : null;
+        if (prev && prev.ma !== null && prev.ma !== undefined) {
+            rows.push({
+                label: '第 1 根',
+                text: _hmText(String(prev.t).slice(8, 12)) + ' 收盘 ' + _fmt(prev.c) +
+                    '，' + side + ' ' + _fmt(role === 'sell' ? prev.ub : prev.lb)
+            });
+        }
+        if (cur) {
+            rows.push({
+                label: '第 2 根',
+                text: _hmText(String(cur.t).slice(8, 12)) + ' 收盘 ' + _fmt(cur.c) +
+                    '，' + side + ' ' + _fmt(role === 'sell' ? cur.ub : cur.lb) + ' → 连续 2 根确认'
+            });
+        }
+        rows.push({
+            label: '结论',
+            text: signal.timeText + ' 收盘价 ' + _fmt(signal.price) + ' ' + action + side + ' ' +
+                _fmt(role === 'sell' ? signal.ub : signal.lb) + '，' +
+                (role === 'sell' ? '卖出' : '买入') + '信号成立'
+        });
+    } else if (status === BOLL_STATUS.NO_SIGNAL) {
+        rows.push({
+            label: '结果',
+            text: '9:30-9:40 期间没有出现连续 2 根收盘价' + (role === 'sell' ? '高于上轨' : '低于下轨')
+        });
+        const last = _lastValidBar(bars);
+        if (last) {
+            rows.push({
+                label: '最后检查',
+                text: _hmText(String(last.t).slice(8, 12)) + ' 收盘 ' + _fmt(last.c) +
+                    '，' + side + ' ' + _fmt(role === 'sell' ? last.ub : last.lb) + '（未' + action + '）'
+            });
+        }
+    } else if (status === BOLL_STATUS.MONITORING) {
+        rows.push({ label: '进度', text: progressText + '，暂未出现连续 2 根确认' });
+    } else {
+        rows.push({ label: '状态', text: progressText });
+    }
+    return rows;
+}
+
+/** 最后一根有 BOLL 值的 bar（未触发时给「最后检查」用） */
+function _lastValidBar(bars) {
+    const list = Array.isArray(bars) ? bars : [];
+    for (let i = list.length - 1; i >= 0; i--) {
+        if (list[i].ma !== null && list[i].ma !== undefined) return list[i];
+    }
+    return null;
 }
 
 /** 最新一根的 BOLL 值（给面板图例用） */
