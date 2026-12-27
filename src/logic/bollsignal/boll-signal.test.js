@@ -129,6 +129,32 @@ describe('buildBollSignal：只算第一次、只看 09:30~09:40', () => {
         expect(res.status).toBe(BOLL_STATUS.NO_SIGNAL);
     });
 
+    it('新疆火炬 603080 2026-12-22 买点侧：从第3根起连续2根上穿上轨 → 09:33 B5 买入信号', () => {
+        const rows = [];
+        for (let i = 0; i < 19; i++) {
+            const hm = i === 18 ? '1500' : '14' + String(42 + i).padStart(2, '0');
+            rows.push(bar('20261221' + hm, 33.11));
+        }
+        const prices = [34.11, 33.45, 34.63, 35.14, 35.29, 35.07, 35.17, 35.43, 35.47, 34.97, 35.37];
+        prices.forEach(function(c, i) {
+            const hm = i === 0 ? '0930' : '09' + String(30 + i).padStart(2, '0');
+            rows.push(bar('20261222' + hm, c));
+        });
+        computeBoll(rows);
+        const res = buildBollSignal(rows, {
+            targetDate: '2026-12-22',
+            role: 'buy',
+            nowMs: NOW_AFTER_CLOSE
+        });
+        expect(res.status).toBe(BOLL_STATUS.TRIGGERED);
+        expect(res.signal.ruleNo).toBe('B5');
+        expect(res.signal.time).toBe('0933');
+        expect(res.signal.price).toBeCloseTo(35.14, 6);
+        expect(res.signal.ub).toBeCloseTo(34.51, 2);
+        expect(res.ruleText).toContain('B5');
+        expect(res.explainRows.some(function(r) { return r.text.includes('强势突破'); })).toBe(true);
+    });
+
     it('002005 2026-12-25 买点侧：09:30 单根跌破下轨 → 1 根规则触发', () => {
         const rows = build002005Rows();
         computeBoll(rows);
