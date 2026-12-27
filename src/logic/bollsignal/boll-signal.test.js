@@ -216,7 +216,7 @@ describe('buildBollSignal：只算第一次、只看 09:30~09:40', () => {
         expect(res.windowNo).toBe(2);
     });
 
-    it('两个10分钟均无信号 → MANUAL 提示自行卖出', () => {
+    it('卖点侧两个10分钟均无信号 → B7 最后一根直接卖出', () => {
         const rows = [];
         for (let i = 0; i < 19; i++) {
             const hm = i === 18 ? '1500' : '14' + String(42 + i).padStart(2, '0');
@@ -232,8 +232,61 @@ describe('buildBollSignal：只算第一次、只看 09:30~09:40', () => {
             role: 'sell',
             nowMs: NOW_AFTER_CLOSE
         });
+        expect(res.status).toBe(BOLL_STATUS.TRIGGERED);
+        expect(res.signal.ruleNo).toBe('B7');
+        expect(res.signal.type).toBe('sell');
+        expect(res.windowNo).toBe(2);
+        expect(res.bars.length).toBe(10);
+        // 最后一根 = 后10分钟（9:41-9:50）的最后一根
+        expect(res.signal.time).toBe('0950');
+    });
+
+    it('卖点侧两窗口无信号且后10分钟全部跌破下轨 → B7 追加「太弱」说明', () => {
+        // 前 19 根 + 第一窗口全 10.00（无 B2/B4）；第二窗口缓降，每根都收在下轨下方
+        const rows = [];
+        for (let i = 0; i < 19; i++) {
+            const hm = i === 18 ? '1500' : '14' + String(42 + i).padStart(2, '0');
+            rows.push(bar('20261221' + hm, 10.00));
+        }
+        for (let i = 0; i < 11; i++) {
+            const hm = i === 0 ? '0930' : '09' + String(30 + i).padStart(2, '0');
+            rows.push(bar('20261222' + hm, 10.00));
+        }
+        const second = [9.95, 9.90, 9.85, 9.80, 9.75, 9.70, 9.65, 9.60, 9.55, 9.50];
+        second.forEach(function(c, i) {
+            rows.push(bar('2026122209' + String(41 + i).padStart(2, '0'), c));
+        });
+        computeBoll(rows);
+        const res = buildBollSignal(rows, {
+            targetDate: '2026-12-22',
+            role: 'sell',
+            nowMs: NOW_AFTER_CLOSE
+        });
+        expect(res.status).toBe(BOLL_STATUS.TRIGGERED);
+        expect(res.signal.ruleNo).toBe('B7');
+        expect(res.signal.weakAllBelowLower).toBe(true);
+        expect(res.ruleText).toContain('太弱');
+        expect(res.signal.time).toBe('0950');
+    });
+
+    it('买点侧两个10分钟均无信号 → 仍 MANUAL 提示自行决定买入', () => {
+        const rows = [];
+        for (let i = 0; i < 19; i++) {
+            const hm = i === 18 ? '1500' : '14' + String(42 + i).padStart(2, '0');
+            rows.push(bar('20261221' + hm, 10.00));
+        }
+        for (let i = 0; i < 21; i++) {
+            const hm = i === 0 ? '0930' : '09' + String(30 + i).padStart(2, '0');
+            rows.push(bar('20261222' + hm, 10.00));
+        }
+        computeBoll(rows);
+        const res = buildBollSignal(rows, {
+            targetDate: '2026-12-22',
+            role: 'buy',
+            nowMs: NOW_AFTER_CLOSE
+        });
         expect(res.status).toBe(BOLL_STATUS.MANUAL);
-        expect(res.progressText).toContain('自行卖出');
+        expect(res.progressText).toContain('自行决定买入');
         expect(res.windowNo).toBe(2);
         expect(res.bars.length).toBe(10);
     });

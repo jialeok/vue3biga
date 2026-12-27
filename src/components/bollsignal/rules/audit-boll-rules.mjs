@@ -86,7 +86,7 @@ function say(ok, msg) {
 console.log('项目根目录：' + ROOT + '\n');
 
 // ── 1. 规则编号登记 ─────────────────────────────────────────────
-console.log('=== 1. 规则编号登记（B0/B1/B2/B3/B4/B5/B6） ===');
+console.log('=== 1. 规则编号登记（B0/B1/B2/B3/B4/B5/B6/B7） ===');
 say(/B0/.test(rules), 'BOLL_RULES.md 登记了 B0（数据闸门）');
 say(/B1/.test(rules), 'BOLL_RULES.md 登记了 B1（买点·下破下轨）');
 say(/B2/.test(rules), 'BOLL_RULES.md 登记了 B2（卖点·上穿上轨）');
@@ -94,6 +94,7 @@ say(/B3/.test(rules), 'BOLL_RULES.md 登记了 B3（买点·强势回调跌破�
 say(/B4/.test(rules), 'BOLL_RULES.md 登记了 B4（卖点·从第 3 根起连续 2 根跌破下轨）');
 say(/B5/.test(rules), 'BOLL_RULES.md 登记了 B5（买点·从第 3 根起连续 2 根上穿上轨）');
 say(/B6/.test(rules), 'BOLL_RULES.md 登记了 B6（卖点·后10分钟连续 2 根上穿中轨）');
+say(/B7/.test(rules), 'BOLL_RULES.md 登记了 B7（卖点·两窗口无信号→最后一根卖出兜底）');
 
 // ── 2. 判定代码的 ruleText 编号与方向不交叉 ─────────────────────
 console.log('\n=== 2. 判定代码 ruleText（B1/B3/B5 买点 / B2/B4/B6 卖点） ===');
@@ -103,6 +104,7 @@ const b5Line = (code.match(/'B5 买点：[^']*'/) || [''])[0];
 const sellLine = (code.match(/'B2 卖点：[^']*'/) || [''])[0];
 const b4Line = (code.match(/'B4 卖点：[^']*'/) || [''])[0];
 const b6Line = (code.match(/'B6 卖点：[^']*'/) || [''])[0];
+const b7Line = (code.match(/'B7 卖点：[^']*'/) || [''])[0];
 say(buyLine.length > 0, 'boll-signal.js 有 B1 买点 ruleText');
 say(sellLine.length > 0, 'boll-signal.js 有 B2 卖点 ruleText');
 say(buyLine.includes('下破下轨'), 'B1 规则文案含「下破下轨」');
@@ -124,6 +126,10 @@ say(b5Line.includes('第 3 根') && b5Line.includes('连续 2 根') && b5Line.in
 say(b6Line.length > 0, 'boll-signal.js 有 B6 卖点 ruleText');
 say(b6Line.includes('后10分钟') && b6Line.includes('连续 2 根') && b6Line.includes('中轨'),
     'B6 规则文案含「后10分钟」/「连续 2 根」/「中轨」');
+say(b7Line.length > 0, 'boll-signal.js 有 B7 卖点 ruleText');
+say(b7Line.includes('最后一根') && b7Line.includes('无信号'),
+    'B7 规则文案含「最后一根」/「无信号」（卖点兜底，不再自行卖出）');
+say(/weakAllBelowLower/.test(code), 'boll-signal.js 有 weakAllBelowLower（后10分钟全跌破下轨→太弱说明）');
 
 // ── 3. BOLL 参数 / STD 口径 ─────────────────────────────────────
 console.log('\n=== 3. BOLL 参数与 STD 口径 ===');
@@ -165,12 +171,27 @@ say(test.includes('603080') && test.includes('0933') && test.includes('35.14') &
     '单测含新疆火炬 9:33 / 35.14 / B5（G7 买点上穿）');
 say(test.includes('603169') && test.includes('0948') && test.includes('6.51') && test.includes('B6'),
     '单测含兰石重装 9:48 / 6.51 / B6（G8 卖点中轨）');
+say(test.includes('B7') && test.includes('weakAllBelowLower'),
+    '单测含 B7 兜底 / weakAllBelowLower（G9/G10 卖点兜底与太弱说明）');
 
 // ── 8. 与选股规则隔离 ─────────────────────────────────────────
 console.log('\n=== 8. 与选股规则隔离 ===');
 // 只禁「实现文件引用」；「与 topicvolratio 目录不混放」这种隔离声明允许出现
 say(!/src\/logic\/topicvolratio\/|tvrb-plan\.js/.test(rules), 'BOLL_RULES.md 不引用选股规则实现文件');
 say(rules.includes('股票规则完全独立') || rules.includes('完全独立'), '规则文件声明与选股规则独立');
+
+// ── 9. 买点侧 BOLL 排除项（新龙续命 / 竞价一字不挂买点 BOLL） ─────────
+console.log('\n=== 9. 买点侧 BOLL 排除项（holdOnly / 竞价一字） ===');
+let buyBlock = '';
+try {
+    buyBlock = fs.readFileSync(
+        path.join(ROOT, 'src', 'components', 'topicvolratio', 'TvrbBuyBlock.vue'), 'utf8');
+} catch { buyBlock = ''; }
+say(buyBlock !== '', '读到 TvrbBuyBlock.vue（买点侧 BOLL 标签宿主）');
+say(/!p\.holdOnly/.test(buyBlock) && /!p\.auctionYiziTag/.test(buyBlock),
+    'TvrbBuyBlock.vue 的 BOLL 标签排除 holdOnly（新龙续命）/ auctionYiziTag（竞价一字）');
+say(/holdOnly/.test(rules) && /auctionYiziTag/.test(rules),
+    'BOLL_RULES.md 登记了 holdOnly / auctionYiziTag 排除项（§4.2）');
 
 console.log('\n' + (bad === 0
     ? '✅ 全部通过（0 FAIL）'

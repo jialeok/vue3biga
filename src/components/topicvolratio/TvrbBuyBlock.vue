@@ -242,9 +242,12 @@
         >{{ p.buyActionTag }}</span>
         <!-- ★★ [BOLL-SIGNAL 2026-12-26 用户口径] 买点侧 1 分钟 BOLL 信号进度标签：
              第一次连续 2 分钟收盘价下破下轨 = 买入信号（标签红色）；未触发显示监控/未触发进度。
-             ⛔ 独立进度：不参与本看板的选股加载，也不依赖 p.* 的行情字段（本组件自己取腾讯 1 分钟线）。 -->
+             ⛔ 独立进度：不参与本看板的选股加载，也不依赖 p.* 的行情字段（本组件自己取腾讯 1 分钟线）。
+             ★★ [BOLL-EXCLUDE 2026-12-27 用户口径] 两类行【不挂 BOLL 买点信号】：
+               ① 新龙续命（`p.holdOnly` = 第三十七条「只持有·冲高就出」，属卖点侧持有，不是买点）；
+               ② 竞价一字涨停（`p.auctionYiziTag` 非空 = 等开板/下杀买，可能全天不开板或只开一根，不适合 BOLL）。 -->
         <BollSignalBadge
-          v-if="p.code"
+          v-if="p.code && !p.holdOnly && !p.auctionYiziTag"
           :code="p.code"
           :name="p.name"
           role="buy"
@@ -278,7 +281,7 @@
         <!-- ★★ [BOLL-SIGNAL 2026-12-26 用户口径] 1 分钟 BOLL 信号展开面板
              （点行内「买点/未触发」进度标签才挂载；默认零请求、零 DOM）。 -->
         <BollSignalPanel
-          v-if="p.code && bollOpenSet.has(bollKey('buy', p))"
+          v-if="p.code && !p.holdOnly && !p.auctionYiziTag && bollOpenSet.has(bollKey('buy', p))"
           :code="p.code"
           :name="p.name"
           role="buy"

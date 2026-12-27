@@ -320,10 +320,26 @@ export function buildBollSignal(rows, opts) {
         }
     }
 
-    // 两个 10 分钟都没有信号：不再延长，提示人工
-    const manualText = role === 'sell'
-        ? '前10分钟与后10分钟均无信号 → 自行卖出'
-        : '前10分钟与后10分钟均无信号 → 自行决定买入';
+    // 两个 10 分钟都没有信号：卖点侧不再提示「自行卖出」，直接在最后一根标记卖出（B7）
+    if (role === 'sell') {
+        if (secondBars.length === 0) {
+            return _result(BOLL_STATUS.NO_SIGNAL, role, targetDate, null, secondBars,
+                '后10分钟无分钟数据', ruleText, nowMs, 2);
+        }
+        const lastBar = secondBars[secondBars.length - 1];
+        const forcedSignal = _signal('B7', 'sell', secondBars.length - 1, lastBar);
+        forcedSignal.forced = true;
+        forcedSignal.weakAllBelowLower = secondBars.every(function(b) {
+            return b.ma !== null && b.ma !== undefined && Number(b.c) < Number(b.lb);
+        });
+        let forcedRuleText = _ruleTextOf('sell', 'B7');
+        if (forcedSignal.weakAllBelowLower) {
+            forcedRuleText += '（后10分钟全部在下轨下方运行，太弱）';
+        }
+        return _result(BOLL_STATUS.TRIGGERED, role, targetDate, forcedSignal, secondBars,
+            `卖点信号 ${forcedSignal.timeText}（无信号尾盘卖出）`, forcedRuleText, nowMs, 2);
+    }
+    const manualText = '前10分钟与后10分钟均无信号 → 自行决定买入';
     return _result(BOLL_STATUS.MANUAL, role, targetDate, null, secondBars, manualText, manualText, nowMs, 2);
 }
 
@@ -364,6 +380,9 @@ function _signal(ruleNo, type, i, b) {
 
 /** 规则编号 → 面板规则行文案（B1/B2/B3/B4/B5/B6 各自唯一文案） */
 function _ruleTextOf(role, ruleNo) {
+    if (ruleNo === 'B7') {
+        return 'B7 卖点：前10分钟与后10分钟均无信号 → 后10分钟最后一根直接卖出（弱势不恋战）';
+    }
     if (ruleNo === 'B6') {
         return 'B6 卖点：BOLL(20,2) 样本标准差｜后10分钟（9:41-9:50）｜' +
             '连续 2 根收盘价上穿中轨 → 卖出信号';
@@ -401,17 +420,23 @@ function _buildExplainRows(status, role, signal, bars, progressText) {
     const isB4 = ruleNo === 'B4';
     const isB5 = ruleNo === 'B5';
     const isB6 = ruleNo === 'B6';
-    const ruleName = isB6
-        ? '卖点：后10分钟连续 2 根收盘价上穿中轨 → 卖出'
-        : (isB5
-            ? '买点：从第 3 根起，第一次连续 2 根收盘价上穿上轨 → 强势突破买点'
-            : (isB4
-                ? '卖点：从第 3 根起，第一次连续 2 根收盘价跌破下轨 → 再次确认下跌，卖出'
-                : (isB3
-                    ? '买点：前 5 根未跌破下轨，首次跌破中轨 → 强势回调买点'
-                    : (role === 'sell'
-                        ? '卖点：第一次连续 2 分钟收盘价上穿上轨'
-                        : '买点：第一次 1 根收盘价下破下轨'))));
+    const isB7 = ruleNo === 'B7';
+    let ruleName;
+    if (isB7) {
+        ruleName = '卖点：后10分钟仍无信号 → 最后一根直接卖出（弱势不恋战）';
+    } else if (isB6) {
+        ruleName = '卖点：后10分钟连续 2 根收盘价上穿中轨 → 卖出';
+    } else if (isB5) {
+        ruleName = '买点：从第 3 根起，第一次连续 2 根收盘价上穿上轨 → 强势突破买点';
+    } else if (isB4) {
+        ruleName = '卖点：从第 3 根起，第一次连续 2 根收盘价跌破下轨 → 再次确认下跌，卖出';
+    } else if (isB3) {
+        ruleName = '买点：前 5 根未跌破下轨，首次跌破中轨 → 强势回调买点';
+    } else if (role === 'sell') {
+        ruleName = '卖点：第一次连续 2 分钟收盘价上穿上轨';
+    } else {
+        ruleName = '买点：第一次 1 根收盘价下破下轨';
+    }
     const side = ruleNo === 'B6' ? '中轨' : ((ruleNo === 'B2' || ruleNo === 'B5') ? '上轨' : '下轨');
     const action = (ruleNo === 'B6' || ruleNo === 'B2' || ruleNo === 'B5') ? '上穿' : '下破';
     const rows = [
@@ -421,7 +446,29 @@ function _buildExplainRows(status, role, signal, bars, progressText) {
 
     if (status === BOLL_STATUS.TRIGGERED && signal) {
         const cur = bars ? bars[signal.index] : null;
-        if (isB6) {
+        if (isB7) {
+            if (cur) {
+                rows.push({
+                    label: '最后一根',
+                    text: _hmText(String(cur.t).slice(8, 12)) + ' 收盘 ' + _fmt(cur.c) +
+                        '，下轨 ' + _fmt(cur.lb)
+                });
+            }
+            rows.push({
+                label: '逻辑',
+                text: '前10分钟无信号；后10分钟也没有 B6 信号 ⇒ 按规则最后一根直接卖出，不拖到更晚'
+            });
+            if (signal.weakAllBelowLower) {
+                rows.push({
+                    label: '弱势',
+                    text: '后10分钟收盘全部在下轨下方运行，太弱了，直接卖出'
+                });
+            }
+            rows.push({
+                label: '结论',
+                text: signal.timeText + ' 收盘价 ' + _fmt(signal.price) + '，卖出信号成立'
+            });
+        } else if (isB6) {
             const prev = bars && signal.index > 0 ? bars[signal.index - 1] : null;
             if (prev && prev.ma !== null && prev.ma !== undefined) {
                 rows.push({
