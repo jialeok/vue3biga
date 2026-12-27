@@ -155,6 +155,89 @@ describe('buildBollSignal：只算第一次、只看 09:30~09:40', () => {
         expect(res.explainRows.some(function(r) { return r.text.includes('强势突破'); })).toBe(true);
     });
 
+    it('兰石重装 603169 2026-12-21 卖点侧：第一窗口无信号，后10分钟 9:48 B6 中轨卖出', () => {
+        const rows = [];
+        const yPrices = [
+            6.53, 6.52, 6.54, 6.57, 6.56, 6.59, 6.58, 6.57, 6.56, 6.57,
+            6.57, 6.57, 6.57, 6.58, 6.57, 6.57, 6.57, 6.57, 6.57
+        ];
+        yPrices.forEach(function(c, i) {
+            const hm = i === yPrices.length - 1 ? '1500' : '14' + String(42 + i).padStart(2, '0');
+            rows.push(bar('20261218' + hm, c));
+        });
+        const prices = [
+            6.41, 6.51, 6.48, 6.45, 6.47, 6.46, 6.54, 6.50, 6.45, 6.47, 6.44,
+            6.45, 6.43, 6.40, 6.40, 6.40, 6.46, 6.51, 6.51, 6.49, 6.54
+        ];
+        prices.forEach(function(c, i) {
+            const hm = i === 0 ? '0930' : '09' + String(30 + i).padStart(2, '0');
+            rows.push(bar('20261221' + hm, c));
+        });
+        computeBoll(rows);
+        const res = buildBollSignal(rows, {
+            targetDate: '2026-12-21',
+            role: 'sell',
+            nowMs: NOW_AFTER_CLOSE
+        });
+        expect(res.status).toBe(BOLL_STATUS.TRIGGERED);
+        expect(res.signal.ruleNo).toBe('B6');
+        expect(res.signal.time).toBe('0948');
+        expect(res.signal.price).toBeCloseTo(6.51, 6);
+        expect(res.signal.mid).toBeCloseTo(6.47, 2);
+        expect(res.windowNo).toBe(2);
+        expect(res.bars.length).toBe(10);
+        expect(res.ruleText).toContain('B6');
+        expect(res.ruleText).toContain('中轨');
+    });
+
+    it('买点侧：第一窗口无信号 → 后10分钟仍按 B1/B3/B5 检测（B1 9:41）', () => {
+        const rows = [];
+        for (let i = 0; i < 19; i++) {
+            const hm = i === 18 ? '1500' : '14' + String(42 + i).padStart(2, '0');
+            rows.push(bar('20261221' + hm, 10.00));
+        }
+        for (let i = 0; i < 11; i++) {
+            const hm = i === 0 ? '0930' : '09' + String(30 + i).padStart(2, '0');
+            rows.push(bar('20261222' + hm, 10.00));
+        }
+        const second = [9.00, 10.00, 10.00, 10.00, 10.00, 10.00, 10.00, 10.00, 10.00, 10.00];
+        second.forEach(function(c, i) {
+            rows.push(bar('20261222' + '09' + String(41 + i).padStart(2, '0'), c));
+        });
+        computeBoll(rows);
+        const res = buildBollSignal(rows, {
+            targetDate: '2026-12-22',
+            role: 'buy',
+            nowMs: NOW_AFTER_CLOSE
+        });
+        expect(res.status).toBe(BOLL_STATUS.TRIGGERED);
+        expect(res.signal.ruleNo).toBe('B1');
+        expect(res.signal.time).toBe('0941');
+        expect(res.windowNo).toBe(2);
+    });
+
+    it('两个10分钟均无信号 → MANUAL 提示自行卖出', () => {
+        const rows = [];
+        for (let i = 0; i < 19; i++) {
+            const hm = i === 18 ? '1500' : '14' + String(42 + i).padStart(2, '0');
+            rows.push(bar('20261221' + hm, 10.00));
+        }
+        for (let i = 0; i < 21; i++) {
+            const hm = i === 0 ? '0930' : '09' + String(30 + i).padStart(2, '0');
+            rows.push(bar('20261222' + hm, 10.00));
+        }
+        computeBoll(rows);
+        const res = buildBollSignal(rows, {
+            targetDate: '2026-12-22',
+            role: 'sell',
+            nowMs: NOW_AFTER_CLOSE
+        });
+        expect(res.status).toBe(BOLL_STATUS.MANUAL);
+        expect(res.progressText).toContain('自行卖出');
+        expect(res.windowNo).toBe(2);
+        expect(res.bars.length).toBe(10);
+    });
+
     it('002005 2026-12-25 买点侧：09:30 单根跌破下轨 → 1 根规则触发', () => {
         const rows = build002005Rows();
         computeBoll(rows);

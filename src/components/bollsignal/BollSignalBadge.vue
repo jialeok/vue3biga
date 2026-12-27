@@ -66,6 +66,7 @@ const badgeText = computed(function() {
   if (s.status === 'waiting') {
     return props.isNextDayBuy ? '等待次日' : '等待开盘';
   }
+  if (s.status === 'manual') return props.role === 'sell' ? '自行卖出' : '自行决定';
   if (s.status === 'no-signal') return '未触发';
   if (s.status === 'no-data') return '无数据';
   if (s.status === 'error') return '读取失败';
@@ -152,6 +153,17 @@ function onClick() {
 }
 
 .boll-badge-status-monitoring .boll-badge-dot {
+  background: #f59e0b;
+}
+
+/* 两个10分钟均无信号：提示人工，不用红/绿冒充信号 */
+.boll-badge-status-manual {
+  color: #b45309;
+  background: #fffbeb;
+  border-color: #fde68a;
+}
+
+.boll-badge-status-manual .boll-badge-dot {
   background: #f59e0b;
 }
 

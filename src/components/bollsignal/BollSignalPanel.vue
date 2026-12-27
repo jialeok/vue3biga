@@ -21,7 +21,7 @@
     <div class="boll-panel-head">
       <span class="boll-panel-title">{{ role === 'sell' ? 'BOLL 卖点信号' : 'BOLL 买点信号' }} · 1 分钟</span>
       <span class="boll-panel-stock">{{ name }}</span>
-      <span class="boll-panel-date">{{ tradeDate }}<template v-if="isNextDayBuy"> → 次日</template></span>
+      <span class="boll-panel-date">{{ tradeDate }}<template v-if="isNextDayBuy"> → 次日</template> · {{ state.windowText || '前10分钟' }}</span>
       <span
         class="boll-panel-x"
         title="收起 BOLL 信号图"
@@ -236,7 +236,8 @@ const showExplain = ref(false);
 const defaultRuleText = computed(function() {
   return props.role === 'sell'
     ? 'B2 卖点：BOLL(20,2) 样本标准差｜只看 9:30-9:40｜第一次连续 2 分钟收盘价上穿上轨 → 卖出信号；' +
-      'B4 卖点：从第 3 根起，第一次连续 2 根收盘价跌破下轨 → 卖出信号'
+      'B4 卖点：从第 3 根起，第一次连续 2 根收盘价跌破下轨 → 卖出信号；' +
+      'B6 卖点：后10分钟（9:41-9:50）连续 2 根收盘价上穿中轨 → 卖出信号'
     : 'B1 买点：BOLL(20,2) 样本标准差｜只看 9:30-9:40｜第一次 1 根收盘价下破下轨 → 买入信号；' +
       'B3 买点：前 5 根未跌破下轨，首次跌破中轨 → 强势回调买点；' +
       'B5 买点：从第 3 根起，第一次连续 2 根收盘价上穿上轨 → 强势突破买点';

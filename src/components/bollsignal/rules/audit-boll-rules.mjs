@@ -86,21 +86,23 @@ function say(ok, msg) {
 console.log('项目根目录：' + ROOT + '\n');
 
 // ── 1. 规则编号登记 ─────────────────────────────────────────────
-console.log('=== 1. 规则编号登记（B0/B1/B2/B3/B4/B5） ===');
+console.log('=== 1. 规则编号登记（B0/B1/B2/B3/B4/B5/B6） ===');
 say(/B0/.test(rules), 'BOLL_RULES.md 登记了 B0（数据闸门）');
 say(/B1/.test(rules), 'BOLL_RULES.md 登记了 B1（买点·下破下轨）');
 say(/B2/.test(rules), 'BOLL_RULES.md 登记了 B2（卖点·上穿上轨）');
 say(/B3/.test(rules), 'BOLL_RULES.md 登记了 B3（买点·强势回调跌破中轨）');
 say(/B4/.test(rules), 'BOLL_RULES.md 登记了 B4（卖点·从第 3 根起连续 2 根跌破下轨）');
 say(/B5/.test(rules), 'BOLL_RULES.md 登记了 B5（买点·从第 3 根起连续 2 根上穿上轨）');
+say(/B6/.test(rules), 'BOLL_RULES.md 登记了 B6（卖点·后10分钟连续 2 根上穿中轨）');
 
 // ── 2. 判定代码的 ruleText 编号与方向不交叉 ─────────────────────
-console.log('\n=== 2. 判定代码 ruleText（B1/B3/B5 买点 / B2/B4 卖点） ===');
+console.log('\n=== 2. 判定代码 ruleText（B1/B3/B5 买点 / B2/B4/B6 卖点） ===');
 const buyLine = (code.match(/'B1 买点：[^']*'/) || [''])[0];
 const b3Line = (code.match(/'B3 买点：[^']*'/) || [''])[0];
 const b5Line = (code.match(/'B5 买点：[^']*'/) || [''])[0];
 const sellLine = (code.match(/'B2 卖点：[^']*'/) || [''])[0];
 const b4Line = (code.match(/'B4 卖点：[^']*'/) || [''])[0];
+const b6Line = (code.match(/'B6 卖点：[^']*'/) || [''])[0];
 say(buyLine.length > 0, 'boll-signal.js 有 B1 买点 ruleText');
 say(sellLine.length > 0, 'boll-signal.js 有 B2 卖点 ruleText');
 say(buyLine.includes('下破下轨'), 'B1 规则文案含「下破下轨」');
@@ -119,6 +121,9 @@ say(b4Line.includes('第 3 根') && b4Line.includes('连续 2 根') && b4Line.in
 say(b5Line.length > 0, 'boll-signal.js 有 B5 买点 ruleText');
 say(b5Line.includes('第 3 根') && b5Line.includes('连续 2 根') && b5Line.includes('上穿上轨'),
     'B5 规则文案含「第 3 根」/「连续 2 根」/「上穿上轨」');
+say(b6Line.length > 0, 'boll-signal.js 有 B6 卖点 ruleText');
+say(b6Line.includes('后10分钟') && b6Line.includes('连续 2 根') && b6Line.includes('中轨'),
+    'B6 规则文案含「后10分钟」/「连续 2 根」/「中轨」');
 
 // ── 3. BOLL 参数 / STD 口径 ─────────────────────────────────────
 console.log('\n=== 3. BOLL 参数与 STD 口径 ===');
@@ -143,7 +148,7 @@ say(panel.includes('规则说明') && panel.includes('boll-explain'), '面板有
 
 // ── 6. 状态与两侧标签 ──────────────────────────────────────────
 console.log('\n=== 6. 状态常量与两侧标签 ===');
-['NO_DATA', 'WAITING', 'MONITORING', 'TRIGGERED', 'NO_SIGNAL'].forEach(function(k) {
+['NO_DATA', 'WAITING', 'MONITORING', 'TRIGGERED', 'NO_SIGNAL', 'MANUAL'].forEach(function(k) {
     say(new RegExp(k + "\\s*:\\s*'").test(code), '状态常量 ' + k + ' 存在');
 });
 
@@ -158,6 +163,8 @@ say(test.includes('002045') && test.includes('0933') && test.includes('14.67') &
     '单测含国光电器 9:33 / 14.67 / B4（G6 卖点下轨）');
 say(test.includes('603080') && test.includes('0933') && test.includes('35.14') && test.includes('B5'),
     '单测含新疆火炬 9:33 / 35.14 / B5（G7 买点上穿）');
+say(test.includes('603169') && test.includes('0948') && test.includes('6.51') && test.includes('B6'),
+    '单测含兰石重装 9:48 / 6.51 / B6（G8 卖点中轨）');
 
 // ── 8. 与选股规则隔离 ─────────────────────────────────────────
 console.log('\n=== 8. 与选股规则隔离 ===');
