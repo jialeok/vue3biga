@@ -139,7 +139,8 @@ export function buildBollSignal(rows, opts) {
     const today = toBjDateStr(nowMs);
     const ruleText = role === 'sell'
         ? 'B2 卖点：BOLL(20,2) 样本标准差｜只看 9:30-9:40｜第一次连续 2 分钟收盘价上穿上轨 → 卖出信号'
-        : 'B1 买点：BOLL(20,2) 样本标准差｜只看 9:30-9:40｜第一次 1 根收盘价下破下轨 → 买入信号';
+        : 'B1 买点：BOLL(20,2) 样本标准差｜只看 9:30-9:40｜第一次 1 根收盘价下破下轨 → 买入信号；' +
+          'B3 买点：前 5 根未跌破下轨，首次跌破中轨 → 强势回调买点';
 
     if (!targetDate) {
         return _result(BOLL_STATUS.NO_DATA, role, targetDate, null, [], '没有可用的目标日期', ruleText, nowMs);
@@ -186,31 +187,36 @@ export function buildBollSignal(rows, opts) {
 
     const windowBars = pickSignalWindow(all, targetDate);
 
-    // 第一次连续 2 根：role=buy 看收盘 < 下轨；role=sell 看收盘 > 上轨
+    // B1 买点：第一次 1 根收盘 < 下轨（2026-12-27 用户口径：提前买）；
+    // B3 买点：前 5 根（含）均未跌破下轨，当前根首次收盘 < 中轨（但未跌破下轨）
+    //          ⇒ 强势回调买点（用户 2026-12-27：跌不动了，即将上涨）；
+    // B2 卖点：第一次连续 2 根收盘 > 上轨。B1 优先于 B3（跌破下轨就不是 B3）。
     let runAbove = 0;
-    let runBelow = 0;
     let signal = null;
     for (let i = 0; i < windowBars.length; i++) {
         const b = windowBars[i];
         if (b.ma === null || b.ma === undefined) continue;
         const above = Number(b.c) > Number(b.ub);
-        const below = Number(b.c) < Number(b.lb);
+        const belowLower = Number(b.c) < Number(b.lb);
         runAbove = above ? runAbove + 1 : 0;
-        runBelow = below ? runBelow + 1 : 0;
-        // 用户 2026-12-27：买点侧「第一次 1 根跌破下轨」即买（提前买）；
-        // 卖点侧仍保持「第一次连续 2 根上穿上轨」确认，⛔ 不跟着改成 1 根。
-        const hit = role === 'sell' ? runAbove >= 2 : runBelow >= 1;
-        if (hit) {
-            signal = {
-                type: role,
-                index: i,
-                time: String(b.t).slice(8, 12),
-                timeText: _hmText(String(b.t).slice(8, 12)),
-                price: Number(b.c),
-                ub: Number(b.ub),
-                lb: Number(b.lb)
-            };
-            break; // 用户口径：只算第一次，不是每一次穿越都算
+
+        if (role === 'sell') {
+            if (runAbove >= 2) {
+                signal = _signal('B2', 'sell', i, b);
+                break;
+            }
+            continue;
+        }
+
+        // B1 优先：第一次 1 根跌破下轨
+        if (belowLower) {
+            signal = _signal('B1', 'buy', i, b);
+            break;
+        }
+        // B3：当前根之前已出现 >=5 根，且此前全部未跌破下轨；当前首次跌破中轨
+        if (i >= 5 && Number(b.c) < Number(b.ma)) {
+            signal = _signal('B3', 'buy', i, b);
+            break;
         }
     }
 
@@ -222,7 +228,7 @@ export function buildBollSignal(rows, opts) {
             signal,
             windowBars,
             `${role === 'buy' ? '买点' : '卖点'}信号 ${signal.timeText}`,
-            ruleText,
+            _ruleTextOf(role, signal.ruleNo),
             nowMs
         );
     }
@@ -270,15 +276,50 @@ function _result(status, role, targetDate, signal, bars, progressText, ruleText,
     };
 }
 
+/** 构造信号对象（带规则编号 B1 / B2 / B3） */
+function _signal(ruleNo, type, i, b) {
+    return {
+        ruleNo: ruleNo,
+        type: type,
+        index: i,
+        time: String(b.t).slice(8, 12),
+        timeText: _hmText(String(b.t).slice(8, 12)),
+        price: Number(b.c),
+        mid: Number(b.ma),
+        ub: Number(b.ub),
+        lb: Number(b.lb)
+    };
+}
+
+/** 规则编号 → 面板规则行文案（B1/B2/B3 各自唯一文案） */
+function _ruleTextOf(role, ruleNo) {
+    if (ruleNo === 'B3') {
+        return 'B3 买点：BOLL(20,2) 样本标准差｜只看 9:30-9:40｜' +
+            '前 5 根未跌破下轨，首次跌破中轨 → 强势回调买点';
+    }
+    if (ruleNo === 'B1') {
+        return 'B1 买点：BOLL(20,2) 样本标准差｜只看 9:30-9:40｜' +
+            '第一次 1 根收盘价下破下轨 → 买入信号';
+    }
+    return role === 'sell'
+        ? 'B2 卖点：BOLL(20,2) 样本标准差｜只看 9:30-9:40｜' +
+          '第一次连续 2 分钟收盘价上穿上轨 → 卖出信号'
+        : 'B1 买点：BOLL(20,2) 样本标准差｜只看 9:30-9:40｜' +
+          '第一次 1 根收盘价下破下轨 → 买入信号';
+}
+
 /**
  * 生成「规则说明」展开内容：为什么在哪个时刻买/卖，逐步写清第 1 根、第 2 根和结论。
  * ⛔ 判不出 / 无信号也如实写「没有连续 2 根」，⛔ 不编造命中理由。
  */
 function _buildExplainRows(status, role, signal, bars, progressText) {
-    const ruleNo = role === 'sell' ? 'B2' : 'B1';
-    const ruleName = role === 'sell'
-        ? '卖点：第一次连续 2 分钟收盘价上穿上轨'
-        : '买点：第一次 1 根收盘价下破下轨';
+    const ruleNo = signal && signal.ruleNo ? signal.ruleNo : (role === 'sell' ? 'B2' : 'B1');
+    const isB3 = ruleNo === 'B3';
+    const ruleName = isB3
+        ? '买点：前 5 根未跌破下轨，首次跌破中轨 → 强势回调买点'
+        : (role === 'sell'
+            ? '卖点：第一次连续 2 分钟收盘价上穿上轨'
+            : '买点：第一次 1 根收盘价下破下轨');
     const side = role === 'sell' ? '上轨' : '下轨';
     const action = role === 'sell' ? '上穿' : '下破';
     const rows = [
@@ -309,6 +350,37 @@ function _buildExplainRows(status, role, signal, bars, progressText) {
                 text: signal.timeText + ' 收盘价 ' + _fmt(signal.price) + ' 上穿上轨 ' +
                     _fmt(signal.ub) + '，卖出信号成立'
             });
+        } else if (isB3) {
+            const prev = (bars || []).slice(0, signal.index)
+                .filter(function(b) { return b.ma !== null && b.ma !== undefined; });
+            if (prev.length) {
+                const minClose = prev.reduce(function(m, b) { return Math.min(m, Number(b.c)); }, Infinity);
+                const minLb = prev.reduce(function(m, b) { return Math.min(m, Number(b.lb)); }, Infinity);
+                const maxLb = prev.reduce(function(m, b) { return Math.max(m, Number(b.lb)); }, -Infinity);
+                rows.push({
+                    label: '前置根',
+                    text: '9:30-' + _hmText(String(prev[prev.length - 1].t).slice(8, 12)) +
+                        ' 共 ' + prev.length + ' 根收盘均未跌破下轨（最低收盘 ' + _fmt(minClose) +
+                        '，下轨 ' + _fmt(minLb) + '~' + _fmt(maxLb) + '）'
+                });
+            }
+            if (cur) {
+                rows.push({
+                    label: '触发根',
+                    text: _hmText(String(cur.t).slice(8, 12)) + ' 收盘 ' + _fmt(cur.c) +
+                        ' 跌破中轨 ' + _fmt(cur.ma) + '（下轨 ' + _fmt(cur.lb) +
+                        '，未跌破下轨）→ 首次跌破中轨'
+                });
+            }
+            rows.push({
+                label: '逻辑',
+                text: '前面迟迟不跌破下轨，说明跌不动了；跌破中轨是强势回调买点，即将上涨'
+            });
+            rows.push({
+                label: '结论',
+                text: signal.timeText + ' 收盘价 ' + _fmt(signal.price) + ' 跌破中轨 ' +
+                    _fmt(signal.mid) + '，买入信号成立'
+            });
         } else {
             if (cur) {
                 rows.push({
@@ -328,7 +400,7 @@ function _buildExplainRows(status, role, signal, bars, progressText) {
             label: '结果',
             text: role === 'sell'
                 ? '9:30-9:40 期间没有出现连续 2 根收盘价高于上轨'
-                : '9:30-9:40 期间没有出现收盘价低于下轨'
+                : '9:30-9:40 期间没有出现 B1 下破下轨，也没有出现 B3 前 5 根后首次跌破中轨'
         });
         const last = _lastValidBar(bars);
         if (last) {
@@ -341,7 +413,9 @@ function _buildExplainRows(status, role, signal, bars, progressText) {
     } else if (status === BOLL_STATUS.MONITORING) {
         rows.push({
             label: '进度',
-            text: progressText + (role === 'sell' ? '，暂未出现连续 2 根确认' : '，暂未出现收盘价低于下轨')
+            text: progressText + (role === 'sell'
+                ? '，暂未出现连续 2 根确认'
+                : '，暂未出现 B1/B3 买点')
         });
     } else {
         rows.push({ label: '状态', text: progressText });

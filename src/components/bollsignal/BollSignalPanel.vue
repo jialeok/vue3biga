@@ -236,7 +236,8 @@ const showExplain = ref(false);
 const defaultRuleText = computed(function() {
   return props.role === 'sell'
     ? 'B2 卖点：BOLL(20,2) 样本标准差｜只看 9:30-9:40｜第一次连续 2 分钟收盘价上穿上轨 → 卖出信号'
-    : 'B1 买点：BOLL(20,2) 样本标准差｜只看 9:30-9:40｜第一次 1 根收盘价下破下轨 → 买入信号';
+    : 'B1 买点：BOLL(20,2) 样本标准差｜只看 9:30-9:40｜第一次 1 根收盘价下破下轨 → 买入信号；' +
+      'B3 买点：前 5 根未跌破下轨，首次跌破中轨 → 强势回调买点';
 });
 
 function fmt(n) {

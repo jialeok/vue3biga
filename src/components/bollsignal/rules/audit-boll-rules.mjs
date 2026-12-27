@@ -86,14 +86,16 @@ function say(ok, msg) {
 console.log('项目根目录：' + ROOT + '\n');
 
 // ── 1. 规则编号登记 ─────────────────────────────────────────────
-console.log('=== 1. 规则编号登记（B0/B1/B2） ===');
+console.log('=== 1. 规则编号登记（B0/B1/B2/B3） ===');
 say(/B0/.test(rules), 'BOLL_RULES.md 登记了 B0（数据闸门）');
 say(/B1/.test(rules), 'BOLL_RULES.md 登记了 B1（买点·下破下轨）');
 say(/B2/.test(rules), 'BOLL_RULES.md 登记了 B2（卖点·上穿上轨）');
+say(/B3/.test(rules), 'BOLL_RULES.md 登记了 B3（买点·强势回调跌破中轨）');
 
 // ── 2. 判定代码的 ruleText 编号与方向不交叉 ─────────────────────
-console.log('\n=== 2. 判定代码 ruleText（B1 买点 / B2 卖点） ===');
+console.log('\n=== 2. 判定代码 ruleText（B1/B3 买点 / B2 卖点） ===');
 const buyLine = (code.match(/'B1 买点：[^']*'/) || [''])[0];
+const b3Line = (code.match(/'B3 买点：[^']*'/) || [''])[0];
 const sellLine = (code.match(/'B2 卖点：[^']*'/) || [''])[0];
 say(buyLine.length > 0, 'boll-signal.js 有 B1 买点 ruleText');
 say(sellLine.length > 0, 'boll-signal.js 有 B2 卖点 ruleText');
@@ -101,6 +103,9 @@ say(buyLine.includes('下破下轨'), 'B1 规则文案含「下破下轨」');
 say(buyLine.includes('1 根'), 'B1 规则文案含「1 根」（买点提前买，2026-12-27）');
 say(buyLine !== '' && !buyLine.includes('连续 2 分钟'), 'B1 规则文案不再写「连续 2 分钟」（旧口径已退役）');
 say(buyLine !== '' && !buyLine.includes('上穿上轨'), 'B1 规则文案不写上穿上轨（不借卖点口径）');
+say(b3Line.length > 0, 'boll-signal.js 有 B3 买点 ruleText');
+say(b3Line.includes('中轨') && b3Line.includes('前 5 根'), 'B3 规则文案含「前 5 根」/「中轨」');
+say(b3Line.includes('强势回调'), 'B3 规则文案含「强势回调」说明');
 say(sellLine.includes('上穿上轨'), 'B2 规则文案含「上穿上轨」');
 say(sellLine.includes('连续 2 分钟'), 'B2 卖点仍保持「连续 2 分钟」确认');
 say(sellLine !== '' && !sellLine.includes('下破下轨'), 'B2 规则文案不写下破下轨（不借买点口径）');
@@ -137,6 +142,8 @@ console.log('\n=== 7. Golden case 回放锁 ===');
 say(test.includes('002005') && test.includes('9:37'), '单测含 002005 / 9:37（G1 卖点）');
 say(test.includes('0934') && test.includes('7.24'), '单测含粤宏远 9:34 / 7.24（G4 买点 1 根）');
 say(test.includes('0930') && test.includes('2.30'), '单测含 002005 9:30 / 2.30（G2 买点 1 根）');
+say(test.includes('002969') && test.includes('10.37') && test.includes('B3'),
+    '单测含嘉美包装 9:36 / 10.37 / B3（G5 买点中轨）');
 
 // ── 8. 与选股规则隔离 ─────────────────────────────────────────
 console.log('\n=== 8. 与选股规则隔离 ===');

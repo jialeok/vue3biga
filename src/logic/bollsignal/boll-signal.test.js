@@ -122,6 +122,33 @@ describe('buildBollSignal：只算第一次、只看 09:30~09:40', () => {
         expect(res.signal.lb).toBeCloseTo(7.28, 2);
     });
 
+    it('嘉美包装 002969 2026-12-25 买点侧：前 5 根未跌破下轨，9:36 首次跌破中轨 → B3 买入信号', () => {
+        const rows = [];
+        for (let i = 0; i < 19; i++) {
+            const hm = i === 18 ? '1500' : '14' + String(42 + i).padStart(2, '0');
+            rows.push(bar('20261224' + hm, 10.49));
+        }
+        const prices = [11.00, 10.99, 10.85, 10.63, 10.71, 10.63, 10.37, 10.59, 10.76, 10.54, 10.60];
+        prices.forEach(function(c, i) {
+            const hm = i === 0 ? '0930' : '09' + String(30 + i).padStart(2, '0');
+            rows.push(bar('20261225' + hm, c));
+        });
+        computeBoll(rows);
+        const res = buildBollSignal(rows, {
+            targetDate: '2026-12-25',
+            role: 'buy',
+            nowMs: NOW_AFTER_CLOSE
+        });
+        expect(res.status).toBe(BOLL_STATUS.TRIGGERED);
+        expect(res.signal.ruleNo).toBe('B3');
+        expect(res.signal.time).toBe('0936');
+        expect(res.signal.price).toBeCloseTo(10.37, 6);
+        expect(res.signal.mid).toBeCloseTo(10.58, 2);
+        expect(res.ruleText).toContain('B3');
+        expect(res.ruleText).toContain('中轨');
+        expect(res.explainRows.some(function(r) { return r.label === '逻辑'; })).toBe(true);
+    });
+
     it('买点侧：第一次 1 根下破下轨 → 09:31 买入信号', () => {
         const rows = [];
         for (let i = 0; i < 19; i++) rows.push(bar('2026122414' + String(42 + i).padStart(2, '0'), 10.00));
