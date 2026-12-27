@@ -86,17 +86,19 @@ function say(ok, msg) {
 console.log('项目根目录：' + ROOT + '\n');
 
 // ── 1. 规则编号登记 ─────────────────────────────────────────────
-console.log('=== 1. 规则编号登记（B0/B1/B2/B3） ===');
+console.log('=== 1. 规则编号登记（B0/B1/B2/B3/B4） ===');
 say(/B0/.test(rules), 'BOLL_RULES.md 登记了 B0（数据闸门）');
 say(/B1/.test(rules), 'BOLL_RULES.md 登记了 B1（买点·下破下轨）');
 say(/B2/.test(rules), 'BOLL_RULES.md 登记了 B2（卖点·上穿上轨）');
 say(/B3/.test(rules), 'BOLL_RULES.md 登记了 B3（买点·强势回调跌破中轨）');
+say(/B4/.test(rules), 'BOLL_RULES.md 登记了 B4（卖点·从第 3 根起连续 2 根跌破下轨）');
 
 // ── 2. 判定代码的 ruleText 编号与方向不交叉 ─────────────────────
-console.log('\n=== 2. 判定代码 ruleText（B1/B3 买点 / B2 卖点） ===');
+console.log('\n=== 2. 判定代码 ruleText（B1/B3 买点 / B2/B4 卖点） ===');
 const buyLine = (code.match(/'B1 买点：[^']*'/) || [''])[0];
 const b3Line = (code.match(/'B3 买点：[^']*'/) || [''])[0];
 const sellLine = (code.match(/'B2 卖点：[^']*'/) || [''])[0];
+const b4Line = (code.match(/'B4 卖点：[^']*'/) || [''])[0];
 say(buyLine.length > 0, 'boll-signal.js 有 B1 买点 ruleText');
 say(sellLine.length > 0, 'boll-signal.js 有 B2 卖点 ruleText');
 say(buyLine.includes('下破下轨'), 'B1 规则文案含「下破下轨」');
@@ -109,6 +111,9 @@ say(b3Line.includes('强势回调'), 'B3 规则文案含「强势回调」说明
 say(sellLine.includes('上穿上轨'), 'B2 规则文案含「上穿上轨」');
 say(sellLine.includes('连续 2 分钟'), 'B2 卖点仍保持「连续 2 分钟」确认');
 say(sellLine !== '' && !sellLine.includes('下破下轨'), 'B2 规则文案不写下破下轨（不借买点口径）');
+say(b4Line.length > 0, 'boll-signal.js 有 B4 卖点 ruleText');
+say(b4Line.includes('第 3 根') && b4Line.includes('连续 2 根') && b4Line.includes('跌破下轨'),
+    'B4 规则文案含「第 3 根」/「连续 2 根」/「跌破下轨」');
 
 // ── 3. BOLL 参数 / STD 口径 ─────────────────────────────────────
 console.log('\n=== 3. BOLL 参数与 STD 口径 ===');
@@ -144,6 +149,8 @@ say(test.includes('0934') && test.includes('7.24'), '单测含粤宏远 9:34 / 7
 say(test.includes('0930') && test.includes('2.30'), '单测含 002005 9:30 / 2.30（G2 买点 1 根）');
 say(test.includes('002969') && test.includes('10.37') && test.includes('B3'),
     '单测含嘉美包装 9:36 / 10.37 / B3（G5 买点中轨）');
+say(test.includes('002045') && test.includes('0933') && test.includes('14.67') && test.includes('B4'),
+    '单测含国光电器 9:33 / 14.67 / B4（G6 卖点下轨）');
 
 // ── 8. 与选股规则隔离 ─────────────────────────────────────────
 console.log('\n=== 8. 与选股规则隔离 ===');

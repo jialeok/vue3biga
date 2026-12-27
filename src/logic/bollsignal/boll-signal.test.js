@@ -79,6 +79,56 @@ describe('buildBollSignal：只算第一次、只看 09:30~09:40', () => {
         expect(res.explainRows.some(function(r) { return r.text.includes('9:37'); })).toBe(true);
     });
 
+    it('国光电器 002045 2026-12-22 卖点侧：从第3根起连续2根跌破下轨 → 09:33 B4 卖出信号', () => {
+        const rows = [];
+        const yPrices = [
+            14.79, 14.81, 14.80, 14.81, 14.81, 14.81, 14.81, 14.80, 14.81, 14.80,
+            14.81, 14.81, 14.81, 14.81, 14.81, 14.81, 14.81, 14.81, 14.81
+        ];
+        yPrices.forEach(function(c, i) {
+            const hm = i === yPrices.length - 1 ? '1500' : '14' + String(42 + i).padStart(2, '0');
+            rows.push(bar('20261221' + hm, c));
+        });
+        const prices = [14.68, 14.81, 14.65, 14.67, 14.54, 14.39, 14.35, 14.26, 14.37, 14.31, 14.28];
+        prices.forEach(function(c, i) {
+            const hm = i === 0 ? '0930' : '09' + String(30 + i).padStart(2, '0');
+            rows.push(bar('20261222' + hm, c));
+        });
+        computeBoll(rows);
+        const res = buildBollSignal(rows, {
+            targetDate: '2026-12-22',
+            role: 'sell',
+            nowMs: NOW_AFTER_CLOSE
+        });
+        expect(res.status).toBe(BOLL_STATUS.TRIGGERED);
+        expect(res.signal.ruleNo).toBe('B4');
+        expect(res.signal.time).toBe('0933');
+        expect(res.signal.price).toBeCloseTo(14.67, 6);
+        expect(res.signal.lb).toBeCloseTo(14.68, 2);
+        expect(res.ruleText).toContain('B4');
+        expect(res.explainRows.some(function(r) { return r.label === '逻辑'; })).toBe(true);
+    });
+
+    it('卖点侧 B4：前两根跌破不算（从第3根起才参与）', () => {
+        const rows = [];
+        for (let i = 0; i < 19; i++) {
+            const hm = i === 18 ? '1500' : '14' + String(42 + i).padStart(2, '0');
+            rows.push(bar('20261221' + hm, 10.00));
+        }
+        const prices = [9.00, 8.90, 10.00, 10.00, 10.00, 10.00, 10.00, 10.00, 10.00, 10.00, 10.00];
+        prices.forEach(function(c, i) {
+            const hm = i === 0 ? '0930' : '09' + String(30 + i).padStart(2, '0');
+            rows.push(bar('20261222' + hm, c));
+        });
+        computeBoll(rows);
+        const res = buildBollSignal(rows, {
+            targetDate: '2026-12-22',
+            role: 'sell',
+            nowMs: NOW_AFTER_CLOSE
+        });
+        expect(res.status).toBe(BOLL_STATUS.NO_SIGNAL);
+    });
+
     it('002005 2026-12-25 买点侧：09:30 单根跌破下轨 → 1 根规则触发', () => {
         const rows = build002005Rows();
         computeBoll(rows);
