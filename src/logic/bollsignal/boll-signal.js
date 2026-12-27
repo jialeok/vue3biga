@@ -273,7 +273,10 @@ function _latestBoll(bars) {
 }
 
 /**
- * 生成面板绘图坐标（0~100 x；主图 0~56 y；成交量 0~18；BOLL 副图 0~26）。
+ * 生成面板绘图坐标（0~100 x；主图 0~56 y；成交量 0~18）。
+ *
+ * 用户口径（2026-12-27）：美国线（价格线）与 BOLL 三线【叠加在同一张主图】，
+ * 共用同一个价格纵轴，才能一眼看出价格是否突破上轨/下轨；成交量独立放最后。
  * 组件只渲染，不做任何比例/阈值计算（§21）。
  */
 export function buildBollPanelView(bars, signal) {
@@ -285,31 +288,26 @@ export function buildBollPanelView(bars, signal) {
 
     let priceLo = Infinity;
     let priceHi = -Infinity;
-    let bollLo = Infinity;
-    let bollHi = -Infinity;
     let volMax = 0;
     list.forEach(function(b) {
+        // 价格轴必须同时包住 K 线高低点和 BOLL 三轨，否则叠加后会画出界
         priceLo = Math.min(priceLo, Number(b.l), Number(b.c));
         priceHi = Math.max(priceHi, Number(b.h), Number(b.c));
         if (b.ma !== null && b.ma !== undefined) {
-            bollLo = Math.min(bollLo, Number(b.lb));
-            bollHi = Math.max(bollHi, Number(b.ub));
+            priceLo = Math.min(priceLo, Number(b.lb));
+            priceHi = Math.max(priceHi, Number(b.ub));
         }
         volMax = Math.max(volMax, Number(b.v) || 0);
     });
     if (!(priceHi > priceLo)) { priceLo -= 0.01; priceHi += 0.01; }
-    if (!(bollHi > bollLo)) { bollLo -= 0.01; bollHi += 0.01; }
     if (!(volMax > 0)) volMax = 1;
 
     const pricePad = (priceHi - priceLo) * 0.08;
-    const bollPad = (bollHi - bollLo) * 0.08;
     priceLo -= pricePad; priceHi += pricePad;
-    bollLo -= bollPad; bollHi += bollPad;
 
     const n = list.length;
     const xOf = function(i) { return n <= 1 ? 50 : (i / (n - 1)) * 100; };
     const yPrice = function(v) { return 2 + ((priceHi - Number(v)) / (priceHi - priceLo)) * 52; };
-    const yBoll = function(v) { return 2 + ((bollHi - Number(v)) / (bollHi - bollLo)) * 22; };
     const barW = Math.min(6, 64 / Math.max(1, n));
 
     const candles = list.map(function(b, i) {
@@ -333,7 +331,8 @@ export function buildBollPanelView(bars, signal) {
         const arr = [];
         list.forEach(function(b, i) {
             if (b.ma === null || b.ma === undefined) return;
-            arr.push(xOf(i).toFixed(2) + ',' + yBoll(b[key]).toFixed(2));
+            // 与主图美国线共用同一个价格纵轴（叠加显示，直接看突破）
+            arr.push(xOf(i).toFixed(2) + ',' + yPrice(b[key]).toFixed(2));
         });
         return arr.join(' ');
     };

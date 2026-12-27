@@ -1,9 +1,11 @@
 <!--
   BollSignalPanel.vue — 「题材量比」买点/卖点行的 1 分钟 BOLL 信号展开面板
 
-  用户口径（2026-12-26）：
+  用户口径（2026-12-27 修订）：
     · 点击股票旁的进度标签展开；
-    · 内容 = 信号规则 + 美国线（OHLC Bar，不是蜡烛图）+ 成交量柱 + 最下面 BOLL 副图（MID/UPPER/LOWER）；
+    · 主图 = 美国线（价格线，OHLC Bar，不是蜡烛图）与 BOLL 三线【叠加在同一张图、同一个价格轴】，
+      一眼就能看出价格有没有突破上轨/下轨；
+    · 成交量柱独立放在最下面（不叠加进主图）；
     · 买点侧：第一次连续 2 分钟收盘价下破下轨 = 买入信号（面板左边框红）；
     · 卖点侧：第一次连续 2 分钟收盘价上穿上轨 = 卖出信号（面板左边框绿）；
     · 未出现信号也显示进度（监控中 / 未触发 / 等待次日 / 数据不足）。
@@ -51,13 +53,18 @@
       {{ state.progressText || '图表数据不足（需要前 19 根昨日尾盘 + 今日 09:30~09:40）' }}
     </div>
     <template v-else>
-      <!-- 主图：美国线（OHLC Bar） -->
+      <!-- 主图：美国线（价格线） + BOLL 三线【叠加同一张图、同一个价格轴】 -->
       <div class="boll-chart-block">
         <div class="boll-chart-cap">
-          <span>美国线</span>
+          <span>美国线 + BOLL(20,2)</span>
           <span class="boll-chart-legend">
             <i class="boll-dot boll-dot-up" />阳线
             <i class="boll-dot boll-dot-down" />阴线
+            <template v-if="view.latest">
+              <i class="boll-dot boll-dot-ub" />UPPER {{ fmt(view.latest.ub) }}
+              <i class="boll-dot boll-dot-mid" />MID {{ fmt(view.latest.mid) }}
+              <i class="boll-dot boll-dot-lb" />LOWER {{ fmt(view.latest.lb) }}
+            </template>
           </span>
         </div>
         <svg
@@ -66,6 +73,23 @@
           preserveAspectRatio="none"
           aria-hidden="true"
         >
+          <!-- BOLL 三线先画（垫在美国线下面，避免盖住价格线） -->
+          <polyline
+            :points="view.upperLine"
+            class="boll-line boll-line-ub"
+            vector-effect="non-scaling-stroke"
+          />
+          <polyline
+            :points="view.midLine"
+            class="boll-line boll-line-mid"
+            vector-effect="non-scaling-stroke"
+          />
+          <polyline
+            :points="view.lowerLine"
+            class="boll-line boll-line-lb"
+            vector-effect="non-scaling-stroke"
+          />
+          <!-- 美国线（OHLC Bar） -->
           <g
             v-for="(c, i) in view.candles"
             :key="'c' + i"
@@ -133,48 +157,6 @@
         </svg>
       </div>
 
-      <!-- BOLL 副图（与同花顺软件「最下面那个 boll 图」同位置） -->
-      <div class="boll-chart-block">
-        <div class="boll-chart-cap">
-          <span>BOLL (20,2)</span>
-          <span
-            v-if="view.latest"
-            class="boll-chart-legend"
-          >
-            <i class="boll-dot boll-dot-ub" />UPPER {{ fmt(view.latest.ub) }}
-            <i class="boll-dot boll-dot-mid" />MID {{ fmt(view.latest.mid) }}
-            <i class="boll-dot boll-dot-lb" />LOWER {{ fmt(view.latest.lb) }}
-          </span>
-        </div>
-        <svg
-          class="boll-chart boll-chart-boll"
-          viewBox="0 0 100 26"
-          preserveAspectRatio="none"
-          aria-hidden="true"
-        >
-          <polyline
-            :points="view.upperLine"
-            fill="none"
-            stroke="#dc2626"
-            stroke-width="1"
-            vector-effect="non-scaling-stroke"
-          />
-          <polyline
-            :points="view.midLine"
-            fill="none"
-            stroke="#d97706"
-            stroke-width="1"
-            vector-effect="non-scaling-stroke"
-          />
-          <polyline
-            :points="view.lowerLine"
-            fill="none"
-            stroke="#16a34a"
-            stroke-width="1"
-            vector-effect="non-scaling-stroke"
-          />
-        </svg>
-      </div>
 
       <div class="boll-chart-axis">
         <span>{{ view.axis.start }}</span>
@@ -362,21 +344,35 @@ function fmt(n) {
 }
 
 .boll-chart-main {
-  height: 86px;
+  height: 100px;
   margin-top: 2px;
   background: #ffffff;
   border: 1px solid #f1f5f9;
+}
+
+/* BOLL 三线叠加在主图：虚线区分于美国线，垫在价格线下面 */
+.boll-line {
+  fill: none;
+  stroke-width: 1;
+  opacity: 0.9;
+}
+
+.boll-line-ub {
+  stroke: #dc2626;
+  stroke-dasharray: 3 2;
+}
+
+.boll-line-mid {
+  stroke: #d97706;
+}
+
+.boll-line-lb {
+  stroke: #16a34a;
+  stroke-dasharray: 3 2;
 }
 
 .boll-chart-vol {
   height: 26px;
-  margin-top: 2px;
-  background: #ffffff;
-  border: 1px solid #f1f5f9;
-}
-
-.boll-chart-boll {
-  height: 34px;
   margin-top: 2px;
   background: #ffffff;
   border: 1px solid #f1f5f9;
