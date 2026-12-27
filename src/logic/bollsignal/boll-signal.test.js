@@ -79,7 +79,7 @@ describe('buildBollSignal：只算第一次、只看 09:30~09:40', () => {
         expect(res.explainRows.some(function(r) { return r.text.includes('9:37'); })).toBe(true);
     });
 
-    it('002005 2026-12-25 买点侧：没有连续 2 分钟下破下轨 → 未触发', () => {
+    it('002005 2026-12-25 买点侧：09:30 单根跌破下轨 → 1 根规则触发', () => {
         const rows = build002005Rows();
         computeBoll(rows);
         const res = buildBollSignal(rows, {
@@ -87,14 +87,42 @@ describe('buildBollSignal：只算第一次、只看 09:30~09:40', () => {
             role: 'buy',
             nowMs: NOW_AFTER_CLOSE
         });
-        expect(res.status).toBe(BOLL_STATUS.NO_SIGNAL);
-        expect(res.signal).toBeNull();
-        expect(res.progressText).toContain('未触发');
+        expect(res.status).toBe(BOLL_STATUS.TRIGGERED);
+        expect(res.signal.time).toBe('0930');
+        expect(res.signal.price).toBeCloseTo(2.30, 6);
         expect(res.ruleText).toContain('B1');
-        expect(res.explainRows.some(function(r) { return r.label === '结果'; })).toBe(true);
+        expect(res.ruleText).toContain('1 根');
+        expect(res.explainRows.some(function(r) { return r.label === '触发根'; })).toBe(true);
     });
 
-    it('买点侧：连续 2 分钟下破下轨 → 09:32 第一次买入信号', () => {
+    it('粤宏远Ａ 2026-12-25 买点侧：9:34 单根跌破下轨 → 1 根规则触发', () => {
+        const rows = [];
+        const yPrices = [
+            7.41, 7.40, 7.39, 7.37, 7.40, 7.38, 7.35, 7.36, 7.39, 7.38,
+            7.40, 7.40, 7.42, 7.43, 7.43, 7.42, 7.43, 7.43, 7.36
+        ];
+        yPrices.forEach(function(c, i) {
+            const hm = i === yPrices.length - 1 ? '1500' : '14' + String(42 + i).padStart(2, '0');
+            rows.push(bar('20261224' + hm, c));
+        });
+        const prices = [7.55, 7.36, 7.36, 7.37, 7.24, 7.28, 7.20, 7.34, 7.28, 7.31, 7.28];
+        prices.forEach(function(c, i) {
+            const hm = i === 0 ? '0930' : '09' + String(30 + i).padStart(2, '0');
+            rows.push(bar('20261225' + hm, c));
+        });
+        computeBoll(rows);
+        const res = buildBollSignal(rows, {
+            targetDate: '2026-12-25',
+            role: 'buy',
+            nowMs: NOW_AFTER_CLOSE
+        });
+        expect(res.status).toBe(BOLL_STATUS.TRIGGERED);
+        expect(res.signal.time).toBe('0934');
+        expect(res.signal.price).toBeCloseTo(7.24, 6);
+        expect(res.signal.lb).toBeCloseTo(7.28, 2);
+    });
+
+    it('买点侧：第一次 1 根下破下轨 → 09:31 买入信号', () => {
         const rows = [];
         for (let i = 0; i < 19; i++) rows.push(bar('2026122414' + String(42 + i).padStart(2, '0'), 10.00));
         const prices = [10.00, 9.00, 8.90, 9.00, 9.10, 9.20, 9.10, 9.00, 9.10, 9.20, 9.10];
@@ -109,8 +137,8 @@ describe('buildBollSignal：只算第一次、只看 09:30~09:40', () => {
             nowMs: NOW_AFTER_CLOSE
         });
         expect(res.status).toBe(BOLL_STATUS.TRIGGERED);
-        expect(res.signal.time).toBe('0932');
-        expect(res.signal.price).toBeCloseTo(8.90, 6);
+        expect(res.signal.time).toBe('0931');
+        expect(res.signal.price).toBeCloseTo(9.00, 6);
     });
 
     it('连续多根突破也只返回第一次信号', () => {
@@ -128,8 +156,8 @@ describe('buildBollSignal：只算第一次、只看 09:30~09:40', () => {
             nowMs: NOW_AFTER_CLOSE
         });
         expect(res.status).toBe(BOLL_STATUS.TRIGGERED);
-        expect(res.signal.time).toBe('0932');
-        expect(res.signal.index).toBe(2);
+        expect(res.signal.time).toBe('0931');
+        expect(res.signal.index).toBe(1);
     });
 
     it('目标日无数据 → no-data，不是「未触发」', () => {

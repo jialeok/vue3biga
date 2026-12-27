@@ -4,7 +4,7 @@
 // 用户口径（2026-12-26 校准确认）：
 //   · 只看早盘 09:30~09:40 的 10 分钟（含 09:30 集合竞价 bar，共 11 根 1 分钟 bar）；
 //   · BOLL 参数 20 / 2，使用【样本标准差 N-1】；
-//   · 买点侧：第一次连续 2 分钟收盘价【下破下轨】= 买入信号；
+//   · 买点侧：第一次 1 根收盘价【下破下轨】= 买入信号（2026-12-27 用户口径：提前买）；
 //   · 卖点侧：第一次连续 2 分钟收盘价【上穿上轨】= 卖出信号；
 //   · 只算第一次，不是每一次穿越都算信号。
 //
@@ -139,7 +139,7 @@ export function buildBollSignal(rows, opts) {
     const today = toBjDateStr(nowMs);
     const ruleText = role === 'sell'
         ? 'B2 卖点：BOLL(20,2) 样本标准差｜只看 9:30-9:40｜第一次连续 2 分钟收盘价上穿上轨 → 卖出信号'
-        : 'B1 买点：BOLL(20,2) 样本标准差｜只看 9:30-9:40｜第一次连续 2 分钟收盘价下破下轨 → 买入信号';
+        : 'B1 买点：BOLL(20,2) 样本标准差｜只看 9:30-9:40｜第一次 1 根收盘价下破下轨 → 买入信号';
 
     if (!targetDate) {
         return _result(BOLL_STATUS.NO_DATA, role, targetDate, null, [], '没有可用的目标日期', ruleText, nowMs);
@@ -197,7 +197,9 @@ export function buildBollSignal(rows, opts) {
         const below = Number(b.c) < Number(b.lb);
         runAbove = above ? runAbove + 1 : 0;
         runBelow = below ? runBelow + 1 : 0;
-        const hit = role === 'sell' ? runAbove >= 2 : runBelow >= 2;
+        // 用户 2026-12-27：买点侧「第一次 1 根跌破下轨」即买（提前买）；
+        // 卖点侧仍保持「第一次连续 2 根上穿上轨」确认，⛔ 不跟着改成 1 根。
+        const hit = role === 'sell' ? runAbove >= 2 : runBelow >= 1;
         if (hit) {
             signal = {
                 type: role,
@@ -276,7 +278,7 @@ function _buildExplainRows(status, role, signal, bars, progressText) {
     const ruleNo = role === 'sell' ? 'B2' : 'B1';
     const ruleName = role === 'sell'
         ? '卖点：第一次连续 2 分钟收盘价上穿上轨'
-        : '买点：第一次连续 2 分钟收盘价下破下轨';
+        : '买点：第一次 1 根收盘价下破下轨';
     const side = role === 'sell' ? '上轨' : '下轨';
     const action = role === 'sell' ? '上穿' : '下破';
     const rows = [
@@ -285,32 +287,48 @@ function _buildExplainRows(status, role, signal, bars, progressText) {
     ];
 
     if (status === BOLL_STATUS.TRIGGERED && signal) {
-        const prev = bars && signal.index > 0 ? bars[signal.index - 1] : null;
         const cur = bars ? bars[signal.index] : null;
-        if (prev && prev.ma !== null && prev.ma !== undefined) {
+        if (role === 'sell') {
+            const prev = bars && signal.index > 0 ? bars[signal.index - 1] : null;
+            if (prev && prev.ma !== null && prev.ma !== undefined) {
+                rows.push({
+                    label: '第 1 根',
+                    text: _hmText(String(prev.t).slice(8, 12)) + ' 收盘 ' + _fmt(prev.c) +
+                        '，上轨 ' + _fmt(prev.ub)
+                });
+            }
+            if (cur) {
+                rows.push({
+                    label: '第 2 根',
+                    text: _hmText(String(cur.t).slice(8, 12)) + ' 收盘 ' + _fmt(cur.c) +
+                        '，上轨 ' + _fmt(cur.ub) + ' → 连续 2 根确认'
+                });
+            }
             rows.push({
-                label: '第 1 根',
-                text: _hmText(String(prev.t).slice(8, 12)) + ' 收盘 ' + _fmt(prev.c) +
-                    '，' + side + ' ' + _fmt(role === 'sell' ? prev.ub : prev.lb)
+                label: '结论',
+                text: signal.timeText + ' 收盘价 ' + _fmt(signal.price) + ' 上穿上轨 ' +
+                    _fmt(signal.ub) + '，卖出信号成立'
+            });
+        } else {
+            if (cur) {
+                rows.push({
+                    label: '触发根',
+                    text: _hmText(String(cur.t).slice(8, 12)) + ' 收盘 ' + _fmt(cur.c) +
+                        '，下轨 ' + _fmt(cur.lb) + ' → 1 根跌破确认'
+                });
+            }
+            rows.push({
+                label: '结论',
+                text: signal.timeText + ' 收盘价 ' + _fmt(signal.price) + ' 下破下轨 ' +
+                    _fmt(signal.lb) + '，买入信号成立'
             });
         }
-        if (cur) {
-            rows.push({
-                label: '第 2 根',
-                text: _hmText(String(cur.t).slice(8, 12)) + ' 收盘 ' + _fmt(cur.c) +
-                    '，' + side + ' ' + _fmt(role === 'sell' ? cur.ub : cur.lb) + ' → 连续 2 根确认'
-            });
-        }
-        rows.push({
-            label: '结论',
-            text: signal.timeText + ' 收盘价 ' + _fmt(signal.price) + ' ' + action + side + ' ' +
-                _fmt(role === 'sell' ? signal.ub : signal.lb) + '，' +
-                (role === 'sell' ? '卖出' : '买入') + '信号成立'
-        });
     } else if (status === BOLL_STATUS.NO_SIGNAL) {
         rows.push({
             label: '结果',
-            text: '9:30-9:40 期间没有出现连续 2 根收盘价' + (role === 'sell' ? '高于上轨' : '低于下轨')
+            text: role === 'sell'
+                ? '9:30-9:40 期间没有出现连续 2 根收盘价高于上轨'
+                : '9:30-9:40 期间没有出现收盘价低于下轨'
         });
         const last = _lastValidBar(bars);
         if (last) {
@@ -321,7 +339,10 @@ function _buildExplainRows(status, role, signal, bars, progressText) {
             });
         }
     } else if (status === BOLL_STATUS.MONITORING) {
-        rows.push({ label: '进度', text: progressText + '，暂未出现连续 2 根确认' });
+        rows.push({
+            label: '进度',
+            text: progressText + (role === 'sell' ? '，暂未出现连续 2 根确认' : '，暂未出现收盘价低于下轨')
+        });
     } else {
         rows.push({ label: '状态', text: progressText });
     }

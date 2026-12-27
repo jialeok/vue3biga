@@ -98,8 +98,11 @@ const sellLine = (code.match(/'B2 卖点：[^']*'/) || [''])[0];
 say(buyLine.length > 0, 'boll-signal.js 有 B1 买点 ruleText');
 say(sellLine.length > 0, 'boll-signal.js 有 B2 卖点 ruleText');
 say(buyLine.includes('下破下轨'), 'B1 规则文案含「下破下轨」');
+say(buyLine.includes('1 根'), 'B1 规则文案含「1 根」（买点提前买，2026-12-27）');
+say(buyLine !== '' && !buyLine.includes('连续 2 分钟'), 'B1 规则文案不再写「连续 2 分钟」（旧口径已退役）');
 say(buyLine !== '' && !buyLine.includes('上穿上轨'), 'B1 规则文案不写上穿上轨（不借卖点口径）');
 say(sellLine.includes('上穿上轨'), 'B2 规则文案含「上穿上轨」');
+say(sellLine.includes('连续 2 分钟'), 'B2 卖点仍保持「连续 2 分钟」确认');
 say(sellLine !== '' && !sellLine.includes('下破下轨'), 'B2 规则文案不写下破下轨（不借买点口径）');
 
 // ── 3. BOLL 参数 / STD 口径 ─────────────────────────────────────
@@ -132,7 +135,8 @@ console.log('\n=== 6. 状态常量与两侧标签 ===');
 // ── 7. 单测存在 G1/G2 口径 ─────────────────────────────────────
 console.log('\n=== 7. Golden case 回放锁 ===');
 say(test.includes('002005') && test.includes('9:37'), '单测含 002005 / 9:37（G1 卖点）');
-say(test.includes('没有连续 2 分钟下破下轨'), '单测含 G2 买点未触发断言');
+say(test.includes('0934') && test.includes('7.24'), '单测含粤宏远 9:34 / 7.24（G4 买点 1 根）');
+say(test.includes('0930') && test.includes('2.30'), '单测含 002005 9:30 / 2.30（G2 买点 1 根）');
 
 // ── 8. 与选股规则隔离 ─────────────────────────────────────────
 console.log('\n=== 8. 与选股规则隔离 ===');
