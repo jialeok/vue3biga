@@ -59,6 +59,11 @@ verify_jwt = true
 [functions.range30-precompute]
 verify_jwt = true
 
+# [BOLL-HISTORY 2026-12-27] 同花顺网页版 61/all.js 1 分钟历史代理（给 BOLL 面板补约 2 个月）。
+# 前端用 anon key 调用；verify_jwt 保持开启。
+[functions.ths-line-proxy]
+verify_jwt = true
+
 # ============================================================================
 # 部署后复测（不用登录控制台，curl / 浏览器 / 任意 HTTP 客户端都行）
 #

@@ -11,7 +11,7 @@
 // ===========================================================================
 
 import { reactive, ref, computed, onMounted, onUnmounted, watch } from 'vue';
-import { fetchTencentMinute } from '../data/bollsignal/boll-signal-data.js';
+import { fetchBollMinuteRows } from '../data/bollsignal/boll-signal-data.js';
 import { computeBoll, buildBollSignal, toBjDateStr, toBjHm } from '../logic/bollsignal/boll-signal.js';
 import { getNextTradingDay } from '../logic/date/trading-day-helpers.js';
 
@@ -64,12 +64,14 @@ async function refreshKey(key) {
         _setState(key, { status: 'loading', progressText: '读取中…', bars: [], signal: null, role: t.role });
     }
     try {
-        const raw = await fetchTencentMinute(t.code);
+        const targetDate = _signalDate(t);
+        // 目标日在腾讯最近 2.6 天 → 腾讯；更早 → 同花顺 all.js 约 2 个月历史（Data 层自动选择）
+        const raw = await fetchBollMinuteRows(t.code, targetDate);
         if (my !== seqMap.get(key)) return; // 已有更新的请求，丢弃这次
         const rows = raw.map(function(r) { return Object.assign({}, r); });
         computeBoll(rows);
         const res = buildBollSignal(rows, {
-            targetDate: _signalDate(t),
+            targetDate: targetDate,
             role: t.role,
             nowMs: Date.now()
         });

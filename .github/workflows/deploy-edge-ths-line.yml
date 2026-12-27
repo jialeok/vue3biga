@@ -1,0 +1,80 @@
+name: Deploy Edge Function（ths-line-proxy）
+
+# [BOLL-HISTORY 2026-12-27] 把「同花顺网页版 61/all.js 历史 1 分钟线」代理部署到 Supabase。
+#
+# 背景：BOLL 面板此前只用腾讯 mkline（最多 640 根 ≈ 2.6 个交易日），
+#   切到更早日期会显示「无数据」。同花顺 61/all.js 保留约 43~49 个交易日（约 2 个月），
+#   但 d.10jqka.com.cn 校验 Referer：GitHub Pages 直接请求实测 403；
+#   浏览器无法伪造 Referer ⇒ 必须由本 Edge Function 代取。
+#
+# 一次性准备（与 deploy-edge-range30.yml 相同）：
+#   GitHub → Settings → Secrets and variables → Actions → New repository secret
+#     SUPABASE_ACCESS_TOKEN = Supabase Access Token（sbp_ 开头）
+#
+# 用法：Actions → Deploy Edge Function（ths-line-proxy）→ Run workflow
+#
+# 部署后前端（src/data/bollsignal/boll-signal-data.js）会在历史日期自动走本函数；
+# 当天/最近 2.6 天仍走腾讯 mkline（更快、盘中 30 秒缓存）。
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-edge-ths-line
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  PROJECT_REF: tonqfgeyxnnwicjopshn
+  FN: ths-line-proxy
+
+jobs:
+  deploy:
+    name: supabase functions deploy ths-line-proxy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 检查 Secret
+        env:
+          TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::error::缺少仓库 Secret SUPABASE_ACCESS_TOKEN（Supabase → Account → Access Tokens 生成，sbp_ 开头）"
+            echo "手动兜底：Supabase Dashboard → Edge Functions → 新建 ths-line-proxy，"
+            echo "         把 supabase/functions/ths-line-proxy/index.ts 全文粘进去保存。"
+            exit 1
+          fi
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: 部署函数
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          set -euo pipefail
+          supabase functions deploy "$FN" --project-ref "$PROJECT_REF"
+
+      - name: 连通性自检（?ping=1，不打上游）
+        run: |
+          set -euo pipefail
+          URL="https://${PROJECT_REF}.supabase.co/functions/v1/${FN}?ping=1"
+          BODY=$(curl -sS --max-time 30 "$URL" -w '\n%{http_code}')
+          CODE=$(printf '%s' "$BODY" | tail -n1)
+          JSON=$(printf '%s' "$BODY" | sed '$d')
+          echo "HTTP ${CODE}"
+          echo "${JSON}"
+          if [ "$CODE" != "200" ]; then
+            echo "::error::ping 返回 HTTP ${CODE}（看上面响应体：verify_jwt / 函数未建）"
+            exit 1
+          fi
+          printf '%s' "$JSON" | grep -q '"ok":true' || {
+            echo "::error::ping 未返回 ok:true"
+            exit 1
+          }
+          echo "✅ ths-line-proxy 已部署；下一步在历史日期打开 BOLL 面板验证"
