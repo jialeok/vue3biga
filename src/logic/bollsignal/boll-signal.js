@@ -364,6 +364,10 @@ export function buildBollPanelView(bars, signal) {
             };
         })() : null,
         latest: _latestBoll(list),
+        // 每根美国线下方的时间刻度（用户 2026-12-27：要能对应到具体哪一分钟）
+        timeMarks: list.map(function(b, i) {
+            return { x: xOf(i), text: _hmText(String(b.t).slice(8, 12)) };
+        }),
         axis: {
             start: list.length ? _hmText(String(list[0].t).slice(8, 12)) : '',
             mid: n > 2 ? _hmText(String(list[Math.floor((n - 1) / 2)].t).slice(8, 12)) : '',

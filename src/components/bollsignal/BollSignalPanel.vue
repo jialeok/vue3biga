@@ -133,7 +133,16 @@
         </svg>
       </div>
 
-      <!-- 成交量 -->
+      <!-- 每根美国线下方的时间刻度（与 bar 的 x 一一对应，字小、便于后续精确描述买卖点） -->
+      <div class="boll-time-axis">
+        <span
+          v-for="(m, i) in view.timeMarks"
+          :key="'tm' + i"
+          :style="{ left: m.x + '%' }"
+        >{{ m.text }}</span>
+      </div>
+
+      <!-- 成交量（独立副图，放最后） -->
       <div class="boll-chart-block">
         <div class="boll-chart-cap">
           <span>成交量（手）</span>
@@ -157,12 +166,6 @@
         </svg>
       </div>
 
-
-      <div class="boll-chart-axis">
-        <span>{{ view.axis.start }}</span>
-        <span>{{ view.axis.mid }}</span>
-        <span>{{ view.axis.end }}</span>
-      </div>
     </template>
 
     <div class="boll-panel-foot">
@@ -219,8 +222,9 @@ function fmt(n) {
 
 <style scoped>
 .boll-panel {
-  flex: 0 0 calc(100% - 26px);
-  margin: 2px 0 8px 26px;
+  /* 用户口径（2026-12-27）：尽量占满外部容器宽度，不再缩进 26px，避免图挤在一起 */
+  flex: 0 0 100%;
+  margin: 2px 0 8px 0;
   padding: 6px 8px 5px;
   background: #fafaf9;
   border: 1px solid #e2e8f0;
@@ -383,13 +387,29 @@ function fmt(n) {
   font-weight: 700;
 }
 
-.boll-chart-axis {
-  display: flex;
-  justify-content: space-between;
-  margin-top: 1px;
-  font-size: 8px;
-  line-height: 11px;
+/* 每根美国线下方的时间刻度：与 bar 的 x 一一对应（首尾贴边，中间居中） */
+.boll-time-axis {
+  position: relative;
+  height: 12px;
+  margin: 1px 0 0;
+}
+
+.boll-time-axis span {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  font-size: 7px;
+  line-height: 10px;
   color: #94a3b8;
+  white-space: nowrap;
+}
+
+.boll-time-axis span:first-child {
+  transform: translateX(0);
+}
+
+.boll-time-axis span:last-child {
+  transform: translateX(-100%);
 }
 
 .boll-panel-state {
