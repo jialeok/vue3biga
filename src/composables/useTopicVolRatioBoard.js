@@ -2130,10 +2130,13 @@ export function useTopicVolRatioBoard() {
       // ★★ [NEXT-DAY-BUY 2026-11-27] 第二十八条【次日承接】：同一份解码结果里取 `newDragon.nextDayBuy`。
       //   · 取到 ⇒ 今天渲染承接块（名单在【昨天收口时】已经剔掉了灰行）；
       //   · 取不到 ⇒ `[]`（那天确实没有次日买，是新龙被灰掉了 / 不是切换日），⛔ 不是「读不到」。
-      const ndb = collectNextDayBuy(dec.plan);
+      const ndb = collectNextDayBuy(dec.plan, { withPicks: true });
       prevNextDayBuy.value = {
         date: prev,
         names: ndb ? ndb.names : [],
+        // ★ [NEXT-DAY-BOLL 2026-12-27] 带上 source picks 的 code，
+        //   让承接块在今日题材里反查不到时也能显示 BOLL 标签（新疆火炬）。
+        picks: ndb && Array.isArray(ndb.picks) ? ndb.picks : [],
         note: ndb ? ndb.note : '',
         status: 'hit'
       };

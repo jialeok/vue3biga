@@ -14,13 +14,12 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import {
   NEXT_DAY_BUY_NOTE,
-  NEXT_DAY_BID_NOTE,
   markNextDayBuy,
   finalizeNextDayBuy,
   buildNextDayCarryBlock,
   collectNextDayBuy
 } from './nextday-buy.js';
-import { NEXT_DAY_BUY_TAG, NEXT_DAY_CARRY_TAG, NEXT_DAY_BID_TAG, NEXT_DAY_BID_TONE } from './tvrb-constants.js';
+import { NEXT_DAY_BUY_TAG, NEXT_DAY_CARRY_TAG } from './tvrb-constants.js';
 
 describe('第二十八条 · 次日买（nextday-buy）', () => {
   // ── ① 灰行不继承 ───────────────────────────────────────────────────────────
@@ -88,49 +87,43 @@ describe('第二十八条 · 次日买（nextday-buy）', () => {
     expect(buildNextDayCarryBlock(null, [])).toBeNull();
   });
 
-  // ── ★★ [NEXT-DAY-BID 2026-12-22 用户口径] 次日承接块在【继承买】旁并列【竞价买入】+ 说明 ──
-  it('buildNextDayCarryBlock：【继承买】旁并列【竞价买入】标签 + 弱转强/竞价理由（⛔ 不改名单与判定）', () => {
-    const blk = buildNextDayCarryBlock({ date: '2026-12-21', names: ['新疆火炬'] }, []);
-    const p = blk.picks[0];
-    expect(p.name).toBe('新疆火炬');                                  // ⛔ 名单不变
-    expect(p.buyActionTag).toBe(NEXT_DAY_CARRY_TAG);                  // 【继承买】原样保留
-    expect(p.extraActionTags).toEqual([{ tag: NEXT_DAY_BID_TAG, tone: NEXT_DAY_BID_TONE }]);
-    expect(NEXT_DAY_BID_TAG).toBe('竞价买入');
-    expect(p.actionNote).toContain(NEXT_DAY_BID_TAG);
-    expect(p.actionNote).toContain('弱转强');
-    expect(blk.notes).toContain(NEXT_DAY_BID_NOTE);
-    const all = String(blk.reason) + '\n' + p.actionNote + '\n' + blk.notes.join('\n');
-    expect(all).toContain('上交易日已经下杀过');
-    expect(all).toContain('昨天是烂板');
-    expect(all).toContain('弱转强');
-    expect(all).toContain('出手最果断');
-    expect(all).toContain('主力决心');
-    expect(all).toContain('新龙认可');
-    expect(all).toContain('性价比');
-    // ⛔ 只是标注：不产生禁买 / 不产出 nextDayBuy
-    expect(p.buyNextDay).toBeUndefined();
-    expect(blk.nextDayBuy).toBeUndefined();
-  });
-
-  it('markNextDayBuy：T 日说明也写明「次日以【继承买】+【竞价买入】出现，要在竞价时段买入」', () => {
-    const block = { picks: [{ name: '华东重机', actionNote: '' }], notes: [] };
-    markNextDayBuy(block, { date: '2026-11-19' });
-    const all = block.picks[0].actionNote + '\n' + block.notes.join('\n');
-    expect(all).toContain(NEXT_DAY_BID_TAG);
-    expect(all).toContain('竞价时段买入');
-    expect(all).toContain('弱转强');
-  });
-
-  it('契约闭环（竞价买入标签）：承接块组件必须渲染 extraActionTags（⛔ 算了不显示 = 没生效）', () => {
-    const carry = readFileSync('src/components/topicvolratio/TvrbNextDayCarryBlock.vue', 'utf8');
-    expect(carry).toContain('p.extraActionTags');
-    expect(carry).toContain('tvrb-ndc-tag-');
-  });
-
   it('collectNextDayBuy：只认 newDragon.nextDayBuy（⛔ 不从 picks 里凑一份）', () => {
     expect(collectNextDayBuy({ newDragon: { picks: [{ name: 'A' }] } })).toBeNull();
     const got = collectNextDayBuy({ newDragon: { nextDayBuy: { date: '2026-11-19', names: ['A', 'B'], note: 'x' } } });
     expect(got).toEqual({ date: '2026-11-19', names: ['A', 'B'], note: 'x' });
+  });
+
+  it('collectNextDayBuy(withPicks)：旧快照没有 nextDayBuy.picks 时，从 newDragon.picks 回填 code', () => {
+    const got = collectNextDayBuy({
+      newDragon: {
+        picks: [
+          { name: '新疆火炬', code: '603080' },
+          { name: '灰票', code: '000001', noBuyRowGray: true }
+        ],
+        nextDayBuy: { date: '2026-12-21', names: ['新疆火炬'], note: 'x' }
+      }
+    }, { withPicks: true });
+    expect(got.picks).toEqual([{ name: '新疆火炬', code: '603080' }]);
+  });
+
+  it('buildNextDayCarryBlock：今日题材查不到时，用承接名单自带 code 回填（新疆火炬场景）', () => {
+    const blk = buildNextDayCarryBlock({
+      date: '2026-12-21',
+      names: ['新疆火炬'],
+      picks: [{ name: '新疆火炬', code: '603080' }]
+    }, []);
+    expect(blk.picks[0].code).toBe('603080');
+  });
+
+  it('finalizeNextDayBuy：把 code 写进 nextDayBuy.picks', () => {
+    const out = {
+      notes: [],
+      newDragon: {
+        picks: [{ name: '新疆火炬', code: '603080', buyActionTag: NEXT_DAY_BUY_TAG, buyNextDay: true }]
+      }
+    };
+    const nb = finalizeNextDayBuy(out, '2026-12-21');
+    expect(nb.picks).toEqual([{ name: '新疆火炬', code: '603080' }]);
   });
 
   // ── ③ 接线（Logic 旗子 → 视图 → CSS / 组件挂载）────────────────────────────

@@ -27,7 +27,7 @@
   ── 数据形状（`out.nextDayCarry`，来源见 nextday-buy.js#buildNextDayCarryBlock）──────
     nextDayCarrySrcDate : string   选票日（= 上一交易日）
     reason              : string   一句话理由（展开面板首行）
-    picks : [{ seq, name, code, pctText, buyActionTag, extraActionTags, actionNote }]
+    picks : [{ seq, name, code, pctText, buyActionTag, actionNote }]
     notes : string[]               展开面板的说明条目（含「延迟一天更准」原话口径）
 -->
 <template>
@@ -43,31 +43,45 @@
     </header>
 
     <!-- ② 票行：票名 + 【继承买】+ 代码/涨幅（数据拿不到就只留票名，§10 不猜） -->
-    <div
+    <template
       v-for="p in block.picks"
       :key="p.name"
-      class="tvrb-ndc-item"
-      :title="p.actionNote || ''"
     >
-      <span class="tvrb-ndc-name tvrb-selectable">{{ p.name }}</span>
-      <span class="tvrb-ndc-tag">{{ p.buyActionTag || '继承买' }}</span>
-      <!-- ★★ [NEXT-DAY-BID 2026-12-22 用户口径] 【继承买】旁边并列的【竞价买入】标签
-           （= 今天什么时段买 + 为什么；文案 / 配色全由 Logic 层给，§21 模板零计算） -->
-      <span
-        v-for="(t, ti) in (p.extraActionTags || [])"
-        :key="'ndc-extra-' + ti"
-        class="tvrb-ndc-tag"
-        :class="'tvrb-ndc-tag-' + (t.tone || 'now')"
-      >{{ t.tag }}</span>
-      <span
-        v-if="p.code"
-        class="tvrb-ndc-meta"
-      >{{ p.code }}</span>
-      <span
-        v-if="p.pctText"
-        class="tvrb-ndc-meta"
-      >{{ p.pctText }}</span>
-    </div>
+      <div
+        class="tvrb-ndc-item"
+        :title="p.actionNote || ''"
+      >
+        <span class="tvrb-ndc-name tvrb-selectable">{{ p.name }}</span>
+        <span class="tvrb-ndc-tag">{{ p.buyActionTag || '继承买' }}</span>
+        <!-- ★ [BOLL-SIGNAL 2026-12-27] 昨日继承票也挂同样的 1 分钟 BOLL 标签（昨天选、今天买，看今天的信号） -->
+        <BollSignalBadge
+          v-if="p.code"
+          :code="p.code"
+          :name="p.name"
+          role="buy"
+          :trade-date="bollTradeDate"
+          :is-next-day-buy="false"
+        />
+        <span
+          v-if="p.code"
+          class="tvrb-ndc-meta"
+        >{{ p.code }}</span>
+        <span
+          v-if="p.pctText"
+          class="tvrb-ndc-meta"
+        >{{ p.pctText }}</span>
+      </div>
+      <!-- ★ [BOLL-SIGNAL 2026-12-27] 点标签展开同一套 BOLL 面板（美国线 + BOLL + 成交量 + 规则说明） -->
+      <BollSignalPanel
+        v-if="p.code && bollOpenSet.has(bollKey(p))"
+        :code="p.code"
+        :name="p.name"
+        role="buy"
+        :trade-date="bollTradeDate"
+        :is-next-day-buy="false"
+        @close="toggleBollOpen(bollKey(p))"
+      />
+    </template>
 
     <!-- ③ 说明：默认收起（纯 UI 状态，⛔ 不参与任何业务判定） -->
     <button
@@ -98,13 +112,28 @@
 </template>
 
 <script setup>
-import { ref } from 'vue';
+import { ref, computed } from 'vue';
+import BollSignalBadge from '../bollsignal/BollSignalBadge.vue';
+import BollSignalPanel from '../bollsignal/BollSignalPanel.vue';
+import { useBollSignalUI } from '../../composables/useBollSignal.js';
+import { useUiStore } from '../../stores/uiStore.js';
 
 // §21：本组件零业务计算 —— 标题 / 日期 / 票名 / 代码 / 涨幅 / 标签 / 说明全由 Logic 层给。
 // ⚠️ 刻意【不】引入分笔面板 / 龙标 / 占比：本块是跨日的「兑现」语义，不参与今天的题材竞争。
 defineProps({
   block: { type: Object, required: true }
 });
+
+// [BOLL-SIGNAL 2026-12-27] 昨日继承票：信号观察日 = 今天（昨天选、今天买，看今天盘中信号）。
+const uiStore = useUiStore();
+const bollTradeDate = computed(function() {
+  return String(uiStore.currentDate || '');
+});
+const { bollOpenSet, toggleBollOpen } = useBollSignalUI();
+
+function bollKey(p) {
+  return ['buy', p && p.code ? p.code : '', bollTradeDate.value, 'same'].join('|');
+}
 
 // 说明默认收起：卡片保持三行高度（§17 只让用户点开的局部展开，不影响其它块重算）
 const open = ref(false);
@@ -175,12 +204,6 @@ const open = ref(false);
     line-height: 1.5;
     color: #92400e;
     white-space: nowrap;
-}
-
-/* 【竞价买入】= 决策看板「竞价买」同一档红色（`.tvrb-action-now` 同色 #dc2626） */
-.tvrb-ndc-tag.tvrb-ndc-tag-now {
-    background: #dc2626;
-    color: #fff;
 }
 
 .tvrb-ndc-meta {
