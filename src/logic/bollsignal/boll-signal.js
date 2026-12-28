@@ -934,6 +934,70 @@ function _latestBoll(bars) {
 }
 
 /**
+ * 面板横轴时间标签最多标几个点。
+ * 用户 2026-12-29：「强势股因为有很多个时间点，几乎重叠了……你只选十个关键点标记时间就可以了，
+ *   其它那些点不标记……图不变……特别是那些破位的」。
+ * ⚠️ 只影响 `timeMarks`（文字刻度）；美国线 / BOLL 三线 / 成交量 / 信号标记一个像素都不动。
+ */
+export const BOLL_TIME_MARK_MAX = 10;
+
+/** 该根是否「破位」（收盘突破上轨 / 跌破下轨；无 BOLL 值的根不算） */
+function _isBreakBar(b) {
+    if (!b || b.ma === null || b.ma === undefined) return false;
+    const c = Number(b.c);
+    return c > Number(b.ub) || c < Number(b.lb);
+}
+
+/**
+ * 【纯函数】从全部 bar 里挑出最多 `BOLL_TIME_MARK_MAX` 个「关键时间点」下标（升序）。
+ *
+ * 口径（用户 2026-12-29）：
+ *   ① 首根 / 末根必标 —— 一眼知道监控区间；
+ *   ② 信号根必标，并尽量带上它的前一根（连续 2 根确认的起点）；
+ *   ③ 每段破位（收盘 > 上轨 或 收盘 < 下轨）的【第一根】优先标（最多占 4 个预算，防挤掉均匀刻度）；
+ *   ④ 剩余预算沿整条时间轴均匀补点，避免标签全堆在一端；
+ *   ⑤ 总预算硬上限 10 个 —— ⛔ 不删减蜡烛、不改变任何价格坐标（图不变）。
+ */
+function _pickTimeMarkIndexes(bars, signal) {
+    const list = Array.isArray(bars) ? bars : [];
+    const n = list.length;
+    if (n <= BOLL_TIME_MARK_MAX) return list.map(function(_, i) { return i; });
+    const picked = new Set();
+    const add = function(i) { if (i >= 0 && i < n) picked.add(i); };
+    // ① 首尾
+    add(0);
+    add(n - 1);
+    // ② 信号根（破位确认/兜底卖）+ 前一根
+    const sigIdx = (signal && Number.isInteger(signal.index)) ? signal.index : -1;
+    if (sigIdx >= 0) {
+        add(sigIdx);
+        if (sigIdx > 0) add(sigIdx - 1);
+    }
+    // ③ 每段破位的起点（最多 4 个，留出均匀刻度的预算）
+    let prevBreak = false;
+    let breakAdded = 0;
+    for (let i = 0; i < n; i++) {
+        const br = _isBreakBar(list[i]);
+        if (br && !prevBreak && !picked.has(i)) {
+            if (breakAdded >= 4) break;
+            add(i);
+            breakAdded += 1;
+        }
+        prevBreak = br;
+    }
+    // ④ 均匀补点（整条轴 10 等分）
+    for (let k = 1; k < BOLL_TIME_MARK_MAX && picked.size < BOLL_TIME_MARK_MAX; k++) {
+        add(Math.round(k * (n - 1) / (BOLL_TIME_MARK_MAX - 1)));
+    }
+    // ⑤ 兜底：仍不足 10 个 ⇒ 从中点向两侧逐根补
+    for (let d = 1; d < n && picked.size < BOLL_TIME_MARK_MAX; d++) {
+        add(Math.floor(n / 2) - d);
+        add(Math.floor(n / 2) + d);
+    }
+    return Array.from(picked).sort(function(a, b) { return a - b; });
+}
+
+/**
  * 生成面板绘图坐标（0~100 x；主图 0~56 y；成交量 0~18）。
  *
  * 用户口径（2026-12-27）：美国线（价格线）与 BOLL 三线【叠加在同一张主图】，
@@ -1025,9 +1089,13 @@ export function buildBollPanelView(bars, signal) {
             };
         })() : null,
         latest: _latestBoll(list),
-        // 每根美国线下方的时间刻度（用户 2026-12-27：要能对应到具体哪一分钟）
-        timeMarks: list.map(function(b, i) {
-            return { x: xOf(i), text: _hmText(String(b.t).slice(8, 12)) };
+        // 关键时间刻度（用户 2026-12-29：最多 10 个 —— 首尾 / 信号根 / 破位起点 / 均匀补点；
+        //   ⛔ 只是文字标签变少，蜡烛与三轨坐标（candles / 三线 / 成交量）一点不动）
+        timeMarks: _pickTimeMarkIndexes(list, signal).map(function(i) {
+            const b = list[i];
+            const tone = (signal && signal.index === i) ? 'signal'
+                : (_isBreakBar(b) ? 'break' : 'normal');
+            return { x: xOf(i), text: _hmText(String(b.t).slice(8, 12)), tone: tone };
         }),
         axis: {
             start: list.length ? _hmText(String(list[0].t).slice(8, 12)) : '',

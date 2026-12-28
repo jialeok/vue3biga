@@ -133,12 +133,13 @@
         </svg>
       </div>
 
-      <!-- 每根美国线下方的时间刻度（与 bar 的 x 一一对应，字小、便于后续精确描述买卖点） -->
+      <!-- 关键时间刻度（最多 10 个：首尾 / 信号根 / 破位起点 / 均匀补点 —— 只减文字标签，图不变） -->
       <div class="boll-time-axis">
         <span
           v-for="(m, i) in view.timeMarks"
           :key="'tm' + i"
           :style="{ left: m.x + '%' }"
+          :class="m.tone ? ('boll-time-mark-' + m.tone) : ''"
         >{{ m.text }}</span>
       </div>
 
@@ -444,6 +445,21 @@ function fmt(n) {
 
 .boll-time-axis span:last-child {
   transform: translateX(-100%);
+}
+
+/* 破位 / 信号根的时间标签加重一点（其余保持浅灰，手机上看得清又不挤） */
+.boll-time-axis span.boll-time-mark-break {
+  color: #475569;
+  font-weight: 600;
+}
+
+.boll-time-axis span.boll-time-mark-signal {
+  color: #b91c1c;
+  font-weight: 700;
+}
+
+.boll-panel-sell .boll-time-axis span.boll-time-mark-signal {
+  color: #15803d;
 }
 
 .boll-panel-state {

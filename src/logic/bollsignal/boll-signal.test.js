@@ -467,14 +467,57 @@ describe('buildBollPanelView', () => {
         expect(view).toBeTruthy();
         expect(view.candles.length).toBe(11);
         expect(view.volumeBars.length).toBe(11);
-        expect(view.timeMarks.length).toBe(11);
+        // 2026-12-29 起时间标签限流到最多 10 个（只减文字刻度，图/蜡烛一根不动）
+        expect(view.timeMarks.length).toBe(10);
         expect(view.timeMarks[0].text).toBe('9:30');
-        expect(view.timeMarks[10].text).toBe('9:40');
+        expect(view.timeMarks[view.timeMarks.length - 1].text).toBe('9:40');
         expect(view.signalMarker).toBeTruthy();
         expect(view.signalMarker.text).toBe('卖');
         expect(view.upperLine.split(' ').length).toBeGreaterThan(0);
         expect(view.midLine.split(' ').length).toBeGreaterThan(0);
         expect(view.lowerLine.split(' ').length).toBeGreaterThan(0);
+    });
+
+    it('强势股长序列（30 根）：时间标签≤10 且必含首尾/信号根/破位起点，蜡烛与成交量一根不少', () => {
+        const rows = [];
+        // 09:41~10:10 共 30 根；第 25/26 根收盘突破上轨（连续 2 根），信号根 = 26（10:07）
+        for (let step = 11; step <= 40; step++) {
+            const total = 9 * 60 + 30 + step;
+            const hm = String(Math.floor(total / 60)).padStart(2, '0') + String(total % 60).padStart(2, '0');
+            const broke = step >= 36;
+            const c = broke ? 10.7 : 10.0;
+            rows.push(bar('20261228' + hm, c, { ma: 10.0, ub: 10.5, lb: 9.5 }));
+        }
+        const signal = { index: 26, type: 'sell', ruleNo: 'B9', timeText: '10:07' };
+        const view = buildBollPanelView(rows, signal);
+        // 图不变：30 根蜡烛 / 30 根成交量
+        expect(view.candles.length).toBe(30);
+        expect(view.volumeBars.length).toBe(30);
+        // 时间标签限流
+        expect(view.timeMarks.length).toBeLessThanOrEqual(10);
+        expect(view.timeMarks[0].text).toBe('9:41');
+        expect(view.timeMarks[view.timeMarks.length - 1].text).toBe('10:10');
+        const sig = view.timeMarks.find(function(m) { return m.text === '10:07'; });
+        expect(sig).toBeTruthy();
+        expect(sig.tone).toBe('signal');
+        // 破位起点（第 25 根 = 10:06）优先标出
+        const brk = view.timeMarks.find(function(m) { return m.text === '10:06'; });
+        expect(brk).toBeTruthy();
+        expect(brk.tone).toBe('break');
+        // 标签按时间升序、无重复（用 x 坐标判断顺序，避免 '9:41' 与 '10:06' 的字符串排序陷阱）
+        const texts = view.timeMarks.map(function(m) { return m.text; });
+        expect(new Set(texts).size).toBe(texts.length);
+        const xs = view.timeMarks.map(function(m) { return m.x; });
+        expect(xs).toEqual(xs.slice().sort(function(a, b) { return a - b; }));
+    });
+
+    it('短序列（≤10 根）无需限流：每根都标', () => {
+        const rows = [];
+        for (let i = 0; i < 5; i++) {
+            rows.push(bar('2026122809' + String(30 + i), 10.0, { ma: 10.0, ub: 10.5, lb: 9.5 }));
+        }
+        const view = buildBollPanelView(rows, null);
+        expect(view.timeMarks.length).toBe(5);
     });
 });
 

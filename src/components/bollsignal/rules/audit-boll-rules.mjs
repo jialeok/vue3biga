@@ -167,6 +167,8 @@ say(/return Number\(s\.slice\(0, 2\)\) \+ ':' \+ s\.slice\(2\)/.test(code),
     '_hmText 使用 Number(...) 去掉前导 0（9:30 格式）');
 say(!/const h = String\(d\.getHours\(\)\)\.padStart\(2, '0'\)/.test(code),
     'toBjTimeText 不再补小时前导 0');
+say(/export const BOLL_TIME_MARK_MAX = 10;/.test(code),
+    '时间刻度最多 10 个关键点（2026-12-29：强势股长窗口防重叠）');
 
 // ── 5. 规则说明 explainRows ─────────────────────────────────────
 console.log('\n=== 5. 规则说明 explainRows ===');
