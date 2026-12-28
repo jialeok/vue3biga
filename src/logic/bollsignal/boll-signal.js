@@ -8,6 +8,12 @@
 //               B3 前 5 根未跌破下轨后首次跌破中轨 = 强势回调买点；
 //   · 卖点侧：B2 第一次连续 2 分钟收盘价【上穿上轨】= 卖出信号；
 //               B4 从第 3 根起，第一次连续 2 根收盘价【跌破下轨】= 再次确认下跌，卖出信号；
+//   · 卖点侧分档（2026-12-28 v2.0，仅卖点侧；买点侧完全不动）：
+//               弱票（十日涨幅 9:26 竞价口径·只主板·不在前 10）⇒ B8 第 2 根（9:31）起任意 1 根
+//                 收盘 < 下轨即卖；保留 B2；都没触发 ⇒ 9:40 最后一根兜底卖；⛔ 不进第二窗口；
+//               普通票（其余）⇒ 维持 B2/B4 → B6 → B7；
+//               强势股（30/20/10 日涨幅都前 10）⇒ 9:41 起延长监控（B9：连续 2 根上穿上轨 或
+//                 连续 2 根跌破下轨），直到收盘；全天无信号 ⇒ 尾盘最后一根卖；
 //   · 只算第一次，不是每一次穿越都算信号。
 //
 // 数据口径（已用 002005 德豪润达 2026-12-25 与同花顺软件校准）：
@@ -29,6 +35,13 @@ export const SIGNAL_WINDOW_END = '0940';
 /** 第二观察窗口：09:41 ~ 09:50（第一窗口无信号时才启用；10 根 1 分钟 bar） */
 export const SECOND_WINDOW_START = '0941';
 export const SECOND_WINDOW_END = '0950';
+
+/** 强势股延长监控（2026-12-28 v2.0）：9:41 起至收盘；显示窗口 9:41~10:00 共 20 根 */
+export const EXT_WINDOW_START = '0941';
+export const EXT_WINDOW_END = '1000';
+/** 第三窗口起点（9:51，强势股 9:51~10:00 之后继续监控）与收盘时间 */
+export const THIRD_WINDOW_START = '0951';
+export const CLOSE_HM = '1500';
 
 /** 状态常量：UI 只读这些字符串，不在模板里做业务判断 */
 export const BOLL_STATUS = {
@@ -165,6 +178,72 @@ function _detectSellSecondWindow(bars) {
     return null;
 }
 
+/**
+ * 卖点侧弱票第一窗口（2026-12-28 v2.0 · B8）：
+ *   · B2 仍保留：连续 2 根收盘价 > 上轨（高开高走照旧）；
+ *   · B8：从第 2 根（9:31）起，任意 1 根收盘价 < 下轨即卖（不用连续 2 根）；
+ *   · 先到先得（同一根不可能同时上穿与下破）。
+ */
+function _detectSellWeakFirstWindow(bars) {
+    let runAbove = 0;
+    for (let i = 0; i < bars.length; i++) {
+        const b = bars[i];
+        if (b.ma === null || b.ma === undefined) continue;
+        const above = Number(b.c) > Number(b.ub);
+        const belowLower = Number(b.c) < Number(b.lb);
+        runAbove = above ? runAbove + 1 : 0;
+        if (runAbove >= 2) return _signal('B2', 'sell', i, b);
+        if (i >= 1 && belowLower) return _signal('B8', 'sell', i, b);
+    }
+    return null;
+}
+
+/** 第一窗口末尾的连续计数（供强势股 9:41 起延长监控接续「连续 2 根」，跨 9:40→9:41 不断档） */
+function _sellRunTail(bars) {
+    let runAbove = 0;
+    let runBelow = 0;
+    for (let i = 0; i < bars.length; i++) {
+        const b = bars[i];
+        if (b.ma === null || b.ma === undefined) continue;
+        const above = Number(b.c) > Number(b.ub);
+        const belowLower = Number(b.c) < Number(b.lb);
+        runAbove = above ? runAbove + 1 : 0;
+        runBelow = (i >= 2 && belowLower) ? runBelow + 1 : 0;
+    }
+    return { runAbove: runAbove, runBelow: runBelow };
+}
+
+/**
+ * 卖点侧强势股延长监控（2026-12-28 v2.0 · B9）：
+ *   9:41 起至收盘，常规卖点口径都算：
+ *   · 连续 2 根收盘价 > 上轨（basis='above'）；
+ *   · 连续 2 根收盘价 < 下轨（basis='below'）；
+ *   成熟 bar 不排除前两根；`seed` 承接第一窗口末尾的连续计数。
+ */
+function _detectSellExtWindow(bars, seed) {
+    let runAbove = seed ? (Number(seed.runAbove) || 0) : 0;
+    let runBelow = seed ? (Number(seed.runBelow) || 0) : 0;
+    for (let i = 0; i < bars.length; i++) {
+        const b = bars[i];
+        if (b.ma === null || b.ma === undefined) continue;
+        const above = Number(b.c) > Number(b.ub);
+        const belowLower = Number(b.c) < Number(b.lb);
+        runAbove = above ? runAbove + 1 : 0;
+        runBelow = belowLower ? runBelow + 1 : 0;
+        if (runAbove >= 2) {
+            const s = _signal('B9', 'sell', i, b);
+            s.basis = 'above';
+            return s;
+        }
+        if (runBelow >= 2) {
+            const s = _signal('B9', 'sell', i, b);
+            s.basis = 'below';
+            return s;
+        }
+    }
+    return null;
+}
+
 /** HHMM -> H:MM（用户 2026-12-27：不补前导 0，时间刻度更简洁） */
 function _hmText(hm) {
     const s = String(hm || '');
@@ -185,31 +264,44 @@ function _fmt(v) {
  * @param {object} opts
  *   · targetDate  {string} 信号观察日 YYYY-MM-DD（买点「次日买」由调用方先算成次日）
  *   · role        {'buy'|'sell'} 买点侧 = 下破下轨；卖点侧 = 上穿上轨
+ *   · tier        {'weak'|'normal'|'strong'} 卖点档位（2026-12-28 v2.0；仅 role==='sell' 生效）
  *   · nowMs       {number} 当前毫秒（测试可固定；缺省 Date.now()）
  * @returns {object}
  */
 export function buildBollSignal(rows, opts) {
     const o = opts || {};
     const role = o.role === 'sell' ? 'sell' : 'buy';
+    // ★★ [BOLL-SELL-TIER 2026-12-28] 卖点档位：弱票 / 普通票 / 强势股（仅卖点侧；买点侧恒 normal）
+    const tier = role === 'sell'
+        ? (o.tier === 'weak' ? 'weak' : (o.tier === 'strong' ? 'strong' : 'normal'))
+        : 'normal';
+    const tierText = role === 'sell'
+        ? (tier === 'weak' ? '弱票' : (tier === 'strong' ? '强势股' : '普通票'))
+        : '';
     const targetDate = String(o.targetDate || '');
     const nowMs = Number.isFinite(Number(o.nowMs)) ? Number(o.nowMs) : Date.now();
     const nowHm = toBjHm(nowMs);
     const today = toBjDateStr(nowMs);
+    const emit = function(status, signal, bars, progressText, rtext, windowNo) {
+        return _result(status, role, targetDate, signal, bars, progressText, rtext, nowMs, windowNo, tier, tierText);
+    };
     const ruleText = role === 'sell'
         ? 'B2 卖点：BOLL(20,2) 样本标准差｜只看 9:30-9:40｜第一次连续 2 分钟收盘价上穿上轨 → 卖出信号；' +
           'B4 卖点：从第 3 根起，第一次连续 2 根收盘价跌破下轨 → 卖出信号；' +
-          'B6 卖点：后10分钟（9:41-9:50）连续 2 根收盘价上穿中轨 → 卖出信号'
+          'B6 卖点：后10分钟（9:41-9:50）连续 2 根收盘价上穿中轨 → 卖出信号；' +
+          'B8 卖点：弱票（十日涨幅未进前 10）第 2 根起 1 根跌破下轨即卖，9:40 无信号兜底卖，不进第二窗口；' +
+          'B9 卖点：强势股（30/20/10 日涨幅均前 10）9:41 起延长监控到收盘（连续 2 根上穿上轨 或 连续 2 根跌破下轨），全天无信号尾盘卖'
         : 'B1 买点：BOLL(20,2) 样本标准差｜只看 9:30-9:40｜第一次 1 根收盘价下破下轨 → 买入信号；' +
           'B3 买点：前 5 根未跌破下轨，首次跌破中轨 → 强势回调买点；' +
           'B5 买点：从第 3 根起，第一次连续 2 根收盘价上穿上轨 → 强势突破买点';
 
     if (!targetDate) {
-        return _result(BOLL_STATUS.NO_DATA, role, targetDate, null, [], '没有可用的目标日期', ruleText, nowMs);
+        return emit(BOLL_STATUS.NO_DATA, null, [], '没有可用的目标日期', ruleText, 1);
     }
 
     const all = Array.isArray(rows) ? rows : [];
     if (all.length === 0) {
-        return _result(BOLL_STATUS.NO_DATA, role, targetDate, null, [], '分钟数据为空（数据源未返回）', ruleText, nowMs);
+        return emit(BOLL_STATUS.NO_DATA, null, [], '分钟数据为空（数据源未返回）', ruleText, 1);
     }
 
     const rule = role === 'sell' ? '上穿上轨' : '下破下轨';
@@ -218,50 +310,31 @@ export function buildBollSignal(rows, opts) {
     // 未来日期（次日买 → 次日还没到）直接等待，不猜；必须排在「无数据」之前，
     // 否则「未来日没有 bar」会被误报成数据缺失（§10）。
     if (targetDate > today) {
-        return _result(
-            BOLL_STATUS.WAITING,
-            role,
-            targetDate,
-            null,
-            futureBars,
-            `等待 ${targetDate} 开盘（次日买）`,
-            ruleText,
-            nowMs
-        );
+        return emit(BOLL_STATUS.WAITING, null, futureBars,
+            `等待 ${targetDate} 开盘（次日买）`, ruleText, 1);
     }
 
     const dayBars = all.filter(function(r) {
         return String(r.t || '').slice(0, 8) === targetDate.replace(/-/g, '');
     });
     if (dayBars.length === 0) {
-        return _result(
-            BOLL_STATUS.NO_DATA,
-            role,
-            targetDate,
-            null,
-            [],
-            '目标日无分钟数据（免费源仅保留最近约 2.6 个交易日）',
-            ruleText,
-            nowMs
-        );
+        return emit(BOLL_STATUS.NO_DATA, null, [],
+            '目标日无分钟数据（免费源仅保留最近约 2.6 个交易日）', ruleText, 1);
     }
 
-    // 第一窗口：9:30~9:40
+    // 第一窗口：9:30~9:40（弱票走 B2/B8 专用检测；其余走 B2/B4）
     const firstBars = pickSignalWindow(all, targetDate, SIGNAL_WINDOW_START, SIGNAL_WINDOW_END);
     const firstSignal = role === 'sell'
-        ? _detectSellFirstWindow(firstBars)
+        ? (tier === 'weak' ? _detectSellWeakFirstWindow(firstBars) : _detectSellFirstWindow(firstBars))
         : _detectBuyWindow(firstBars);
 
     if (firstSignal) {
-        return _result(
+        return emit(
             BOLL_STATUS.TRIGGERED,
-            role,
-            targetDate,
             firstSignal,
             firstBars,
             `${role === 'buy' ? '买点' : '卖点'}信号 ${firstSignal.timeText}`,
             _ruleTextOf(role, firstSignal.ruleNo),
-            nowMs,
             1
         );
     }
@@ -270,20 +343,89 @@ export function buildBollSignal(rows, opts) {
     // 第一窗口还没走完：继续显示/监控第一窗口
     if (targetDate === today && nowCompact < SIGNAL_WINDOW_END) {
         if (nowCompact < SIGNAL_WINDOW_START) {
-            return _result(BOLL_STATUS.WAITING, role, targetDate, null, firstBars,
-                `等待 9:30 开盘（${rule}）`, ruleText, nowMs, 1);
+            return emit(BOLL_STATUS.WAITING, null, firstBars,
+                `等待 9:30 开盘（${rule}）`, ruleText, 1);
         }
         const lastFirst = firstBars.length ? _hmText(String(firstBars[firstBars.length - 1].t).slice(8, 12)) : nowHm;
-        return _result(BOLL_STATUS.MONITORING, role, targetDate, null, firstBars,
-            `监控中 已到 ${lastFirst}（${firstBars.length}/11 根）`, ruleText, nowMs, 1);
+        return emit(BOLL_STATUS.MONITORING, null, firstBars,
+            `监控中 已到 ${lastFirst}（${firstBars.length}/11 根）`, ruleText, 1);
     }
 
-    // 第二窗口：9:41~9:50（第一窗口无信号才启用；只显示这 10 根）
+    // ── 弱票（卖点侧）：第一窗口无信号 ⇒ ⛔ 不进入第二窗口，9:40 最后一根兜底卖出（B8）──
+    if (role === 'sell' && tier === 'weak') {
+        if (firstBars.length === 0) {
+            return emit(BOLL_STATUS.NO_SIGNAL, null, firstBars, '前10分钟无分钟数据', ruleText, 1);
+        }
+        const lastBar = firstBars[firstBars.length - 1];
+        const forcedSignal = _signal('B8', 'sell', firstBars.length - 1, lastBar);
+        forcedSignal.forced = true;
+        forcedSignal.weakForced = true;
+        return emit(
+            BOLL_STATUS.TRIGGERED,
+            forcedSignal,
+            firstBars,
+            `卖点信号 ${forcedSignal.timeText}（弱票无信号 9:40 兜底卖出）`,
+            _ruleTextOf('sell', 'B8') + '（第一窗口无信号 ⇒ 9:40 最后一根直接卖出，不留恋）',
+            1
+        );
+    }
+
+    // ── 强势股（卖点侧）：9:41 起延长监控（B9，常规 B2/B4 口径），第三窗口 9:51~10:00 后
+    //    继续监控直到收盘；全天无信号 ⇒ 尾盘最后一根卖出 ──
+    if (role === 'sell' && tier === 'strong') {
+        if (targetDate === today && nowCompact < EXT_WINDOW_START) {
+            return emit(BOLL_STATUS.MONITORING, null, firstBars,
+                '等待延长监控（9:41 开始）', ruleText, 3);
+        }
+        const extAll = pickSignalWindow(all, targetDate, EXT_WINDOW_START, CLOSE_HM);
+        const win20 = pickSignalWindow(all, targetDate, EXT_WINDOW_START, EXT_WINDOW_END);
+        const extSignal = _detectSellExtWindow(extAll, _sellRunTail(firstBars));
+        if (extSignal) {
+            // 显示：9:41~10:00 共 20 根（信号在 10:00 之后 ⇒ 延伸到信号那根，保证标记可落在图上）
+            const showCount = extSignal.time <= EXT_WINDOW_END
+                ? Math.max(extSignal.index + 1, win20.length)
+                : extSignal.index + 1;
+            const bars = extAll.slice(0, Math.min(showCount, extAll.length));
+            return emit(
+                BOLL_STATUS.TRIGGERED,
+                extSignal,
+                bars,
+                `卖点信号 ${extSignal.timeText}`,
+                _ruleTextOf('sell', 'B9'),
+                3
+            );
+        }
+        const dayComplete = targetDate < today || (targetDate === today && nowCompact >= CLOSE_HM);
+        if (!dayComplete) {
+            const bars = win20.length ? win20 : extAll;
+            const lastHm = bars.length ? String(bars[bars.length - 1].t).slice(8, 12) : '';
+            const reached = (lastHm && lastHm > nowCompact) ? lastHm : nowCompact;
+            return emit(BOLL_STATUS.MONITORING, null, bars,
+                `监控中 已到 ${_hmText(reached)}（强势股延长监控，全天无信号则尾盘卖）`, ruleText, 3);
+        }
+        if (extAll.length === 0) {
+            return emit(BOLL_STATUS.NO_SIGNAL, null, firstBars, '延长监控时段无分钟数据', ruleText, 3);
+        }
+        const lastBar = extAll[extAll.length - 1];
+        const forcedSignal = _signal('B9', 'sell', extAll.length - 1, lastBar);
+        forcedSignal.forced = true;
+        forcedSignal.closeForced = true;
+        return emit(
+            BOLL_STATUS.TRIGGERED,
+            forcedSignal,
+            extAll,
+            `卖点信号 ${forcedSignal.timeText}（全天无信号 尾盘卖出）`,
+            _ruleTextOf('sell', 'B9') + '（全天延长监控无信号 ⇒ 尾盘最后一根直接卖出）',
+            3
+        );
+    }
+
+    // 第二窗口：9:41~9:50（第一窗口无信号才启用；只显示这 10 根）—— 普通票 / 买点侧
     const secondBars = pickSignalWindow(all, targetDate, SECOND_WINDOW_START, SECOND_WINDOW_END);
     if (targetDate !== today && secondBars.length === 0) {
         // 历史测试夹具 / 数据不足：后10分钟没有 bar 时按「未触发」返回，不冒充「无信号」结论
-        return _result(BOLL_STATUS.NO_SIGNAL, role, targetDate, null, secondBars,
-            `9:30-9:40 未触发（${rule}）`, ruleText, nowMs, 2);
+        return emit(BOLL_STATUS.NO_SIGNAL, null, secondBars,
+            `9:30-9:40 未触发（${rule}）`, ruleText, 2);
     }
     const secondSignal = role === 'sell'
         ? _detectSellSecondWindow(secondBars)
@@ -293,38 +435,35 @@ export function buildBollSignal(rows, opts) {
         const effectiveRuleText = role === 'buy'
             ? '后10分钟·' + _ruleTextOf(role, secondSignal.ruleNo)
             : _ruleTextOf(role, secondSignal.ruleNo);
-        return _result(
+        return emit(
             BOLL_STATUS.TRIGGERED,
-            role,
-            targetDate,
             secondSignal,
             secondBars,
             `${role === 'buy' ? '买点' : '卖点'}信号 ${secondSignal.timeText}`,
             effectiveRuleText,
-            nowMs,
             2
         );
     }
 
     if (targetDate === today) {
         if (nowCompact < SECOND_WINDOW_START) {
-            return _result(BOLL_STATUS.MONITORING, role, targetDate, null, secondBars,
-                '等待后 10 分钟（9:41 开始）', ruleText, nowMs, 2);
+            return emit(BOLL_STATUS.MONITORING, null, secondBars,
+                '等待后 10 分钟（9:41 开始）', ruleText, 2);
         }
         if (nowCompact < SECOND_WINDOW_END) {
             const lastSecond = secondBars.length
                 ? _hmText(String(secondBars[secondBars.length - 1].t).slice(8, 12))
                 : nowHm;
-            return _result(BOLL_STATUS.MONITORING, role, targetDate, null, secondBars,
-                `监控中 后10分钟 已到 ${lastSecond}（${secondBars.length}/10 根）`, ruleText, nowMs, 2);
+            return emit(BOLL_STATUS.MONITORING, null, secondBars,
+                `监控中 后10分钟 已到 ${lastSecond}（${secondBars.length}/10 根）`, ruleText, 2);
         }
     }
 
-    // 两个 10 分钟都没有信号：卖点侧不再提示「自行卖出」，直接在最后一根标记卖出（B7）
+    // 两个 10 分钟都没有信号：卖点侧（普通票）不再提示「自行卖出」，直接在最后一根标记卖出（B7）
     if (role === 'sell') {
         if (secondBars.length === 0) {
-            return _result(BOLL_STATUS.NO_SIGNAL, role, targetDate, null, secondBars,
-                '后10分钟无分钟数据', ruleText, nowMs, 2);
+            return emit(BOLL_STATUS.NO_SIGNAL, null, secondBars,
+                '后10分钟无分钟数据', ruleText, 2);
         }
         const lastBar = secondBars[secondBars.length - 1];
         const forcedSignal = _signal('B7', 'sell', secondBars.length - 1, lastBar);
@@ -336,28 +475,43 @@ export function buildBollSignal(rows, opts) {
         if (forcedSignal.weakAllBelowLower) {
             forcedRuleText += '（后10分钟全部在下轨下方运行，太弱）';
         }
-        return _result(BOLL_STATUS.TRIGGERED, role, targetDate, forcedSignal, secondBars,
-            `卖点信号 ${forcedSignal.timeText}（无信号尾盘卖出）`, forcedRuleText, nowMs, 2);
+        return emit(BOLL_STATUS.TRIGGERED, forcedSignal, secondBars,
+            `卖点信号 ${forcedSignal.timeText}（无信号尾盘卖出）`, forcedRuleText, 2);
     }
     const manualText = '前10分钟与后10分钟均无信号 → 自行决定买入';
-    return _result(BOLL_STATUS.MANUAL, role, targetDate, null, secondBars, manualText, manualText, nowMs, 2);
+    return emit(BOLL_STATUS.MANUAL, null, secondBars, manualText, manualText, 2);
 }
 
-function _result(status, role, targetDate, signal, bars, progressText, ruleText, nowMs, windowNo) {
-    const win = windowNo === 2 ? 2 : 1;
+function _result(status, role, targetDate, signal, bars, progressText, ruleText, nowMs, windowNo, tier, tierText) {
+    const win = windowNo === 3 ? 3 : (windowNo === 2 ? 2 : 1);
+    const t = role === 'sell'
+        ? (tier === 'weak' || tier === 'strong' ? tier : 'normal')
+        : 'normal';
+    const tt = role === 'sell'
+        ? (tierText || (t === 'weak' ? '弱票' : (t === 'strong' ? '强势股' : '普通票')))
+        : '';
+    let windowText;
+    if (win === 3) {
+        const lastHm = bars && bars.length ? String(bars[bars.length - 1].t).slice(8, 12) : '';
+        windowText = lastHm > EXT_WINDOW_END ? '强势股延长监控（9:41-收盘）' : '强势股延长监控（9:41-10:00）';
+    } else {
+        windowText = win === 2 ? '后10分钟（9:41-9:50）' : '前10分钟（9:30-9:40）';
+    }
     return {
         ok: status !== BOLL_STATUS.ERROR,
         status: status,
         role: role,
+        tier: t,
+        tierText: tt,
         targetDate: targetDate,
         signal: signal,
         bars: bars,
         windowNo: win,
-        windowText: win === 2 ? '后10分钟（9:41-9:50）' : '前10分钟（9:30-9:40）',
+        windowText: windowText,
         progressText: progressText,
         ruleText: ruleText,
         // ★ [BOLL-RULE-EXPLAIN 2026-12-27] 规则说明的逐条依据（用户点「规则说明」展开看）
-        explainRows: _buildExplainRows(status, role, signal, bars, progressText),
+        explainRows: _buildExplainRows(status, role, signal, bars, progressText, t),
         latest: _latestBoll(bars),
         updatedText: toBjTimeText(nowMs)
     };
@@ -378,8 +532,18 @@ function _signal(ruleNo, type, i, b) {
     };
 }
 
-/** 规则编号 → 面板规则行文案（B1/B2/B3/B4/B5/B6 各自唯一文案） */
+/** 规则编号 → 面板规则行文案（B1~B9 各自唯一文案） */
 function _ruleTextOf(role, ruleNo) {
+    if (ruleNo === 'B9') {
+        return 'B9 卖点：强势股（30日/20日/10日涨幅均前 10）｜BOLL(20,2) 样本标准差｜' +
+            '9:41 起延长监控：连续 2 根收盘价上穿上轨 或 连续 2 根收盘价跌破下轨 → 卖出信号；' +
+            '全天无信号 → 尾盘最后一根卖出';
+    }
+    if (ruleNo === 'B8') {
+        return 'B8 卖点：弱票（十日涨幅未进前 10，无护城河）｜BOLL(20,2) 样本标准差｜' +
+            '从第 2 根（9:31）起，任意 1 根收盘价跌破下轨 → 卖出信号；' +
+            '第一窗口仍保留 B2（连续 2 根上穿上轨）；都没触发 → 9:40 最后一根兜底卖出；不进第二窗口';
+    }
     if (ruleNo === 'B7') {
         return 'B7 卖点：前10分钟与后10分钟均无信号 → 后10分钟最后一根直接卖出（弱势不恋战）';
     }
@@ -414,15 +578,23 @@ function _ruleTextOf(role, ruleNo) {
  * 生成「规则说明」展开内容：为什么在哪个时刻买/卖，逐步写清第 1 根、第 2 根和结论。
  * ⛔ 判不出 / 无信号也如实写「没有连续 2 根」，⛔ 不编造命中理由。
  */
-function _buildExplainRows(status, role, signal, bars, progressText) {
-    const ruleNo = signal && signal.ruleNo ? signal.ruleNo : (role === 'sell' ? 'B2' : 'B1');
+function _buildExplainRows(status, role, signal, bars, progressText, tier) {
+    const tierOfSell = (tier === 'weak' || tier === 'strong') ? tier : 'normal';
+    const defaultSellRule = tierOfSell === 'weak' ? 'B8' : (tierOfSell === 'strong' ? 'B9' : 'B2');
+    const ruleNo = signal && signal.ruleNo ? signal.ruleNo : (role === 'sell' ? defaultSellRule : 'B1');
     const isB3 = ruleNo === 'B3';
     const isB4 = ruleNo === 'B4';
     const isB5 = ruleNo === 'B5';
     const isB6 = ruleNo === 'B6';
     const isB7 = ruleNo === 'B7';
+    const isB8 = ruleNo === 'B8';
+    const isB9 = ruleNo === 'B9';
     let ruleName;
-    if (isB7) {
+    if (isB9) {
+        ruleName = '卖点：强势股·9:41 起延长监控（连续 2 根上穿上轨 或 连续 2 根跌破下轨）→ 卖出；全天无信号尾盘卖';
+    } else if (isB8) {
+        ruleName = '卖点：弱票·第 2 根起 1 根收盘价跌破下轨 → 卖出；9:40 无信号兜底卖，不进第二窗口';
+    } else if (isB7) {
         ruleName = '卖点：后10分钟仍无信号 → 最后一根直接卖出（弱势不恋战）';
     } else if (isB6) {
         ruleName = '卖点：后10分钟连续 2 根收盘价上穿中轨 → 卖出';
@@ -437,16 +609,111 @@ function _buildExplainRows(status, role, signal, bars, progressText) {
     } else {
         ruleName = '买点：第一次 1 根收盘价下破下轨';
     }
-    const side = ruleNo === 'B6' ? '中轨' : ((ruleNo === 'B2' || ruleNo === 'B5') ? '上轨' : '下轨');
-    const action = (ruleNo === 'B6' || ruleNo === 'B2' || ruleNo === 'B5') ? '上穿' : '下破';
+    let side = '下轨';
+    let action = '下破';
+    if (ruleNo === 'B6') { side = '中轨'; action = '上穿'; }
+    else if (ruleNo === 'B2' || ruleNo === 'B5') { side = '上轨'; action = '上穿'; }
+    else if (isB9 && signal && signal.basis === 'above') { side = '上轨'; action = '上穿'; }
     const rows = [
         { label: '规则编号', text: ruleNo },
         { label: '规则', text: ruleName + '（BOLL 20,2 · 样本标准差）' }
     ];
+    if (role === 'sell') {
+        rows.push({
+            label: '档位',
+            text: tierOfSell === 'weak'
+                ? '弱票（十日涨幅·9:26竞价口径·只主板·不在前 10）：B2 / B8，9:40 无信号兜底卖，不进第二窗口'
+                : (tierOfSell === 'strong'
+                    ? '强势股（30/20/10 日涨幅均前 10）：第一窗口 B2/B4 → 9:41 起延长监控 B9 到收盘'
+                    : '普通票（十日前 10 或名次判不出）：B2/B4 → B6 → B7 兜底')
+        });
+    }
 
     if (status === BOLL_STATUS.TRIGGERED && signal) {
         const cur = bars ? bars[signal.index] : null;
-        if (isB7) {
+        if (isB9) {
+            if (signal.forced) {
+                if (cur) {
+                    rows.push({
+                        label: '最后一根',
+                        text: _hmText(String(cur.t).slice(8, 12)) + ' 收盘 ' + _fmt(cur.c) +
+                            '，下轨 ' + _fmt(cur.lb)
+                    });
+                }
+                rows.push({
+                    label: '逻辑',
+                    text: '强势股（30/20/10 日涨幅均前 10）：9:41 起延长监控到收盘，全天没有出现连续 2 根上穿上轨 / 连续 2 根跌破下轨 ⇒ 尾盘最后一根直接卖出'
+                });
+                rows.push({
+                    label: '结论',
+                    text: signal.timeText + ' 收盘价 ' + _fmt(signal.price) + '，卖出信号成立'
+                });
+            } else {
+                const prev = bars && signal.index > 0 ? bars[signal.index - 1] : null;
+                const above = signal.basis === 'above';
+                const rail = above ? '上轨' : '下轨';
+                const railVal = above ? 'ub' : 'lb';
+                if (prev && prev.ma !== null && prev.ma !== undefined) {
+                    rows.push({
+                        label: '第 1 根',
+                        text: _hmText(String(prev.t).slice(8, 12)) + ' 收盘 ' + _fmt(prev.c) +
+                            '，' + rail + ' ' + _fmt(prev[railVal])
+                    });
+                }
+                if (cur) {
+                    rows.push({
+                        label: '第 2 根',
+                        text: _hmText(String(cur.t).slice(8, 12)) + ' 收盘 ' + _fmt(cur.c) +
+                            '，' + rail + ' ' + _fmt(cur[railVal]) + ' → 连续 2 根确认'
+                    });
+                }
+                rows.push({
+                    label: '逻辑',
+                    text: '强势股延长监控：9:41 起至收盘，连续 2 根上穿上轨 或 连续 2 根跌破下轨 都算卖点（成熟 bar 不排除前两根）'
+                });
+                rows.push({
+                    label: '结论',
+                    text: signal.timeText + ' 收盘价 ' + _fmt(signal.price) + ' ' +
+                        (above ? '上穿上轨 ' + _fmt(signal.ub) : '跌破下轨 ' + _fmt(signal.lb)) +
+                        '，卖出信号成立'
+                });
+            }
+        } else if (isB8) {
+            if (signal.forced) {
+                if (cur) {
+                    rows.push({
+                        label: '最后一根',
+                        text: _hmText(String(cur.t).slice(8, 12)) + ' 收盘 ' + _fmt(cur.c) +
+                            '，下轨 ' + _fmt(cur.lb)
+                    });
+                }
+                rows.push({
+                    label: '逻辑',
+                    text: '弱票（十日涨幅未进前 10，无护城河）：第一窗口没有 B2 上穿上轨、也没有 B8 跌破下轨 ⇒ 不进入第二窗口，按规则 9:40 最后一根直接卖出，不留恋'
+                });
+                rows.push({
+                    label: '结论',
+                    text: signal.timeText + ' 收盘价 ' + _fmt(signal.price) + '，卖出信号成立'
+                });
+            } else {
+                if (cur) {
+                    rows.push({
+                        label: '触发根',
+                        text: _hmText(String(cur.t).slice(8, 12)) + ' 收盘 ' + _fmt(cur.c) +
+                            '，下轨 ' + _fmt(cur.lb) + ' → 1 根跌破确认'
+                    });
+                }
+                rows.push({
+                    label: '逻辑',
+                    text: '弱票（十日涨幅未进前 10，无护城河）：从第 2 根（9:31）起，任意 1 根收盘价跌破下轨就卖，不用等连续 2 根'
+                });
+                rows.push({
+                    label: '结论',
+                    text: signal.timeText + ' 收盘价 ' + _fmt(signal.price) + ' 跌破下轨 ' +
+                        _fmt(signal.lb) + '，卖出信号成立'
+                });
+            }
+        } else if (isB7) {
             if (cur) {
                 rows.push({
                     label: '最后一根',
@@ -613,7 +880,11 @@ function _buildExplainRows(status, role, signal, bars, progressText) {
         rows.push({
             label: '结果',
             text: role === 'sell'
-                ? '9:30-9:40 期间没有出现 B2 上穿上轨，也没有出现 B4 从第 3 根起连续 2 根跌破下轨'
+                ? (tierOfSell === 'weak'
+                    ? '9:30-9:40 期间没有出现 B2 上穿上轨，也没有出现 B8 第 2 根起 1 根跌破下轨'
+                    : (tierOfSell === 'strong'
+                        ? '9:30-9:40 与 9:41 起延长监控时段都没有出现卖点信号'
+                        : '9:30-9:40 期间没有出现 B2 上穿上轨，也没有出现 B4 从第 3 根起连续 2 根跌破下轨'))
                 : '9:30-9:40 期间没有出现 B1 下破下轨、B3 前 5 根后首次跌破中轨，' +
                   '也没有出现 B5 从第 3 根起连续 2 根上穿上轨'
         });
@@ -622,14 +893,17 @@ function _buildExplainRows(status, role, signal, bars, progressText) {
             rows.push({
                 label: '最后检查',
                 text: _hmText(String(last.t).slice(8, 12)) + ' 收盘 ' + _fmt(last.c) +
-                    '，' + side + ' ' + _fmt(role === 'sell' ? last.ub : last.lb) + '（未' + action + '）'
+                    '，' + side + ' ' + _fmt(role === 'sell' ? (action === '上穿' ? last.ub : last.lb) : last.lb) +
+                    '（未' + action + '）'
             });
         }
     } else if (status === BOLL_STATUS.MONITORING) {
         rows.push({
             label: '进度',
             text: progressText + (role === 'sell'
-                ? '，暂未出现 B2/B4/B6 卖点'
+                ? (tierOfSell === 'weak'
+                    ? '，暂未出现 B2/B8 卖点'
+                    : (tierOfSell === 'strong' ? '，暂未出现 B2/B4/B9 卖点' : '，暂未出现 B2/B4/B6 卖点'))
                 : '，暂未出现 B1/B3/B5 买点')
         });
     } else {

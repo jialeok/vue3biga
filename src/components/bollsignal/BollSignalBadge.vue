@@ -39,7 +39,9 @@ const props = defineProps({
   /** 当前看板日期 YYYY-MM-DD（买点「次日买」由本组件内部换算成次日） */
   tradeDate: { type: String, default: '' },
   /** 买点侧是否为「次日买」（股票名带删除符的那只） */
-  isNextDayBuy: { type: Boolean, default: false }
+  isNextDayBuy: { type: Boolean, default: false },
+  /** 卖点侧档位：weak=弱票 / normal=普通票 / strong=强势股（2026-12-28 v2.0；买点侧忽略） */
+  stockTier: { type: String, default: '' }
 });
 
 const { key, state } = useBollSignal(function() {
@@ -48,7 +50,8 @@ const { key, state } = useBollSignal(function() {
     name: props.name,
     role: props.role,
     tradeDate: props.tradeDate,
-    isNextDayBuy: props.isNextDayBuy
+    isNextDayBuy: props.isNextDayBuy,
+    tier: props.stockTier
   };
 });
 const { toggleBollOpen, isBollOpen } = useBollSignalUI();
@@ -60,7 +63,7 @@ const badgeText = computed(function() {
     return (props.role === 'sell' ? '卖点' : '买点') + ' ' + s.signal.timeText;
   }
   if (s.status === 'monitoring') {
-    const m = String(s.progressText || '').match(/已到\s*(\d{2}:\d{2})/);
+    const m = String(s.progressText || '').match(/已到\s*(\d{1,2}:\d{2})/);
     return m ? '监控 ' + m[1] : '监控中';
   }
   if (s.status === 'waiting') {
@@ -86,8 +89,8 @@ const badgeClass = computed(function() {
 const badgeTitle = computed(function() {
   const s = state.value || {};
   const rule = s.ruleText || (props.role === 'sell'
-    ? '卖点：第一次连续 2 分钟收盘价上穿上轨'
-    : '买点：第一次连续 2 分钟收盘价下破下轨');
+    ? '卖点：普通票 B2/B4 → B6 → B7；弱票 B8（第2根起1根跌破下轨 / 9:40兜底）；强势股 B9（9:41起延长监控到收盘）'
+    : '买点：第一次 1 根收盘价下破下轨（B1）/ 前5根后首次跌破中轨（B3）/ 第3根起连续2根上穿上轨（B5）');
   return (props.name ? props.name + '｜' : '') + rule + '｜' + (s.progressText || '读取中…') + '｜点击查看图表';
 });
 

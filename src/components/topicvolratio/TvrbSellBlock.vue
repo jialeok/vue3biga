@@ -171,6 +171,7 @@
           role="sell"
           :trade-date="bollTradeDate"
           :is-next-day-buy="false"
+          :stock-tier="it.bollTier || ''"
         />
         <!-- ★★ [DEV-TREND 2026-11-28 用户口径] 官方偏离值 5 日趋势图（默认收起，点徽标才挂载）
              ★ 位置在灰色规则说明文字【上方】：先看图、再读解释。 -->
@@ -191,6 +192,7 @@
           role="sell"
           :trade-date="bollTradeDate"
           :is-next-day-buy="false"
+          :stock-tier="it.bollTier || ''"
           @close="toggleBollOpen(bollKey('sell', it))"
         />
         <!-- 逐行说明文字（为什么是尾盘卖 / 竞价卖 / 持有 …）；【简洁】模式下由 CSS 隐藏 -->

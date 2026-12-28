@@ -45,6 +45,9 @@ import { judgeSingleLimitDownLowOpen, singleLimitDownLowOpenSellNote } from './s
 import { singleLdTopicBanSellNote } from './single-ld-topic-ban.js';
 // ★★ [SUBNEW-BAN 2026-12-24 用户口径 · 铁律 4] 第四十九条：卖点侧说明（与买点侧同源）
 import { subNewSellNote } from './sub-new-ban.js';
+// ★★ [BOLL-SELL-TIER 2026-12-28 用户口径] BOLL 卖点侧档位（弱票 / 普通票 / 强势股）唯一判定：
+//   只给卖点行挂 `it.bollTier`（⛔ 不参与任何选股 / 卖点动作判定），UI 透传给 BollSignalBadge/Panel。
+import { attachSellBollTier } from '../bollsignal/boll-sell-tier.js';
 import { PREV_REVERSAL_SELL_TAG, SINGLE_LD_SELL_TAG, SINGLE_LD_TOPIC_SELL_TAG, SUBNEW_SELL_TAG } from './tvrb-constants.js';
 // ★★ [PREV-LIMITDOWN 2026-12-08 用户口径] 第四十四条的事实取数：D-1 / D-2 收盘涨幅 + 今日竞价涨幅。
 //   · `getPreviousTradingDay` = 交易日链唯一实现（跳过周末 / 节假日），用 D-1 反推 D-2；
@@ -3337,6 +3340,16 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
       (g.items || []).forEach(function(it) {
         if (!it.pctText) it.pctText = formatRangePct(it.pct);
       });
+    });
+    // ★★ [BOLL-SELL-TIER 2026-12-28 用户口径] 卖点侧 BOLL 档位（只加字段，⛔ 不改分组 / 不改卖点动作）：
+    //   · 十日名次 = `r10Rank926`（9:26 竞价口径 · 只主板；9:26 口径没读到 ⇒ 判不出 ⇒ 普通票）；
+    //   · 二十日名次 = `o.range20Auc`（= `_aucBoard.rankMap`；竞价榜未就绪 ⇒ 判不出 ⇒ 普通票）；
+    //   · 三十日名次 = `o.range30Top`（= `_board30.rank` 降序数组，下标+1 = 名次；未就绪 ⇒ 判不出）。
+    //   §10：名次判不出一律按【普通票】保守处理（⛔ 不判弱、不延长到收盘）。
+    attachSellBollTier(out.sell, {
+      r10RankMap: (r10Base926 && r10Rows926Res.rows && r10Rows926Res.rows.length > 0) ? r10Rank926 : null,
+      r20RankMap: (o.range20AucReady !== false && o.range20Auc instanceof Map) ? o.range20Auc : null,
+      r30RankList: Array.isArray(o.range30Top) ? o.range30Top : null
     });
     // ★ [EBB 2026-10-13 第五轮用户口径] 退潮首日 ⇒ 卖点动作【覆盖式】重写：
     //   只有【同题材可用龙位】【市场总龙二】两只标「看分笔卖」（等开盘看分笔、不看占比），

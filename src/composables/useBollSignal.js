@@ -18,11 +18,18 @@ import { getNextTradingDay } from '../logic/date/trading-day-helpers.js';
 /** 轮询间隔：1 分钟（1 分钟 bar 每分钟才成型，30 秒轮询只会重复拿旧数据） */
 const POLL_MS = 60 * 1000;
 
-/** 盘中更新窗口（北京时间）：09:25 ~ 09:45 */
+/** 盘中更新窗口（北京时间）：09:25 起；结束时间按档位分（见 _liveEndMinOf） */
 const LIVE_START_MIN = 9 * 60 + 25;
-const LIVE_END_MIN = 9 * 60 + 45;
+/** 买点侧维持原窗口（2026-12-26 口径：09:25~09:45；买点侧不动） */
+const LIVE_END_BUY_MIN = 9 * 60 + 45;
+/** 卖点侧普通票：第二窗口 9:41~9:50 + B7 兜底（9:50 最后一根）⇒ 轮询到 9:52 */
+const LIVE_END_SELL_NORMAL_MIN = 9 * 60 + 52;
+/** 卖点侧弱票：只看第一窗口 + 9:40 兜底 ⇒ 轮询到 9:42 */
+const LIVE_END_SELL_WEAK_MIN = 9 * 60 + 42;
+/** 卖点侧强势股（2026-12-28 v2.0）：延长监控直到收盘（全天无信号尾盘卖）⇒ 轮询到 15:02 */
+const LIVE_END_SELL_STRONG_MIN = 15 * 60 + 2;
 
-const targets = new Map();   // key -> { code, name, role, tradeDate, isNextDayBuy, refs }
+const targets = new Map();   // key -> { code, name, role, tradeDate, isNextDayBuy, tier, refs }
 const states = reactive({}); // key -> buildBollSignal 结果
 const openSet = ref(new Set());
 const seqMap = new Map();    // key -> 最新请求序号（防旧响应覆盖新状态）
@@ -31,11 +38,32 @@ let timer = null;
 let visibilityBound = false;
 let refreshing = false;
 
-function _isLiveNow() {
+function _bjHmMin() {
     const now = new Date();
     const bj = new Date(now.getTime() + (now.getTimezoneOffset() + 480) * 60000);
-    const hm = bj.getHours() * 60 + bj.getMinutes();
-    return hm >= LIVE_START_MIN && hm <= LIVE_END_MIN;
+    return bj.getHours() * 60 + bj.getMinutes();
+}
+
+/** 某档位目标的盘中轮询结束时刻（分钟） */
+function _liveEndMinOf(t) {
+    if (!t || t.role !== 'sell') return LIVE_END_BUY_MIN;
+    if (t.tier === 'strong') return LIVE_END_SELL_STRONG_MIN;
+    if (t.tier === 'weak') return LIVE_END_SELL_WEAK_MIN;
+    return LIVE_END_SELL_NORMAL_MIN;
+}
+
+function _isLiveNow(t) {
+    const hm = _bjHmMin();
+    return hm >= LIVE_START_MIN && hm <= _liveEndMinOf(t);
+}
+
+/** 当前是否有任何目标处在它的盘中轮询窗口内 */
+function _anyLiveNow() {
+    let any = false;
+    targets.forEach(function(t) {
+        if (!any && _isLiveNow(t)) any = true;
+    });
+    return any;
 }
 
 function _targetKey(t) {
@@ -73,6 +101,7 @@ async function refreshKey(key) {
         const res = buildBollSignal(rows, {
             targetDate: targetDate,
             role: t.role,
+            tier: t.role === 'sell' ? (t.tier || 'normal') : 'normal',
             nowMs: Date.now()
         });
         if (my !== seqMap.get(key)) return;
@@ -103,9 +132,9 @@ async function refreshAll() {
         const today = toBjDateStr(Date.now());
         const keys = [];
         targets.forEach(function(t, key) {
-            // 只轮询「信号观察日 = 今天」的目标：
+            // 只轮询「信号观察日 = 今天」且当前处于该档位轮询窗口内的目标：
             //   历史复盘不轮询（数据已定稿）；买点「次日买」在次日才轮询（今天只等待）。
-            if (_signalDate(t) === today) keys.push(key);
+            if (_signalDate(t) === today && _isLiveNow(t)) keys.push(key);
         });
         // 并发限制 4：10~30 只票也不会把腾讯接口打爆
         for (let i = 0; i < keys.length; i += 4) {
@@ -117,7 +146,7 @@ async function refreshAll() {
 }
 
 function _onVisible() {
-    if (typeof document !== 'undefined' && document.visibilityState === 'visible' && _isLiveNow()) {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible' && _anyLiveNow()) {
         void refreshAll();
     }
 }
@@ -127,7 +156,7 @@ function ensureTimer() {
     if (timer === null) {
         timer = window.setInterval(function() {
             if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-            if (_isLiveNow()) void refreshAll();
+            if (_anyLiveNow()) void refreshAll();
         }, POLL_MS);
     }
     if (!visibilityBound && typeof document !== 'undefined') {
@@ -147,10 +176,21 @@ function stopTimer() {
     }
 }
 
+function _normTier(role, tier) {
+    if (role !== 'sell') return 'normal';
+    return tier === 'weak' || tier === 'strong' ? tier : 'normal';
+}
+
 function registerTarget(key, t) {
     const old = targets.get(key);
     if (old) {
         old.refs += 1;
+        // ★ [BOLL-SELL-TIER 2026-12-28] 档位可能晚到（计划重算后才挂上 bollTier）⇒ 同步更新
+        const nextTier = _normTier(t.role === 'sell' ? 'sell' : 'buy', t.tier);
+        if (old.tier !== nextTier) {
+            old.tier = nextTier;
+            void refreshKey(key);
+        }
         return;
     }
     targets.set(key, {
@@ -159,6 +199,7 @@ function registerTarget(key, t) {
         role: t.role === 'sell' ? 'sell' : 'buy',
         tradeDate: String(t.tradeDate || ''),
         isNextDayBuy: !!t.isNextDayBuy,
+        tier: _normTier(t.role === 'sell' ? 'sell' : 'buy', t.tier),
         refs: 1
     });
     ensureTimer();
@@ -181,6 +222,10 @@ function unregisterTarget(key) {
  */
 export function useBollSignal(getter) {
     const keyRef = computed(function() { return _targetKey(getter()); });
+    const tierRef = computed(function() {
+        const g = getter();
+        return _normTier(g.role === 'sell' ? 'sell' : 'buy', g.tier);
+    });
     const stateRef = computed(function() {
         return states[keyRef.value] || {
             status: 'loading',
@@ -213,6 +258,15 @@ export function useBollSignal(getter) {
     watch(keyRef, function() {
         doUnregister();
         doRegister();
+    });
+    // ★ [BOLL-SELL-TIER 2026-12-28] 档位变化（弱票 / 普通票 / 强势股）⇒ 更新 target 并重算信号
+    //   ⛔ 不把 tier 放进 key：key 必须与 TvrbSellBlock 的 bollKey（展开态）保持同构
+    watch(tierRef, function(next) {
+        const t = targets.get(registeredKey);
+        if (!t) return;
+        if (t.tier === next) return;
+        t.tier = next;
+        void refreshKey(registeredKey);
     });
 
     return { key: keyRef, state: stateRef };

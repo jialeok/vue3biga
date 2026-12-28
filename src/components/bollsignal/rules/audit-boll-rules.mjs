@@ -86,7 +86,7 @@ function say(ok, msg) {
 console.log('项目根目录：' + ROOT + '\n');
 
 // ── 1. 规则编号登记 ─────────────────────────────────────────────
-console.log('=== 1. 规则编号登记（B0/B1/B2/B3/B4/B5/B6/B7） ===');
+console.log('=== 1. 规则编号登记（B0/B1/B2/B3/B4/B5/B6/B7/B8/B9） ===');
 say(/B0/.test(rules), 'BOLL_RULES.md 登记了 B0（数据闸门）');
 say(/B1/.test(rules), 'BOLL_RULES.md 登记了 B1（买点·下破下轨）');
 say(/B2/.test(rules), 'BOLL_RULES.md 登记了 B2（卖点·上穿上轨）');
@@ -95,9 +95,11 @@ say(/B4/.test(rules), 'BOLL_RULES.md 登记了 B4（卖点·从第 3 根起连�
 say(/B5/.test(rules), 'BOLL_RULES.md 登记了 B5（买点·从第 3 根起连续 2 根上穿上轨）');
 say(/B6/.test(rules), 'BOLL_RULES.md 登记了 B6（卖点·后10分钟连续 2 根上穿中轨）');
 say(/B7/.test(rules), 'BOLL_RULES.md 登记了 B7（卖点·两窗口无信号→最后一根卖出兜底）');
+say(/B8/.test(rules), 'BOLL_RULES.md 登记了 B8（卖点·弱票第 2 根起 1 根跌破下轨 / 9:40 兜底）');
+say(/B9/.test(rules), 'BOLL_RULES.md 登记了 B9（卖点·强势股 9:41 起延长监控到收盘）');
 
 // ── 2. 判定代码的 ruleText 编号与方向不交叉 ─────────────────────
-console.log('\n=== 2. 判定代码 ruleText（B1/B3/B5 买点 / B2/B4/B6 卖点） ===');
+console.log('\n=== 2. 判定代码 ruleText（B1/B3/B5 买点 / B2/B4/B6/B7/B8/B9 卖点） ===');
 const buyLine = (code.match(/'B1 买点：[^']*'/) || [''])[0];
 const b3Line = (code.match(/'B3 买点：[^']*'/) || [''])[0];
 const b5Line = (code.match(/'B5 买点：[^']*'/) || [''])[0];
@@ -105,6 +107,8 @@ const sellLine = (code.match(/'B2 卖点：[^']*'/) || [''])[0];
 const b4Line = (code.match(/'B4 卖点：[^']*'/) || [''])[0];
 const b6Line = (code.match(/'B6 卖点：[^']*'/) || [''])[0];
 const b7Line = (code.match(/'B7 卖点：[^']*'/) || [''])[0];
+const b8Line = (code.match(/'B8 卖点：[^']*'/) || [''])[0];
+const b9Line = (code.match(/'B9 卖点：[^']*'/) || [''])[0];
 say(buyLine.length > 0, 'boll-signal.js 有 B1 买点 ruleText');
 say(sellLine.length > 0, 'boll-signal.js 有 B2 卖点 ruleText');
 say(buyLine.includes('下破下轨'), 'B1 规则文案含「下破下轨」');
@@ -130,6 +134,24 @@ say(b7Line.length > 0, 'boll-signal.js 有 B7 卖点 ruleText');
 say(b7Line.includes('最后一根') && b7Line.includes('无信号'),
     'B7 规则文案含「最后一根」/「无信号」（卖点兜底，不再自行卖出）');
 say(/weakAllBelowLower/.test(code), 'boll-signal.js 有 weakAllBelowLower（后10分钟全跌破下轨→太弱说明）');
+say(b8Line.length > 0, 'boll-signal.js 有 B8 卖点 ruleText');
+say(b8Line.includes('弱票') && b8Line.includes('第 2 根') && b8Line.includes('1 根') && b8Line.includes('跌破下轨'),
+    'B8 规则文案含「弱票」/「第 2 根」/「1 根」/「跌破下轨」');
+say(b8Line.includes('9:40') && b8Line.includes('不进第二窗口'),
+    'B8 规则文案含「9:40 兜底」/「不进第二窗口」');
+say(b9Line.length > 0, 'boll-signal.js 有 B9 卖点 ruleText');
+say(b9Line.includes('强势股') && b9Line.includes('9:41') && b9Line.includes('连续 2 根') &&
+    b9Line.includes('上穿上轨') && b9Line.includes('跌破下轨'),
+    'B9 规则文案含「强势股」/「9:41」/「连续 2 根」/「上穿上轨」/「跌破下轨」');
+say(b9Line.includes('全天无信号') && b9Line.includes('尾盘'),
+    'B9 规则文案含「全天无信号」/「尾盘」（延长监控兜底卖）');
+say(/EXT_WINDOW_START = '0941'/.test(code) && /EXT_WINDOW_END = '1000'/.test(code),
+    '强势股延长监控常量 9:41 / 10:00 存在');
+say(/CLOSE_HM = '1500'/.test(code), '收盘时刻常量 15:00 存在');
+say(/tier === 'weak'/.test(code) && /tier === 'strong'/.test(code),
+    'boll-signal.js 按 tier 分流（weak 弱票 / strong 强势股）');
+say(/function _detectSellWeakFirstWindow/.test(code), '存在弱票第一窗口检测（B2/B8）');
+say(/function _detectSellExtWindow/.test(code), '存在强势股延长监控检测（B9）');
 
 // ── 3. BOLL 参数 / STD 口径 ─────────────────────────────────────
 console.log('\n=== 3. BOLL 参数与 STD 口径 ===');
@@ -173,6 +195,12 @@ say(test.includes('603169') && test.includes('0948') && test.includes('6.51') &&
     '单测含兰石重装 9:48 / 6.51 / B6（G8 卖点中轨）');
 say(test.includes('B7') && test.includes('weakAllBelowLower'),
     '单测含 B7 兜底 / weakAllBelowLower（G9/G10 卖点兜底与太弱说明）');
+say(test.includes('B8') && test.includes("tier: 'weak'"),
+    '单测含 B8 / tier weak（G11 弱票早卖 / 9:40 兜底）');
+say(test.includes('B9') && test.includes("tier: 'strong'"),
+    '单测含 B9 / tier strong（G12 强势股延长监控 / 尾盘兜底）');
+say(test.includes('resolveBollSellTier') && test.includes('attachSellBollTier'),
+    '单测含档位判定 resolveBollSellTier / attachSellBollTier（弱票→强势股→普通票）');
 
 // ── 8. 与选股规则隔离 ─────────────────────────────────────────
 console.log('\n=== 8. 与选股规则隔离 ===');

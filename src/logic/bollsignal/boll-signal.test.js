@@ -9,6 +9,7 @@ import {
     toBjHm,
     toBjTimeText
 } from './boll-signal.js';
+import { resolveBollSellTier, attachSellBollTier } from './boll-sell-tier.js';
 
 /** 构造一段 1 分钟 bar（只关心收盘价时 o/h/l 跟随 c） */
 function bar(t, c, extra) {
@@ -482,5 +483,217 @@ describe('北京时间格式化', () => {
         expect(toBjDateStr(NOW_AFTER_CLOSE)).toBe('2026-12-25');
         expect(toBjHm(NOW_AFTER_CLOSE)).toBe('09:45');
         expect(toBjTimeText(NOW_AFTER_CLOSE)).toBe('9:45:00');
+    });
+});
+
+/** 相对 09:30 的第 step 根 → HHMM（step=0 → 0930；10 → 0940；20 → 0950；30 → 1000；330 → 1500） */
+function hmOf(step) {
+    const total = 9 * 60 + 30 + step;
+    return String(Math.floor(total / 60)).padStart(2, '0') + String(total % 60).padStart(2, '0');
+}
+
+/** 构造 2026-12-28 合成序列：前 19 根 10.00 + 指定分钟的收盘价 */
+function buildSyntheticRows(minutePrices) {
+    const rows = [];
+    for (let i = 0; i < 19; i++) {
+        const hm = i === 18 ? '1500' : '14' + String(42 + i).padStart(2, '0');
+        rows.push(bar('20261225' + hm, 10.00));
+    }
+    (minutePrices || []).forEach(function(entry) {
+        rows.push(bar('20261228' + entry[0], entry[1]));
+    });
+    return rows;
+}
+
+function flatSteps(from, to, price) {
+    const arr = [];
+    for (let s = from; s <= to; s++) arr.push([hmOf(s), price]);
+    return arr;
+}
+
+const NOW_1228_CLOSE = Date.parse('2026-12-28T15:30:00+08:00');
+
+describe('卖点侧档位判定（2026-12-28 v2.0 · 弱票 → 强势股 → 普通票）', () => {
+    it('判定顺序：弱票优先，其次强势股，其余普通票；名次缺项按普通票保守处理', () => {
+        expect(resolveBollSellTier({ r10: 11, r20: 1, r30: 1 })).toBe('weak');
+        expect(resolveBollSellTier({ r10: 1, r20: 1, r30: 1 })).toBe('strong');
+        expect(resolveBollSellTier({ r10: 1, r20: 1, r30: null })).toBe('normal');
+        expect(resolveBollSellTier({ r10: 1, r20: 5, r30: 20 })).toBe('normal');
+        expect(resolveBollSellTier({ r10: null, r20: null, r30: null })).toBe('normal');
+    });
+
+    it('attachSellBollTier 给卖点行挂档位字段，不改分组与卖点动作', () => {
+        const groups = [{
+            topic: '包装',
+            items: [
+                { name: '佳美包装', sellActionTag: '尾盘卖' },
+                { name: '强势票', sellActionTag: '持有' },
+                { name: '普通票', sellActionTag: '竞价卖' }
+            ]
+        }];
+        const stat = attachSellBollTier(groups, {
+            r10RankMap: new Map([['佳美包装', { rank: 11 }], ['强势票', { rank: 1 }], ['普通票', { rank: 5 }]]),
+            r20RankMap: new Map([['强势票', { rank: 1 }]]),
+            r30RankList: [{ stock: '强势票' }]
+        });
+        expect(stat).toEqual({ total: 3, weak: 1, normal: 1, strong: 1 });
+        expect(groups[0].items[0].bollTier).toBe('weak');
+        expect(groups[0].items[0].bollRank10).toBe(11);
+        expect(groups[0].items[0].sellActionTag).toBe('尾盘卖');
+        expect(groups[0].items[1].bollTier).toBe('strong');
+        expect(groups[0].items[1].bollRank30).toBe(1);
+        expect(groups[0].items[2].bollTier).toBe('normal');
+        expect(groups[0].items[2].bollRank30).toBeNull();
+    });
+});
+
+describe('B8 弱票早卖（2026-12-28 v2.0 · 仅卖点侧）', () => {
+    it('G11：第 2 根（9:31）起 1 根收盘跌破下轨即卖，不用连续 2 根；不进第二窗口', () => {
+        const prices = flatSteps(0, 10, 10.00).map(function(x, i) {
+            return [x[0], i === 1 ? 9.00 : 10.00];
+        }).concat(flatSteps(11, 20, 10.50)); // 第二窗口故意放 B6 信号，弱票必须无视
+        const rows = buildSyntheticRows(prices);
+        computeBoll(rows);
+        const res = buildBollSignal(rows, {
+            targetDate: '2026-12-28', role: 'sell', tier: 'weak', nowMs: NOW_1228_CLOSE
+        });
+        expect(res.status).toBe(BOLL_STATUS.TRIGGERED);
+        expect(res.signal.ruleNo).toBe('B8');
+        expect(res.signal.time).toBe('0931');
+        expect(res.signal.price).toBeCloseTo(9.00, 6);
+        expect(res.windowNo).toBe(1);
+        expect(res.tier).toBe('weak');
+        expect(res.tierText).toBe('弱票');
+        expect(res.ruleText).toContain('B8');
+        expect(res.explainRows.some(function(r) { return r.text.includes('1 根跌破确认'); })).toBe(true);
+    });
+
+    it('弱票：B4 让位给 B8（9:32 第 1 根跌破即卖，不等 9:33 第 2 根）', () => {
+        const prices = flatSteps(0, 10, 10.00).map(function(x, i) {
+            return [x[0], (i === 2 || i === 3) ? 9.00 : 10.00];
+        });
+        const rows = buildSyntheticRows(prices);
+        computeBoll(rows);
+        const res = buildBollSignal(rows, {
+            targetDate: '2026-12-28', role: 'sell', tier: 'weak', nowMs: NOW_1228_CLOSE
+        });
+        expect(res.signal.ruleNo).toBe('B8');
+        expect(res.signal.time).toBe('0932');
+    });
+
+    it('弱票仍保留 B2：高开高走连续 2 根上穿上轨照旧卖出', () => {
+        const prices = flatSteps(0, 10, 10.00).map(function(x, i) {
+            return [x[0], i === 1 ? 10.50 : (i === 2 ? 10.60 : 10.00)];
+        });
+        const rows = buildSyntheticRows(prices);
+        computeBoll(rows);
+        const res = buildBollSignal(rows, {
+            targetDate: '2026-12-28', role: 'sell', tier: 'weak', nowMs: NOW_1228_CLOSE
+        });
+        expect(res.signal.ruleNo).toBe('B2');
+        expect(res.signal.time).toBe('0932');
+    });
+
+    it('弱票第一窗口既无 B2 也无 B8 → 9:40 最后一根兜底卖出，绝不进入第二窗口', () => {
+        const rows = buildSyntheticRows(flatSteps(0, 30, 10.00));
+        computeBoll(rows);
+        const res = buildBollSignal(rows, {
+            targetDate: '2026-12-28', role: 'sell', tier: 'weak', nowMs: NOW_1228_CLOSE
+        });
+        expect(res.status).toBe(BOLL_STATUS.TRIGGERED);
+        expect(res.signal.ruleNo).toBe('B8');
+        expect(res.signal.time).toBe('0940');
+        expect(res.signal.forced).toBe(true);
+        expect(res.signal.weakForced).toBe(true);
+        expect(res.windowNo).toBe(1);
+        expect(res.bars.length).toBe(11);
+        expect(res.ruleText).toContain('9:40');
+    });
+});
+
+describe('B9 强势股延长监控（2026-12-28 v2.0 · 仅卖点侧）', () => {
+    it('G12-a：第一窗口无信号，9:51 起连续 2 根上穿上轨 → 9:52 B9 卖出，显示 9:41~10:00 共 20 根', () => {
+        const prices = flatSteps(0, 20, 10.00).concat([
+            [hmOf(21), 10.50], [hmOf(22), 10.60]
+        ]).concat(flatSteps(23, 30, 10.10));
+        const rows = buildSyntheticRows(prices);
+        computeBoll(rows);
+        const res = buildBollSignal(rows, {
+            targetDate: '2026-12-28', role: 'sell', tier: 'strong', nowMs: NOW_1228_CLOSE
+        });
+        expect(res.status).toBe(BOLL_STATUS.TRIGGERED);
+        expect(res.signal.ruleNo).toBe('B9');
+        expect(res.signal.time).toBe('0952');
+        expect(res.signal.basis).toBe('above');
+        expect(res.windowNo).toBe(3);
+        expect(res.bars.length).toBe(20);
+        expect(res.tier).toBe('strong');
+        expect(res.tierText).toBe('强势股');
+        expect(res.windowText).toContain('9:41-10:00');
+        expect(res.ruleText).toContain('B9');
+    });
+
+    it('G12-b：9:51 第 1 根起连续 2 根跌破下轨也生效（常规卖点，不只认上穿）', () => {
+        const prices = flatSteps(0, 20, 10.00).concat([
+            [hmOf(21), 9.00], [hmOf(22), 8.90]
+        ]).concat(flatSteps(23, 30, 9.00));
+        const rows = buildSyntheticRows(prices);
+        computeBoll(rows);
+        const res = buildBollSignal(rows, {
+            targetDate: '2026-12-28', role: 'sell', tier: 'strong', nowMs: NOW_1228_CLOSE
+        });
+        expect(res.status).toBe(BOLL_STATUS.TRIGGERED);
+        expect(res.signal.ruleNo).toBe('B9');
+        expect(res.signal.time).toBe('0952');
+        expect(res.signal.basis).toBe('below');
+        expect(res.bars.length).toBe(20);
+    });
+
+    it('强势股 10:00 后仍继续监控，未到收盘不兜底卖出', () => {
+        const rows = buildSyntheticRows(flatSteps(0, 30, 10.00));
+        computeBoll(rows);
+        const res = buildBollSignal(rows, {
+            targetDate: '2026-12-28', role: 'sell', tier: 'strong',
+            nowMs: Date.parse('2026-12-28T10:30:00+08:00')
+        });
+        expect(res.status).toBe(BOLL_STATUS.MONITORING);
+        expect(res.windowNo).toBe(3);
+        expect(res.bars.length).toBe(20);
+        expect(res.progressText).toContain('强势股延长监控');
+    });
+
+    it('强势股全天无信号 → 尾盘最后一根（15:00）兜底卖出', () => {
+        const prices = flatSteps(0, 30, 10.00).concat([[hmOf(329), 10.00], [hmOf(330), 10.00]]);
+        const rows = buildSyntheticRows(prices);
+        computeBoll(rows);
+        const res = buildBollSignal(rows, {
+            targetDate: '2026-12-28', role: 'sell', tier: 'strong', nowMs: NOW_1228_CLOSE
+        });
+        expect(res.status).toBe(BOLL_STATUS.TRIGGERED);
+        expect(res.signal.ruleNo).toBe('B9');
+        expect(res.signal.time).toBe('1500');
+        expect(res.signal.forced).toBe(true);
+        expect(res.signal.closeForced).toBe(true);
+        expect(res.windowNo).toBe(3);
+        expect(res.ruleText).toContain('尾盘最后一根');
+    });
+});
+
+describe('买点侧完全不受档位影响（2026-12-28 铁律）', () => {
+    it('同一份 002005 数据无论 tier 传什么，买点信号逐项一致', () => {
+        const rows = build002005Rows();
+        computeBoll(rows);
+        const base = buildBollSignal(rows, {
+            targetDate: '2026-12-25', role: 'buy', nowMs: NOW_AFTER_CLOSE
+        });
+        ['weak', 'normal', 'strong'].forEach(function(tier) {
+            const got = buildBollSignal(rows, {
+                targetDate: '2026-12-25', role: 'buy', tier: tier, nowMs: NOW_AFTER_CLOSE
+            });
+            expect(got.tier).toBe('normal');
+            expect(got.tierText).toBe('');
+            expect(got.signal).toEqual(base.signal);
+            expect(got.ruleText).toEqual(base.ruleText);
+        });
     });
 });
