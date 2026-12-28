@@ -3198,6 +3198,14 @@ export function useTopicVolRatioBoard() {
         range20Auc: _aucReady
           ? _aucBoard.rankMap
           : ((r20AucDate.value === d) ? r20AucMap.value : null),
+        // ★★ [BOLL-SELL-TIER-WIRING 2026-12-29 修复] BOLL 卖点档位的第 3 份名次 = 30 日涨幅榜
+        //   （9:26 竞价口径 · 只主板；降序数组，下标 +1 = 名次 —— 与 `_r30Top` 同一个值）。
+        //   🔴 2026-12-28 v2.0 上线时只把 `range20Auc` 传进计划层，漏了本键 ⇒ 规则层
+        //      `o.range30Top` 恒为 undefined ⇒ `bollTier` 永远判「普通票」⇒ B9（强势股延长监控）
+        //      在线上【一次都没生效过】（12-28 粤宏远Ａ十日第 1 / 二十日第 7 / 三十日第 6，
+        //      本应 B9 10:10 卖，实际被按普通票 B7 9:50 卖出，用户报「新规则还没生效」）。
+        //   ⚠️ 判不出（30 日榜未就绪 / 当天算不出）⇒ null ⇒ 该票按普通票保守处理（§10，不猜）。
+        range30Top: _r30Top,
         // ★★ [ABNORMAL-10D 2026-11-13 用户口径] 第三十四条【监管异动】的两个「昨日」输入：
         //   prevAuctionLeg10 = 上一交易日【9:26 竞价口径】的十日涨幅（用户点名「昨天竞价口径」）；
         //   prevRange10      = 上一交易日【收盘口径】的十日涨幅（竞价那份读不到时的退路）。

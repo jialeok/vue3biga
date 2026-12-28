@@ -221,6 +221,25 @@ say(/!p\.holdOnly/.test(buyBlock) && /!p\.auctionYiziTag/.test(buyBlock),
 say(/holdOnly/.test(rules) && /auctionYiziTag/.test(rules),
     'BOLL_RULES.md 登记了 holdOnly / auctionYiziTag 排除项（§4.2）');
 
+// ── 10. 卖点档位接线（三份名次入参 + UI 透传） ─────────────────────
+// 2026-12-29 用户报障「不是缓存问题，是根本没生效」：
+//   v2.0 上线时看板计划入参漏传 `range30Top` ⇒ 30 日名次恒判不出 ⇒ 永远普通票 ⇒ B9 从未生效。
+console.log('\n=== 10. 卖点档位接线（三份名次入参） ===');
+let boardSrc = '';
+try {
+    boardSrc = fs.readFileSync(
+        path.join(ROOT, 'src', 'composables', 'useTopicVolRatioBoard.js'), 'utf8');
+} catch { boardSrc = ''; }
+say(boardSrc !== '', '读到 useTopicVolRatioBoard.js（看板组合式）');
+const planCallI = boardSrc.indexOf('buildTopicVolRatioPlan(rec.topics, rec.dragonMap, {');
+const planCallJ = planCallI >= 0 ? boardSrc.indexOf('\n      });', planCallI) : -1;
+const planCall = (planCallI >= 0 && planCallJ > planCallI) ? boardSrc.slice(planCallI, planCallJ) : '';
+say(planCall.includes('range10Rows: rec.range10Rows || null'), '计划入参传 range10Rows（10 日名次数据源）');
+say(planCall.includes('range20Auc:'), '计划入参传 range20Auc（20 日名次数据源）');
+say(planCall.includes('range30Top: _r30Top,'), '计划入参传 range30Top（30 日名次数据源 — 2026-12-29 修复项）');
+say(/TvrbSellBlock[\s\S]*it\.bollTier/.test(rules) || rules.includes('it.bollTier'),
+    'BOLL_RULES.md 登记了卖点档位写入 it.bollTier');
+
 console.log('\n' + (bad === 0
     ? '✅ 全部通过（0 FAIL）'
     : '❌ 有 ' + bad + ' 项 FAIL，请先修复再改规则'));
