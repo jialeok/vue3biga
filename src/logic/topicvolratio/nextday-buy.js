@@ -164,6 +164,65 @@ export function finalizeNextDayBuy(out, date) {
 }
 
 /**
+ * ★★ [NEXT-DAY-BUY-OFFBOARD 2026-12-29 用户口径] 把 `newDragon.nextDayBuy` 收敛到【最终买点名单】上。
+ *
+ * 事故（12-29 买点侧凭空出现【次日承接 · 继承买】华翔股份）：
+ *   12-28 收口时 `finalizeNextDayBuy` 先把 `华翔股份` 写进 `nextDayBuy.names`；随后
+ *   `_applyOffBoardPickFilter` 把它从 `newDragon.picks` 里整只剔出（当天不在早盘竞价看板行内）。
+ *   结果存档里 `newDragon.picks` 只有被灰的新疆火炬，`nextDayBuy.names` 却还挂着华翔股份
+ *   ⇒ 12-29 展示层 `collectNextDayBuy` 照单继承 ⇒ 用户看到「昨天没提示、今天却出现次日承接」。
+ *   ⇒ 不变量：`nextDayBuy.names ⊆ 最终 newDragon.picks 里【今天真能下单】的票`（灰行 / 被剔出的不算）。
+ *
+ * ⚠️ 换新对象赋给 `nd.nextDayBuy`（⛔ 不原地改旧对象的 names）：
+ *   `tvrb-buy-view.js#clonePlanShallow` 只浅拷贝槽位，`nextDayBuy` 仍是共享引用 ——
+ *   原地改会把展示层的临时过滤写回冻结存档（§11）。
+ *
+ * §10：`nd.picks` 不是数组（旧快照 / 结构不全）⇒ 没有判据 ⇒ 原样不动（⛔ 不因「判不出」清名单）。
+ *
+ * @param {object|null} nd `plan.newDragon`（原地改它的 `nextDayBuy` 引用）
+ * @returns {object|null} 收敛后的 nextDayBuy（没有 ⇒ null）
+ */
+export function pruneNextDayBuyToPicks(nd) {
+  const nb = nd && nd.nextDayBuy;
+  if (!nb || !Array.isArray(nb.names) || nb.names.length === 0) return nb || null;
+  if (!Array.isArray(nd.picks)) return nb;   // 判不出 ⇒ 不动
+  const buyable = new Set();
+  nd.picks.forEach(function(p) {
+    if (!p || !String(p.name || '').trim()) return;
+    // ★ 硬约束②：灰行 / 今天不给买点的标签，一只都不留（与 finalizeNextDayBuy 同一把尺子）
+    if (p.noBuyRowGray === true || !_isBuyablePick(p)) return;
+    buyable.add(String(p.name).trim());
+  });
+  const names = [];
+  let removed = false;
+  nb.names.forEach(function(x) {
+    const nm = String(x || '').trim();
+    if (!nm) { removed = true; return; }
+    if (!buyable.has(nm)) { removed = true; return; }
+    if (names.indexOf(nm) < 0) names.push(nm);
+  });
+  if (!removed) return nb;                   // 一只没少 ⇒ 原样（零改动）
+  if (names.length === 0) {
+    nd.nextDayBuy = null;
+    return null;
+  }
+  const codeMap = new Map();
+  (Array.isArray(nb.picks) ? nb.picks : []).forEach(function(p) {
+    const nm = String((p && p.name) || '').trim();
+    if (nm) codeMap.set(nm, String(p.code || '').trim());
+  });
+  nd.picks.forEach(function(p) {
+    const nm = String((p && p.name) || '').trim();
+    if (nm && !codeMap.get(nm)) codeMap.set(nm, String(p.code || '').trim());
+  });
+  nd.nextDayBuy = Object.assign({}, nb, {
+    names: names,
+    picks: names.map(function(nm) { return { name: nm, code: codeMap.get(nm) || '' }; })
+  });
+  return nd.nextDayBuy;
+}
+
+/**
  * 【次日承接 · 新龙】买点块 —— 昨天（切换日）选出的新龙，今天到了真正该买的那一天。
  *
  * ⛔ 与 `_buildXxxBlock` 那一批的本质差别：那些是「今天现选」，本块是「昨天已选、今天兑现」，
@@ -258,7 +317,22 @@ export function collectNextDayBuy(plan, opts) {
   const nd = plan && plan.newDragon;
   const nb = nd && nd.nextDayBuy;
   if (!nb || !Array.isArray(nb.names) || nb.names.length === 0) return null;
-  const names = nb.names.map(function (x) { return String(x || '').trim(); }).filter(function (x) { return !!x; });
+  let names = nb.names.map(function (x) { return String(x || '').trim(); }).filter(function (x) { return !!x; });
+  // ★★ [NEXT-DAY-BUY-OFFBOARD 2026-12-29 用户口径] 读侧兜底（防旧快照 / 任何来源的残留）：
+  //   `nextDayBuy.names` 必须仍在【最终 `newDragon.picks`】里且今天真能下单（非灰行）。
+  //   v102 及以前的冻结快照（如 12-28）里，`nextDayBuy` 是看板外剔除【之前】算的 ⇒ 会残留一只
+  //   已被剔出买点侧的票（12-28 华翔股份 ⇒ 12-29 误出现【继承买】）。`nd.picks` 是数组才校验；
+  //   不是数组（判不出）⇒ 原样（§10 ⛔ 不因「判不出」清名单）。
+  if (Array.isArray(nd.picks)) {
+    const buyable = new Set();
+    nd.picks.forEach(function (p) {
+      if (!p || !String(p.name || '').trim()) return;
+      if (p.noBuyRowGray === true || !_isBuyablePick(p)) return;
+      buyable.add(String(p.name).trim());
+    });
+    names = names.filter(function (nm) { return buyable.has(nm); });
+    if (names.length === 0) return null;
+  }
   const result = {
     date: String(nb.date || '').trim(),
     names: names,

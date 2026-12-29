@@ -605,7 +605,12 @@
 // ★★ [SUBNEW-BAN 2026-12-24 用户口径] 101 → 102：新增第四十九条【次新股不选】
 //   （展示日 − 上市日 < 365 自然日 ⇒ 灰化 + 标签 + 剔出 buyNames；全局买点侧否决）⇒ 【选股结论会变】
 //   ⇒ 升版本让历史日按新规则重算（含已被定稿的旧结论）+ sw 升级。
-export const TVRB_RULES_VERSION = 102;
+// ★★ [NEXT-DAY-BUY-OFFBOARD 2026-12-29 用户口径] 102 → 103：修复次日承接名单残留被看板外剔除的票
+//   （12-28 华翔股份被 `_applyOffBoardPickFilter` 剔出买点侧后仍留在 `newDragon.nextDayBuy`
+//   ⇒ 12-29 买点侧凭空出现【次日承接 · 继承买】）。`finalizeNextDayBuy` 挪到看板外剔除之后 +
+//   `_applyOffBoardPickFilter` / `collectNextDayBuy` 双保险收敛（`nextDayBuy ⊆ 最终可买 picks`）。
+//   选股结论本身不变，但存档字段 `newDragon.nextDayBuy` 会变 ⇒ 升版本让 12-28 等旧存档重算 + sw 升级。
+export const TVRB_RULES_VERSION = 103;
 
 /**
  * 输入完整性指纹版本。新增 / 删除「完整性判据」时 +1 ⇒ 所有存档按新判据重算一次。

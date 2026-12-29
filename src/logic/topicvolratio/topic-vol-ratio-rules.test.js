@@ -6448,6 +6448,39 @@ describe('tvrb · [OFF-BOARD-PICK 2026-12-13 四修] 买点出口只认当天看
     expect(out.buy.catchUp).toBe(null);
   });
 
+  it('★★ [NEXT-DAY-BUY-OFFBOARD 2026-12-29] 被看板外剔除的票不得留在 newDragon.nextDayBuy 里（12-28 华翔股份）', function() {
+    const out = mkOut([]);
+    const nd = {
+      block: { topic: '新龙' },
+      picks: [
+        { name: '华翔股份', code: '603112', buyActionTag: '次日买', buyNextDay: true },
+        { name: '新疆火炬', code: '603080', buyActionTag: '题材退潮不选', noBuyRowGray: true, buyNextDay: true }
+      ],
+      pickCount: 2,
+      nextDayBuy: {
+        date: '2026-12-28',
+        names: ['华翔股份'],
+        picks: [{ name: '华翔股份', code: '603112' }],
+        note: 'x',
+        ruleNo: '二十八'
+      }
+    };
+    out.newDragon = nd;
+    out.buy.newDragon = nd;
+    // 看板行只有新疆火炬（灰行也算在屏上）；华翔股份不在屏上 ⇒ 整只剔出买点侧
+    _applyOffBoardPickFilter(out, new Set(['新疆火炬']));
+    expect(out.newDragon.picks.map((p) => p.name)).toEqual(['新疆火炬']);
+    // 剔除后 nextDayBuy 必须同步收敛：剩下那只已灰 ⇒ 名单清空（⛔ 次日再凭空出现【继承买】）
+    expect(out.newDragon.nextDayBuy).toBe(null);
+  });
+
+  it('★★ [NEXT-DAY-BUY-OFFBOARD 2026-12-29] 静态锁：次日承接名单收口必须在看板外剔除之后', function() {
+    const plan = readFileSync(new URL('./tvrb-plan.js', import.meta.url), 'utf8');
+    expect(plan.indexOf('_applyOffBoardPickFilter(out, o.boardRowNames);'))
+      .toBeLessThan(plan.indexOf('finalizeNextDayBuy(out, String(o.date'));
+    expect(plan).toContain('pruneNextDayBuyToPicks(out.newDragon');
+  });
+
   it('★ §10：boardRowNames 判不出（null / 不是 Set）⇒ 一只都不动（⛔ 绝不因「没取到」砍票）', function() {
     const out = mkOut([mkBlock('半导体', ['沃格光电'])]);
     expect(_applyOffBoardPickFilter(out, null)).toEqual([]);

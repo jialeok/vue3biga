@@ -61,7 +61,7 @@ import { getStockCode } from '../../data/stock-code-map.js';
 import { getListingDate } from '../../data/stock-listing-date.js';
 // ★★ [NEXT-DAY-BUY 2026-11-27 用户口径 · 规则手册八修] 第二十八条「次日买」与「次日承接块」
 //    独立成一个模块（⛔ 不并进 tvrb-blocks 的当天买通道）：本文件的职责只是**接线**。
-import { markNextDayBuy, finalizeNextDayBuy } from './nextday-buy.js';
+import { markNextDayBuy, finalizeNextDayBuy, pruneNextDayBuyToPicks } from './nextday-buy.js';
 // ★★ [NEW-DRAGON-LIFE 2026-11-28 用户口径] 第三十七条【新龙续命】：
 //   空仓日里，昨日买点侧真的买了、今日仍是所在题材龙一的票 ⇒ 续命买入。
 //   独立成模块（与 nextday-buy 同一分层：跨日语义不并进当天买通道）。
@@ -3590,8 +3590,11 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
   // ★★ [NEXT-DAY-BUY 2026-11-27 用户口径 · 规则手册八修] 收口：算出【明天该承接哪几只新龙】。
   //   ⛔ 位置不能挪到前面：退潮牵连 / 逼近红线 / 异动同题材 / 数据闸门 都是覆盖式改写，
   //      必须全部跑完才知道哪一行是【灰色行】—— 灰行绝不继承（否则明天会误买）。
+  //   ★★ [NEXT-DAY-BUY-OFFBOARD 2026-12-29 用户口径] 还必须排在【看板外剔除】之后（见下）：
+  //      12-28 事故 —— `finalizeNextDayBuy` 先跑，华翔股份 当时还在 newDragon.picks 里（可买）
+  //      ⇒ 被写进 `nextDayBuy.names`；随后 `_applyOffBoardPickFilter` 把它整只剔出买点侧
+  //      ⇒ 存档里 picks 没有它、nextDayBuy 却有它 ⇒ 12-29 买点侧凭空多出【次日承接 · 继承买】。
   //   ⚠️ 本轮 plan 的日期 `o.date` 是【选票日】，它会写进 `nextDayBuy.date`，供次日组合式核对。
-  finalizeNextDayBuy(out, String(o.date || ''));
 
   // ★★★ [TVRB-POOL-SAME-DAY 2026-12-13 六修 用户口径] 出口按【当天看板行】剔一次。
   //
@@ -3604,11 +3607,16 @@ export function buildTopicVolRatioPlan(topics, dragonMap, opts) {
   //     然后在这里按【当天看板行】做一次交集：屏幕上没有的票，买点侧一只都不留。
   //
   // §10：行集为空/没传 ⇒ 一只都不动（`_applyOffBoardPickFilter` 自带空集合守卫）。
-  // 位置：必须在所有通道算完之后、`_countBuyablePicks` 之前 —— 否则摘掉票后「选股 N 只」不变。
+  // 位置：必须在所有通道算完之后、`finalizeNextDayBuy` / `_countBuyablePicks` 之前 ——
+  //   否则摘掉票后「选股 N 只」不变、且次日承接名单会残留被剔出的票（12-29 华翔股份）。
   if (o.boardRowNames && typeof o.boardRowNames.has === 'function' && o.boardRowNames.size > 0) {
     // 说明区留痕由过滤器自己写（§10 失败/改动必须可见，⛔ 这里不重复写第二条）
     _applyOffBoardPickFilter(out, o.boardRowNames);
   }
+
+  // ★★ [NEXT-DAY-BUY-OFFBOARD 2026-12-29 用户口径] 次日承接名单收口：必须在【看板外剔除】之后，
+  //   只认剔除后仍在 newDragon.picks 且今天真能下单的票（灰行 / 被剔出的都不继承）。
+  finalizeNextDayBuy(out, String(o.date || ''));
 
   // ★★★ [PICK-COUNT-ONE-IMPL 2026-12-13 第三次重做] 计数口径唯一实现是 `_countBuyablePicks`。
   //   顺序要求：必须在上面的「看板外剔除」**之后**算，否则摘掉票后「选股 N 只」对不上屏幕。
@@ -3998,6 +4006,13 @@ export function _applyOffBoardPickFilter(out, boardRowNames) {
   });
   // ④ 重建槽位（⛔ 否则四个装饰器会遍历到幽灵块，与 `_dropSecondBlockSlot` 同一套路）
   _rebuildBlockSlots(out);
+
+  // ★★ [NEXT-DAY-BUY-OFFBOARD 2026-12-29 用户口径] ⑤ 次日承接名单同步收敛：
+  //   看板外剔除 = 「今天不在屏上 ⇒ 今天不能买」⇒ 也不能出现在【明天承接名单】里。
+  //   12-28 华翔股份事故：被剔出 newDragon.picks 后仍留在 nextDayBuy.names ⇒ 12-29 误出现【继承买】。
+  //   ⚠️ 换新对象赋给 nd.nextDayBuy（不原地改 names）—— 展示层 clonePlanShallow 只浅拷贝槽位，
+  //      nextDayBuy 仍是共享引用，原地改会污染冻结存档（§11）。
+  pruneNextDayBuyToPicks(out.newDragon || (out.buy && out.buy.newDragon) || null);
 
   if (dropped.size === 0) return [];
   const names = Array.from(dropped).sort();

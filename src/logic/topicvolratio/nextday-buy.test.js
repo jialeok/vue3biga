@@ -16,6 +16,7 @@ import {
   NEXT_DAY_BUY_NOTE,
   markNextDayBuy,
   finalizeNextDayBuy,
+  pruneNextDayBuyToPicks,
   buildNextDayCarryBlock,
   collectNextDayBuy
 } from './nextday-buy.js';
@@ -124,6 +125,85 @@ describe('第二十八条 · 次日买（nextday-buy）', () => {
     };
     const nb = finalizeNextDayBuy(out, '2026-12-21');
     expect(nb.picks).toEqual([{ name: '新疆火炬', code: '603080' }]);
+  });
+
+  // ── ④ [NEXT-DAY-BUY-OFFBOARD 2026-12-29] 看板外剔除的票不得残留进次日承接名单 ─────────────
+  //   事故：12-28 华翔股份在 finalizeNextDayBuy 时还在 newDragon.picks 里 ⇒ 写进 nextDayBuy；
+  //   随后 _applyOffBoardPickFilter 把它整只剔出买点侧（当天不在看板行内）⇒ 存档 picks 没有它、
+  //   nextDayBuy 却有它 ⇒ 12-29 买点侧凭空出现【次日承接 · 继承买】华翔股份。
+  it('★ 12-28 华翔股份复现：nextDayBuy 残留一只已不在 newDragon.picks 里的票 ⇒ collectNextDayBuy 返回 null', () => {
+    const plan = {
+      newDragon: {
+        // 看板外剔除后的最终 picks：只剩被灰的新疆火炬
+        picks: [{ name: '新疆火炬', code: '603080', buyActionTag: '题材退潮不选', noBuyRowGray: true }],
+        nextDayBuy: {
+          date: '2026-12-28',
+          names: ['华翔股份'],
+          picks: [{ name: '华翔股份', code: '603112' }],
+          note: NEXT_DAY_BUY_NOTE
+        }
+      }
+    };
+    expect(collectNextDayBuy(plan)).toBeNull();
+    expect(collectNextDayBuy(plan, { withPicks: true })).toBeNull();
+  });
+
+  it('★ collectNextDayBuy：混有已剔除 / 已灰的名字 ⇒ 只保留仍在 picks 且今天能买的', () => {
+    const got = collectNextDayBuy({
+      newDragon: {
+        picks: [
+          { name: '新疆火炬', code: '603080', buyActionTag: NEXT_DAY_BUY_TAG, buyNextDay: true },
+          { name: '灰票', code: '000001', noBuyRowGray: true }
+        ],
+        nextDayBuy: {
+          date: '2026-12-28',
+          names: ['华翔股份', '新疆火炬', '灰票'],
+          picks: [
+            { name: '华翔股份', code: '603112' },
+            { name: '新疆火炬', code: '603080' },
+            { name: '灰票', code: '000001' }
+          ],
+          note: 'x'
+        }
+      }
+    }, { withPicks: true });
+    expect(got.names).toEqual(['新疆火炬']);
+    expect(got.picks).toEqual([{ name: '新疆火炬', code: '603080' }]);
+  });
+
+  it('★ pruneNextDayBuyToPicks：剔出 / 灰行从 nextDayBuy 里移除；空了置 null；不原地改旧对象', () => {
+    const old = {
+      date: '2026-12-28',
+      names: ['华翔股份', '新疆火炬'],
+      picks: [{ name: '华翔股份', code: '603112' }, { name: '新疆火炬', code: '603080' }],
+      note: 'x',
+      ruleNo: '二十八'
+    };
+    const nd = {
+      picks: [
+        { name: '新疆火炬', code: '603080', buyActionTag: NEXT_DAY_BUY_TAG, buyNextDay: true },
+        { name: '华翔股份', code: '603112', buyActionTag: NEXT_DAY_BUY_TAG, buyNextDay: true }
+      ],
+      nextDayBuy: old
+    };
+    // 模拟看板外剔除：华翔股份 从 picks 里被拿掉
+    nd.picks = nd.picks.filter((p) => p.name !== '华翔股份');
+    const nb = pruneNextDayBuyToPicks(nd);
+    expect(nb.names).toEqual(['新疆火炬']);
+    expect(nb.picks).toEqual([{ name: '新疆火炬', code: '603080' }]);
+    expect(nb.note).toBe('x');
+    expect(nb.ruleNo).toBe('二十八');
+    // ⛔ 不原地改旧对象（展示层 clonePlanShallow 共享 nextDayBuy 引用）
+    expect(old.names).toEqual(['华翔股份', '新疆火炬']);
+
+    // 全部不可买 ⇒ nextDayBuy = null
+    nd.picks = [{ name: '新疆火炬', noBuyRowGray: true }];
+    expect(pruneNextDayBuyToPicks(nd)).toBeNull();
+    expect(nd.nextDayBuy).toBeNull();
+
+    // §10：picks 不是数组（判不出）⇒ 原样不动
+    const nd2 = { picks: null, nextDayBuy: { date: 'd', names: ['A'], note: 'x' } };
+    expect(pruneNextDayBuyToPicks(nd2)).toBe(nd2.nextDayBuy);
   });
 
   // ── ③ 接线（Logic 旗子 → 视图 → CSS / 组件挂载）────────────────────────────
