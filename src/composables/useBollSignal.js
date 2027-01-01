@@ -102,6 +102,9 @@ async function refreshKey(key) {
             targetDate: targetDate,
             role: t.role,
             tier: t.role === 'sell' ? (t.tier || 'normal') : 'normal',
+            // ★ [BOLL-LIMIT-UP-GATE 2027-01-02] 买点涨停价闸门（B10）需要 code（板块→涨停幅度）与 name（ST）
+            code: t.code,
+            name: t.name,
             nowMs: Date.now()
         });
         if (my !== seqMap.get(key)) return;

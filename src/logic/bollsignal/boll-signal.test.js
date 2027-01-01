@@ -1,10 +1,13 @@
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
 import {
     BOLL_STATUS,
+    LIMIT_UP_PRICE_EPS,
     computeBoll,
     buildBollSignal,
     buildBollPanelView,
     pickSignalWindow,
+    resolveLimitUpPrice,
     toBjDateStr,
     toBjHm,
     toBjTimeText
@@ -738,5 +741,117 @@ describe('买点侧完全不受档位影响（2026-12-28 铁律）', () => {
             expect(got.signal).toEqual(base.signal);
             expect(got.ruleText).toEqual(base.ruleText);
         });
+    });
+});
+// ══ ★★ [BOLL-LIMIT-UP-GATE 2027-01-02 用户口径 · B10] 买点信号落在涨停价 ⇒ 不标买入 ══════════
+// 用户原话：「像12月21日买点侧，国光电器，它标的是第四根买，在涨停板上标是不合理的，
+//   因为根本买不进……像这种类似一字板盘中开板后，如果添加规则……」
+// 拍板：方案 A —— 只修错标（信号落在涨停价不标买入）；⛔ 不做「开板回踩中轨买」（方案 B 未采纳）。
+describe('B10 买点·涨停价闸门（2027-01-02 用户口径：信号落在涨停价不标买入）', () => {
+    /** 国光电器 002045 2026-12-21 真实早盘：前收 13.46 → 涨停价 14.81 */
+    function build002045_1221Rows() {
+        const rows = [];
+        for (let i = 0; i < 19; i++) {
+            const hm = i === 18 ? '1500' : '14' + String(42 + i).padStart(2, '0');
+            rows.push(bar('20261218' + hm, 13.46));
+        }
+        // 真实 1 分钟收盘价（12-21 09:30~09:40）：9:31 封板 14.81，9:37 开板
+        const prices = [14.40, 14.81, 14.81, 14.81, 14.81, 14.81, 14.81, 14.40, 14.15, 14.11, 14.40];
+        prices.forEach(function(c, i) {
+            const hm = i === 0 ? '0930' : '09' + String(30 + i).padStart(2, '0');
+            rows.push(bar('20261221' + hm, c));
+        });
+        return rows;
+    }
+
+    it('G13：国光电器 002045 2026-12-21 买点侧 9:33 B5 正好打在涨停价 14.81 ⇒ 不标买入（status=limit-up, signal=null）', () => {
+        const rows = build002045_1221Rows();
+        computeBoll(rows);
+        const res = buildBollSignal(rows, {
+            targetDate: '2026-12-21', role: 'buy', code: '002045', name: '国光电器',
+            nowMs: Date.parse('2026-12-21T10:00:00+08:00')
+        });
+        expect(res.status).toBe(BOLL_STATUS.LIMIT_UP);
+        expect(res.signal).toBeNull();                       // ⛔ 不画「买」标记
+        expect(res.limitUpBlocked.ruleNo).toBe('B5');
+        expect(res.limitUpBlocked.timeText).toBe('9:33');
+        expect(res.limitUpBlocked.price).toBeCloseTo(14.81, 6);
+        expect(res.limitUpBlocked.limitUp).toBeCloseTo(14.81, 6);
+        expect(res.progressText).toContain('涨停价');
+        expect(res.progressText).toContain('买不进');
+        expect(res.progressText).toContain('不标买入');
+        expect(res.explainRows.some(function(r) { return r.label === '逻辑' && r.text.includes('涨停价'); })).toBe(true);
+        expect(res.explainRows.some(function(r) { return r.text.includes('B10'); })).toBe(true);
+        // 图不变、只是不标「买」：美国线 / 三线 / 成交量照旧，signalMarker 必须为空
+        const view = buildBollPanelView(res.bars, res.signal);
+        expect(view).toBeTruthy();
+        expect(view.signalMarker).toBeNull();
+        expect(view.candles.length).toBe(res.bars.length);
+        // ruleText 里有 B10 闸门说明
+        expect(res.ruleText).toContain('B10');
+    });
+
+    it('对照（不命中）：同一份数据若按 20% 板块（300 开头）算涨停价 16.15 ⇒ 14.81 不是涨停价 ⇒ B5 照常成立', () => {
+        const rows = build002045_1221Rows();
+        computeBoll(rows);
+        const res = buildBollSignal(rows, {
+            targetDate: '2026-12-21', role: 'buy', code: '300045', name: '国光电器',
+            nowMs: Date.parse('2026-12-21T10:00:00+08:00')
+        });
+        expect(res.status).toBe(BOLL_STATUS.TRIGGERED);
+        expect(res.signal).toBeTruthy();
+        expect(res.signal.ruleNo).toBe('B5');
+        expect(res.signal.price).toBeCloseTo(14.81, 6);
+        expect(res.limitUpBlocked).toBeNull();
+    });
+
+    it('卖点侧不受闸门影响：同一份数据 9:31 卖点 B2 落在涨停价 14.81 照常卖（涨停价卖出是最优价）', () => {
+        const rows = build002045_1221Rows();
+        computeBoll(rows);
+        const res = buildBollSignal(rows, {
+            targetDate: '2026-12-21', role: 'sell', tier: 'normal', code: '002045', name: '国光电器',
+            nowMs: Date.parse('2026-12-21T10:00:00+08:00')
+        });
+        expect(res.status).toBe(BOLL_STATUS.TRIGGERED);
+        expect(res.signal).toBeTruthy();
+        expect(res.signal.price).toBeCloseTo(14.81, 6);
+    });
+
+    it('resolveLimitUpPrice：主板 10% / 主板ST 5% / 创业板·科创板 20% / 北交所 30%（复用 getLimitUpPct）', () => {
+        const rows = build002045_1221Rows();
+        expect(resolveLimitUpPrice(rows, '2026-12-21', '002045', '国光电器')).toBeCloseTo(14.81, 6);
+        expect(resolveLimitUpPrice(rows, '2026-12-21', '002045', 'ST国光')).toBeCloseTo(14.13, 6);
+        expect(resolveLimitUpPrice(rows, '2026-12-21', '300045', '国光电器')).toBeCloseTo(16.15, 6);
+        expect(resolveLimitUpPrice(rows, '2026-12-21', '688045', '国光电器')).toBeCloseTo(16.15, 6);
+        expect(resolveLimitUpPrice(rows, '2026-12-21', '830045', '国光电器')).toBeCloseTo(17.50, 6);
+        expect(LIMIT_UP_PRICE_EPS).toBe(0.005);
+    });
+
+    it('§10：没有目标日之前的 bar（前收判不出）⇒ 涨停价 null ⇒ 闸门不生效（⛔ 不因判不出清掉信号）', () => {
+        // rows 里只有目标日 2026-12-21 自己的 bar（历史最早一天，没有前一日前收）
+        const rows = [];
+        for (let i = 0; i < 11; i++) {
+            const hm = i === 0 ? '0930' : '09' + String(30 + i).padStart(2, '0');
+            rows.push(bar('20261221' + hm, 14.81));
+        }
+        expect(resolveLimitUpPrice(rows, '2026-12-21', '002045', '国光电器')).toBeNull();
+        computeBoll(rows);
+        const res = buildBollSignal(rows, {
+            targetDate: '2026-12-21', role: 'buy', code: '002045', name: '国光电器',
+            nowMs: Date.parse('2026-12-21T10:00:00+08:00')
+        });
+        // 闸门判不出 ⇒ 不拦（结果保持原状态，不是 limit-up）
+        expect(res.status).not.toBe(BOLL_STATUS.LIMIT_UP);
+        expect(res.limitUpBlocked).toBeNull();
+    });
+
+    it('静态契约：useBollSignal 传 code/name（★漏传会静默退化成 10% 兜底）；badge 有涨停价文案', () => {
+        const comp = readFileSync(new URL('../../composables/useBollSignal.js', import.meta.url), 'utf8');
+        expect(comp).toContain('code: t.code,');
+        expect(comp).toContain('name: t.name,');
+        const badge = readFileSync(new URL('../../components/bollsignal/BollSignalBadge.vue', import.meta.url), 'utf8');
+        expect(badge).toContain("s.status === 'limit-up'");
+        expect(badge).toContain('涨停价·买不进');
+        expect(badge).toContain('.boll-badge-status-limit-up');
     });
 });

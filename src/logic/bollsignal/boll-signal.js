@@ -25,6 +25,14 @@
 // §10：数据不足 / 目标日无数据都返回显式状态，绝不用 0 或空字符串伪装成「未触发」。
 // ===========================================================================
 
+// ★★ [BOLL-LIMIT-UP-GATE 2027-01-02 用户口径 · B10] 买点信号落在【涨停价】上 ⇒ 封板买不进 ⇒ 不标买入。
+//   涨停幅度唯一实现复用 `auction/limit-up.js#getLimitUpPct`（§6：主板 10% / 主板ST 5% / 20% / 30%），
+//   ⛔ 不在这里另抄一份前缀表。
+import { getLimitUpPct } from '../auction/limit-up.js';
+
+/** B10 买点·涨停价闸门：信号根收盘价与涨停价的比较容差（元；价差最小变动 0.01） */
+export const LIMIT_UP_PRICE_EPS = 0.005;
+
 export const BOLL_PERIOD = 20;
 export const BOLL_MULTIPLIER = 2;
 
@@ -51,6 +59,8 @@ export const BOLL_STATUS = {
     WAITING: 'waiting',
     MONITORING: 'monitoring',
     TRIGGERED: 'triggered',
+    /** ★ [B10 涨停价闸门 2027-01-02] 买点信号落在涨停价（买不进）⇒ 不标买入（仅买点侧） */
+    LIMIT_UP: 'limit-up',
     NO_SIGNAL: 'no-signal',
     MANUAL: 'manual'
 };
@@ -127,6 +137,43 @@ export function pickSignalWindow(rows, targetDate, start, end) {
         const hm = t.slice(8, 12);
         return hm >= s && hm <= e;
     });
+}
+
+/** 目标日【前收】：targetDate 之前最近一个有 bar 的交易日最后一根收盘价；判不出 ⇒ null（§10） */
+function _prevCloseOf(rows, targetDate) {
+    const key = String(targetDate || '').replace(/-/g, '');
+    if (!key) return null;
+    let last = null;
+    (Array.isArray(rows) ? rows : []).forEach(function(r) {
+        const t = String((r && r.t) || '');
+        if (t.length < 8) return;
+        if (t.slice(0, 8) >= key) return;
+        if (!last || t > String(last.t)) last = r;
+    });
+    const c = last ? Number(last.c) : NaN;
+    return Number.isFinite(c) && c > 0 ? c : null;
+}
+
+/**
+ * 【纯函数】目标日【涨停价】= round(前收 × (1 + 涨停幅度%), 2)。
+ *
+ * ★★ [BOLL-LIMIT-UP-GATE 2027-01-02 用户口径 · B10] 买点信号落在涨停价（封板买不进）⇒ 不标买入。
+ *   · 前收取 rows 里目标日之前最后一根 bar 的收盘价（分钟线跨日连续，含上一交易日 15:00）；
+ *   · 涨停幅度复用唯一实现 `auction/limit-up.js#getLimitUpPct(code, name)`（§6：主板 10% /
+ *     主板 ST 5% / 创业板·科创板 20% / 北交所 30%）；
+ *   · §10：前收判不出（rows 里没有目标日之前的 bar，如历史最早一天）⇒ null（⛔ 不拿 0 / 现价冒充）。
+ *
+ * @param {Array<object>} rows 含目标日与前一交易日分钟线的全量序列
+ * @param {string} targetDate 信号观察日 YYYY-MM-DD
+ * @param {string} [code] 6 位股票代码（板块 → 涨停幅度）
+ * @param {string} [name] 股票名（ST 判定）
+ * @returns {number|null} 涨停价（元，两位小数）；判不出 ⇒ null
+ */
+export function resolveLimitUpPrice(rows, targetDate, code, name) {
+    const pc = _prevCloseOf(rows, targetDate);
+    if (pc === null) return null;
+    const pct = getLimitUpPct(code, name);
+    return Math.round(pc * (1 + pct / 100) * 100) / 100;
 }
 
 /** 买点侧窗口检测：B1（1 根下破下轨）/ B3（前 5 根后首次跌破中轨）/ B5（从第 3 根起连续 2 根上穿上轨） */
@@ -282,8 +329,8 @@ export function buildBollSignal(rows, opts) {
     const nowMs = Number.isFinite(Number(o.nowMs)) ? Number(o.nowMs) : Date.now();
     const nowHm = toBjHm(nowMs);
     const today = toBjDateStr(nowMs);
-    const emit = function(status, signal, bars, progressText, rtext, windowNo) {
-        return _result(status, role, targetDate, signal, bars, progressText, rtext, nowMs, windowNo, tier, tierText);
+    const emit = function(status, signal, bars, progressText, rtext, windowNo, blocked) {
+        return _result(status, role, targetDate, signal, bars, progressText, rtext, nowMs, windowNo, tier, tierText, blocked || null);
     };
     const ruleText = role === 'sell'
         ? 'B2 卖点：BOLL(20,2) 样本标准差｜只看 9:30-9:40｜第一次连续 2 分钟收盘价上穿上轨 → 卖出信号；' +
@@ -293,7 +340,8 @@ export function buildBollSignal(rows, opts) {
           'B9 卖点：强势股（30/20/10 日涨幅均前 10）9:41 起延长监控到收盘（连续 2 根上穿上轨 或 连续 2 根跌破下轨），全天无信号尾盘卖'
         : 'B1 买点：BOLL(20,2) 样本标准差｜只看 9:30-9:40｜第一次 1 根收盘价下破下轨 → 买入信号；' +
           'B3 买点：前 5 根未跌破下轨，首次跌破中轨 → 强势回调买点；' +
-          'B5 买点：从第 3 根起，第一次连续 2 根收盘价上穿上轨 → 强势突破买点';
+          'B5 买点：从第 3 根起，第一次连续 2 根收盘价上穿上轨 → 强势突破买点；' +
+          'B10 买点闸门：买点信号那根收盘价 = 涨停价（封板买不进）→ 不标买入信号';
 
     if (!targetDate) {
         return emit(BOLL_STATUS.NO_DATA, null, [], '没有可用的目标日期', ruleText, 1);
@@ -322,6 +370,30 @@ export function buildBollSignal(rows, opts) {
             '目标日无分钟数据（免费源仅保留最近约 2.6 个交易日）', ruleText, 1);
     }
 
+    // ★★ [BOLL-LIMIT-UP-GATE 2027-01-02 用户口径 · B10] 买点信号落在涨停价 ⇒ 封板买不进 ⇒ 不标买入。
+    //   仅买点侧（卖点侧在涨停价卖出是最优价，不受闸门影响）；信号仍按原规则「只算第一次」检测，
+    //   命中后发现触发根收盘价 = 涨停价 ⇒ 状态改「limit-up」且 signal=null（不画「买」标记、
+    //   标签不显示买点），⛔ 不再往后找第二根买点（那是另一条规则，未采纳）。
+    //   §10：前收 / 涨停幅度判不出（limitUpPrice=null）⇒ 闸门不生效，保持原结论。
+    const limitUpPrice = role === 'buy' ? resolveLimitUpPrice(all, targetDate, o.code, o.name) : null;
+    const blockedOf = function(sig) {
+        if (role !== 'buy' || !sig || limitUpPrice === null) return null;
+        if (Math.abs(Number(sig.price) - limitUpPrice) > LIMIT_UP_PRICE_EPS) return null;
+        return {
+            ruleNo: sig.ruleNo,
+            timeText: sig.timeText,
+            price: Number(sig.price),
+            limitUp: limitUpPrice,
+            index: sig.index
+        };
+    };
+    const limitUpText = function(sig, blk) {
+        return '买点信号 ' + sig.timeText + ' 落在涨停价 ' + _fmt(blk.limitUp) + '（买不进）⇒ 不标买入';
+    };
+    const limitUpRuleText = function(sig) {
+        return _ruleTextOf(role, sig.ruleNo) + '；B10 涨停价闸门：信号那根收盘价 = 涨停价 ⇒ 买不进，不标买入信号';
+    };
+
     // 第一窗口：9:30~9:40（弱票走 B2/B8 专用检测；其余走 B2/B4）
     const firstBars = pickSignalWindow(all, targetDate, SIGNAL_WINDOW_START, SIGNAL_WINDOW_END);
     const firstSignal = role === 'sell'
@@ -329,6 +401,11 @@ export function buildBollSignal(rows, opts) {
         : _detectBuyWindow(firstBars);
 
     if (firstSignal) {
+        const firstBlocked = blockedOf(firstSignal);
+        if (firstBlocked) {
+            return emit(BOLL_STATUS.LIMIT_UP, null, firstBars, limitUpText(firstSignal, firstBlocked),
+                limitUpRuleText(firstSignal), 1, firstBlocked);
+        }
         return emit(
             BOLL_STATUS.TRIGGERED,
             firstSignal,
@@ -432,6 +509,12 @@ export function buildBollSignal(rows, opts) {
         : _detectBuyWindow(secondBars);
 
     if (secondSignal) {
+        // ★★ [BOLL-LIMIT-UP-GATE 2027-01-02] 第二窗口（9:41~9:50）买点同样受涨停价闸门约束
+        const secondBlocked = blockedOf(secondSignal);
+        if (secondBlocked) {
+            return emit(BOLL_STATUS.LIMIT_UP, null, secondBars, limitUpText(secondSignal, secondBlocked),
+                limitUpRuleText(secondSignal), 2, secondBlocked);
+        }
         const effectiveRuleText = role === 'buy'
             ? '后10分钟·' + _ruleTextOf(role, secondSignal.ruleNo)
             : _ruleTextOf(role, secondSignal.ruleNo);
@@ -482,7 +565,7 @@ export function buildBollSignal(rows, opts) {
     return emit(BOLL_STATUS.MANUAL, null, secondBars, manualText, manualText, 2);
 }
 
-function _result(status, role, targetDate, signal, bars, progressText, ruleText, nowMs, windowNo, tier, tierText) {
+function _result(status, role, targetDate, signal, bars, progressText, ruleText, nowMs, windowNo, tier, tierText, blocked) {
     const win = windowNo === 3 ? 3 : (windowNo === 2 ? 2 : 1);
     const t = role === 'sell'
         ? (tier === 'weak' || tier === 'strong' ? tier : 'normal')
@@ -511,7 +594,9 @@ function _result(status, role, targetDate, signal, bars, progressText, ruleText,
         progressText: progressText,
         ruleText: ruleText,
         // ★ [BOLL-RULE-EXPLAIN 2026-12-27] 规则说明的逐条依据（用户点「规则说明」展开看）
-        explainRows: _buildExplainRows(status, role, signal, bars, progressText, t),
+        explainRows: _buildExplainRows(status, role, signal, bars, progressText, t, blocked || null),
+        // ★ [BOLL-LIMIT-UP-GATE 2027-01-02] B10 涨停价闸门命中时记下被拦下的原信号（ruleNo / timeText / price / limitUp）
+        limitUpBlocked: blocked || null,
         latest: _latestBoll(bars),
         updatedText: toBjTimeText(nowMs)
     };
@@ -578,10 +663,12 @@ function _ruleTextOf(role, ruleNo) {
  * 生成「规则说明」展开内容：为什么在哪个时刻买/卖，逐步写清第 1 根、第 2 根和结论。
  * ⛔ 判不出 / 无信号也如实写「没有连续 2 根」，⛔ 不编造命中理由。
  */
-function _buildExplainRows(status, role, signal, bars, progressText, tier) {
+function _buildExplainRows(status, role, signal, bars, progressText, tier, blocked) {
     const tierOfSell = (tier === 'weak' || tier === 'strong') ? tier : 'normal';
     const defaultSellRule = tierOfSell === 'weak' ? 'B8' : (tierOfSell === 'strong' ? 'B9' : 'B2');
-    const ruleNo = signal && signal.ruleNo ? signal.ruleNo : (role === 'sell' ? defaultSellRule : 'B1');
+    const ruleNo = signal && signal.ruleNo
+        ? signal.ruleNo
+        : ((blocked && blocked.ruleNo) ? blocked.ruleNo : (role === 'sell' ? defaultSellRule : 'B1'));
     const isB3 = ruleNo === 'B3';
     const isB4 = ruleNo === 'B4';
     const isB5 = ruleNo === 'B5';
@@ -876,6 +963,21 @@ function _buildExplainRows(status, role, signal, bars, progressText, tier) {
                     _fmt(signal.lb) + '，买入信号成立'
             });
         }
+    } else if (status === BOLL_STATUS.LIMIT_UP && blocked) {
+        // ★★ [BOLL-LIMIT-UP-GATE 2027-01-02 用户口径 · B10] 买点信号落在涨停价（买不进）⇒ 不标买入
+        rows.push({
+            label: '触发根',
+            text: blocked.timeText + ' 收盘 ' + _fmt(blocked.price) +
+                ' = 涨停价 ' + _fmt(blocked.limitUp) + '（' + blocked.ruleNo + ' 买点信号）'
+        });
+        rows.push({
+            label: '逻辑',
+            text: '买点信号那根收盘价正好打在【涨停价】上 ⇒ 封板买不进（挂单也成交不了），不是能买到的买点'
+        });
+        rows.push({
+            label: '结论',
+            text: '按 B10 涨停价闸门：不标买入信号（图上不画「买」标记，标签不显示买点）'
+        });
     } else if (status === BOLL_STATUS.NO_SIGNAL) {
         rows.push({
             label: '结果',

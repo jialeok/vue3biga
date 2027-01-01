@@ -86,7 +86,7 @@ function say(ok, msg) {
 console.log('项目根目录：' + ROOT + '\n');
 
 // ── 1. 规则编号登记 ─────────────────────────────────────────────
-console.log('=== 1. 规则编号登记（B0/B1/B2/B3/B4/B5/B6/B7/B8/B9） ===');
+console.log('=== 1. 规则编号登记（B0/B1/B2/B3/B4/B5/B6/B7/B8/B9/B10） ===');
 say(/B0/.test(rules), 'BOLL_RULES.md 登记了 B0（数据闸门）');
 say(/B1/.test(rules), 'BOLL_RULES.md 登记了 B1（买点·下破下轨）');
 say(/B2/.test(rules), 'BOLL_RULES.md 登记了 B2（卖点·上穿上轨）');
@@ -97,6 +97,7 @@ say(/B6/.test(rules), 'BOLL_RULES.md 登记了 B6（卖点·后10分钟连续 2 
 say(/B7/.test(rules), 'BOLL_RULES.md 登记了 B7（卖点·两窗口无信号→最后一根卖出兜底）');
 say(/B8/.test(rules), 'BOLL_RULES.md 登记了 B8（卖点·弱票第 2 根起 1 根跌破下轨 / 9:40 兜底）');
 say(/B9/.test(rules), 'BOLL_RULES.md 登记了 B9（卖点·强势股 9:41 起延长监控到收盘）');
+say(/B10/.test(rules), 'BOLL_RULES.md 登记了 B10（买点·涨停价闸门：信号落在涨停价不标买入）');
 
 // ── 2. 判定代码的 ruleText 编号与方向不交叉 ─────────────────────
 console.log('\n=== 2. 判定代码 ruleText（B1/B3/B5 买点 / B2/B4/B6/B7/B8/B9 卖点） ===');
@@ -148,6 +149,20 @@ say(b9Line.includes('全天无信号') && b9Line.includes('尾盘'),
 say(/EXT_WINDOW_START = '0941'/.test(code) && /EXT_WINDOW_END = '1000'/.test(code),
     '强势股延长监控常量 9:41 / 10:00 存在');
 say(/CLOSE_HM = '1500'/.test(code), '收盘时刻常量 15:00 存在');
+// ★★ [BOLL-LIMIT-UP-GATE 2027-01-02 用户口径 · B10] 买点信号落在涨停价 ⇒ 不标买入
+const b10Line = (code.match(/'B10 买点闸门：[^']*'/) || [''])[0];
+say(b10Line.length > 0, 'boll-signal.js 有 B10 买点闸门 ruleText');
+say(b10Line.includes('涨停价') && b10Line.includes('不标买入'),
+    'B10 规则文案含「涨停价」/「不标买入」');
+say(/export function resolveLimitUpPrice\(/.test(code), '存在涨停价纯函数 resolveLimitUpPrice（B10）');
+say(/from '\.\.\/auction\/limit-up\.js'/.test(code) && /getLimitUpPct\(code, name\)/.test(code),
+    '涨停幅度复用 auction/limit-up.js#getLimitUpPct（§6 唯一实现，不另抄前缀表）');
+say(/LIMIT_UP: 'limit-up'/.test(code), '买点涨停价闸门状态 LIMIT_UP 存在');
+say(/LIMIT_UP_PRICE_EPS = 0\.005/.test(code), '涨停价比较容差 LIMIT_UP_PRICE_EPS = 0.005');
+say(/const firstBlocked = blockedOf\(firstSignal\)/.test(code) &&
+    /const secondBlocked = blockedOf\(secondSignal\)/.test(code),
+    '第一窗口与第二窗口买点都过涨停价闸门（blockedOf）');
+say(/limitUpBlocked: blocked \|\| null/.test(code), '结果带 limitUpBlocked（被拦下的原信号可追溯）');
 say(/tier === 'weak'/.test(code) && /tier === 'strong'/.test(code),
     'boll-signal.js 按 tier 分流（weak 弱票 / strong 强势股）');
 say(/function _detectSellWeakFirstWindow/.test(code), '存在弱票第一窗口检测（B2/B8）');
@@ -178,7 +193,7 @@ say(panel.includes('规则说明') && panel.includes('boll-explain'), '面板有
 
 // ── 6. 状态与两侧标签 ──────────────────────────────────────────
 console.log('\n=== 6. 状态常量与两侧标签 ===');
-['NO_DATA', 'WAITING', 'MONITORING', 'TRIGGERED', 'NO_SIGNAL', 'MANUAL'].forEach(function(k) {
+['NO_DATA', 'WAITING', 'MONITORING', 'TRIGGERED', 'LIMIT_UP', 'NO_SIGNAL', 'MANUAL'].forEach(function(k) {
     say(new RegExp(k + "\\s*:\\s*'").test(code), '状态常量 ' + k + ' 存在');
 });
 
@@ -203,6 +218,8 @@ say(test.includes('B9') && test.includes("tier: 'strong'"),
     '单测含 B9 / tier strong（G12 强势股延长监控 / 尾盘兜底）');
 say(test.includes('resolveBollSellTier') && test.includes('attachSellBollTier'),
     '单测含档位判定 resolveBollSellTier / attachSellBollTier（弱票→强势股→普通票）');
+say(test.includes('14.81') && test.includes('limit-up') && test.includes('B10'),
+    '单测含国光电器 12-21 9:33 14.81 = 涨停价 ⇒ 不标买入（G13 · B10 涨停价闸门）');
 
 // ── 8. 与选股规则隔离 ─────────────────────────────────────────
 console.log('\n=== 8. 与选股规则隔离 ===');

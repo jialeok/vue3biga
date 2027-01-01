@@ -69,6 +69,8 @@ const badgeText = computed(function() {
   if (s.status === 'waiting') {
     return props.isNextDayBuy ? '等待次日' : '等待开盘';
   }
+  // ★ [BOLL-LIMIT-UP-GATE 2027-01-02 用户口径 · B10] 买点信号落在涨停价（买不进）⇒ 不标买入
+  if (s.status === 'limit-up') return '涨停价·买不进';
   if (s.status === 'manual') return props.role === 'sell' ? '自行卖出' : '自行决定';
   if (s.status === 'no-signal') return '未触发';
   if (s.status === 'no-data') return '无数据';
@@ -90,7 +92,7 @@ const badgeTitle = computed(function() {
   const s = state.value || {};
   const rule = s.ruleText || (props.role === 'sell'
     ? '卖点：普通票 B2/B4 → B6 → B7；弱票 B8（第2根起1根跌破下轨 / 9:40兜底）；强势股 B9（9:41起延长监控到收盘）'
-    : '买点：第一次 1 根收盘价下破下轨（B1）/ 前5根后首次跌破中轨（B3）/ 第3根起连续2根上穿上轨（B5）');
+    : '买点：第一次 1 根收盘价下破下轨（B1）/ 前5根后首次跌破中轨（B3）/ 第3根起连续2根上穿上轨（B5）；涨停价闸门（B10）：信号落在涨停价（买不进）不标买入');
   return (props.name ? props.name + '｜' : '') + rule + '｜' + (s.progressText || '读取中…') + '｜点击查看图表';
 });
 
@@ -156,6 +158,17 @@ function onClick() {
 }
 
 .boll-badge-status-monitoring .boll-badge-dot {
+  background: #f59e0b;
+}
+
+/* 买点信号落在涨停价（封板买不进）⇒ 不标买入：琥珀色提示（⛔ 不用红色，红色只代表可买信号） */
+.boll-badge-buy.boll-badge-status-limit-up {
+  color: #b45309;
+  background: #fffbeb;
+  border-color: #fde68a;
+}
+
+.boll-badge-buy.boll-badge-status-limit-up .boll-badge-dot {
   background: #f59e0b;
 }
 
