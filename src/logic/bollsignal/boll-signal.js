@@ -25,7 +25,8 @@
 // §10：数据不足 / 目标日无数据都返回显式状态，绝不用 0 或空字符串伪装成「未触发」。
 // ===========================================================================
 
-// ★★ [BOLL-LIMIT-UP-GATE 2027-01-02 用户口径 · B10] 买点信号落在【涨停价】上 ⇒ 封板买不进 ⇒ 不标买入。
+// ★★ [BOLL-LIMIT-UP-GATE 2027-01-02 用户口径 · B10] 买点信号落在【涨停价】上 ⇒ 此刻封板买不进
+//   ⇒ 不直接标买入，自行决定：等盘中观察，若开板符合条件可下杀买（不是不买，是看个人判断和反应）。
 //   涨停幅度唯一实现复用 `auction/limit-up.js#getLimitUpPct`（§6：主板 10% / 主板ST 5% / 20% / 30%），
 //   ⛔ 不在这里另抄一份前缀表。
 import { getLimitUpPct } from '../auction/limit-up.js';
@@ -59,7 +60,7 @@ export const BOLL_STATUS = {
     WAITING: 'waiting',
     MONITORING: 'monitoring',
     TRIGGERED: 'triggered',
-    /** ★ [B10 涨停价闸门 2027-01-02] 买点信号落在涨停价（买不进）⇒ 不标买入（仅买点侧） */
+    /** ★ [B10 涨停价闸门 2027-01-02] 买点信号落在涨停价（此刻买不进）⇒ 不直接标买入，自行决定看开板（仅买点侧） */
     LIMIT_UP: 'limit-up',
     NO_SIGNAL: 'no-signal',
     MANUAL: 'manual'
@@ -157,7 +158,8 @@ function _prevCloseOf(rows, targetDate) {
 /**
  * 【纯函数】目标日【涨停价】= round(前收 × (1 + 涨停幅度%), 2)。
  *
- * ★★ [BOLL-LIMIT-UP-GATE 2027-01-02 用户口径 · B10] 买点信号落在涨停价（封板买不进）⇒ 不标买入。
+ * ★★ [BOLL-LIMIT-UP-GATE 2027-01-02 用户口径 · B10] 买点信号落在涨停价（此刻封板买不进）
+ *   ⇒ 不直接标买入，自行决定（等盘中观察，若开板符合条件可下杀买）。
  *   · 前收取 rows 里目标日之前最后一根 bar 的收盘价（分钟线跨日连续，含上一交易日 15:00）；
  *   · 涨停幅度复用唯一实现 `auction/limit-up.js#getLimitUpPct(code, name)`（§6：主板 10% /
  *     主板 ST 5% / 创业板·科创板 20% / 北交所 30%）；
@@ -341,7 +343,7 @@ export function buildBollSignal(rows, opts) {
         : 'B1 买点：BOLL(20,2) 样本标准差｜只看 9:30-9:40｜第一次 1 根收盘价下破下轨 → 买入信号；' +
           'B3 买点：前 5 根未跌破下轨，首次跌破中轨 → 强势回调买点；' +
           'B5 买点：从第 3 根起，第一次连续 2 根收盘价上穿上轨 → 强势突破买点；' +
-          'B10 买点闸门：买点信号那根收盘价 = 涨停价（封板买不进）→ 不标买入信号';
+          'B10 买点闸门：买点信号那根收盘价 = 涨停价（此刻买不进）→ 自行决定：等盘中观察，若开板符合条件可下杀买';
 
     if (!targetDate) {
         return emit(BOLL_STATUS.NO_DATA, null, [], '没有可用的目标日期', ruleText, 1);
@@ -370,10 +372,11 @@ export function buildBollSignal(rows, opts) {
             '目标日无分钟数据（免费源仅保留最近约 2.6 个交易日）', ruleText, 1);
     }
 
-    // ★★ [BOLL-LIMIT-UP-GATE 2027-01-02 用户口径 · B10] 买点信号落在涨停价 ⇒ 封板买不进 ⇒ 不标买入。
+    // ★★ [BOLL-LIMIT-UP-GATE 2027-01-02 用户口径 · B10] 买点信号落在涨停价 ⇒ 此刻买不进 ⇒ 不直接标买入，
+    //   改标「涨停价·看开板」提示自行决定（等盘中观察，若开板符合条件可下杀买；不是不买，是看个人判断和反应）。
     //   仅买点侧（卖点侧在涨停价卖出是最优价，不受闸门影响）；信号仍按原规则「只算第一次」检测，
-    //   命中后发现触发根收盘价 = 涨停价 ⇒ 状态改「limit-up」且 signal=null（不画「买」标记、
-    //   标签不显示买点），⛔ 不再往后找第二根买点（那是另一条规则，未采纳）。
+    //   命中后发现触发根收盘价 = 涨停价 ⇒ 状态改「limit-up」且 signal=null（不画「买」标记），
+    //   ⛔ 不再往后找第二根买点（那是另一条规则，未采纳）。
     //   §10：前收 / 涨停幅度判不出（limitUpPrice=null）⇒ 闸门不生效，保持原结论。
     const limitUpPrice = role === 'buy' ? resolveLimitUpPrice(all, targetDate, o.code, o.name) : null;
     const blockedOf = function(sig) {
@@ -388,10 +391,12 @@ export function buildBollSignal(rows, opts) {
         };
     };
     const limitUpText = function(sig, blk) {
-        return '买点信号 ' + sig.timeText + ' 落在涨停价 ' + _fmt(blk.limitUp) + '（买不进）⇒ 不标买入';
+        return '买点信号 ' + sig.timeText + ' 落在涨停价 ' + _fmt(blk.limitUp) +
+            '（此刻买不进）⇒ 自行决定：等盘中观察，若开板符合条件可下杀买';
     };
     const limitUpRuleText = function(sig) {
-        return _ruleTextOf(role, sig.ruleNo) + '；B10 涨停价闸门：信号那根收盘价 = 涨停价 ⇒ 买不进，不标买入信号';
+        return _ruleTextOf(role, sig.ruleNo) +
+            '；B10 买点闸门：信号那根收盘价 = 涨停价（此刻买不进）→ 自行决定：等盘中观察，若开板符合条件可下杀买';
     };
 
     // 第一窗口：9:30~9:40（弱票走 B2/B8 专用检测；其余走 B2/B4）
@@ -964,7 +969,8 @@ function _buildExplainRows(status, role, signal, bars, progressText, tier, block
             });
         }
     } else if (status === BOLL_STATUS.LIMIT_UP && blocked) {
-        // ★★ [BOLL-LIMIT-UP-GATE 2027-01-02 用户口径 · B10] 买点信号落在涨停价（买不进）⇒ 不标买入
+        // ★★ [BOLL-LIMIT-UP-GATE 2027-01-02 用户口径 · B10] 买点信号落在涨停价（此刻买不进）
+        //   ⇒ 不直接标买入，自行决定：等盘中观察，若开板符合条件可下杀买
         rows.push({
             label: '触发根',
             text: blocked.timeText + ' 收盘 ' + _fmt(blocked.price) +
@@ -972,11 +978,11 @@ function _buildExplainRows(status, role, signal, bars, progressText, tier, block
         });
         rows.push({
             label: '逻辑',
-            text: '买点信号那根收盘价正好打在【涨停价】上 ⇒ 封板买不进（挂单也成交不了），不是能买到的买点'
+            text: '买点信号那根收盘价正好打在【涨停价】上 ⇒ 此刻封板买不进（挂单成交不了），不是能直接买到的买点'
         });
         rows.push({
             label: '结论',
-            text: '按 B10 涨停价闸门：不标买入信号（图上不画「买」标记，标签不显示买点）'
+            text: '按 B10 买点闸门：不直接标买入（图上不画「买」标记）；自行决定——等盘中观察，若开板且符合条件，可下杀买'
         });
     } else if (status === BOLL_STATUS.NO_SIGNAL) {
         rows.push({

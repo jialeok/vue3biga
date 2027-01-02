@@ -743,11 +743,13 @@ describe('买点侧完全不受档位影响（2026-12-28 铁律）', () => {
         });
     });
 });
-// ══ ★★ [BOLL-LIMIT-UP-GATE 2027-01-02 用户口径 · B10] 买点信号落在涨停价 ⇒ 不标买入 ══════════
+// ══ ★★ [BOLL-LIMIT-UP-GATE 2027-01-02 用户口径 · B10] 买点信号落在涨停价 ⇒ 此刻买不进，自行决定看开板 ══
 // 用户原话：「像12月21日买点侧，国光电器，它标的是第四根买，在涨停板上标是不合理的，
 //   因为根本买不进……像这种类似一字板盘中开板后，如果添加规则……」
-// 拍板：方案 A —— 只修错标（信号落在涨停价不标买入）；⛔ 不做「开板回踩中轨买」（方案 B 未采纳）。
-describe('B10 买点·涨停价闸门（2027-01-02 用户口径：信号落在涨停价不标买入）', () => {
+// 拍板：方案 A —— 只修错标（信号落在涨停价不直接标买入）；⛔ 不做「开板回踩中轨买」（方案 B 未采纳）。
+// 2027-01-02 补充口径：「不是不买，是看个人判断和反应：此刻买不进，自行决定，等盘中观察，
+//   如果开板符合条件，下杀买」—— 标签/说明按此改写（逻辑零改动）。
+describe('B10 买点·涨停价闸门（2027-01-02 用户口径：信号落在涨停价 ⇒ 此刻买不进，自行决定看开板）', () => {
     /** 国光电器 002045 2026-12-21 真实早盘：前收 13.46 → 涨停价 14.81 */
     function build002045_1221Rows() {
         const rows = [];
@@ -764,7 +766,7 @@ describe('B10 买点·涨停价闸门（2027-01-02 用户口径：信号落在�
         return rows;
     }
 
-    it('G13：国光电器 002045 2026-12-21 买点侧 9:33 B5 正好打在涨停价 14.81 ⇒ 不标买入（status=limit-up, signal=null）', () => {
+    it('G13：国光电器 002045 2026-12-21 买点侧 9:33 B5 正好打在涨停价 14.81 ⇒ 此刻买不进、自行决定看开板（status=limit-up, signal=null）', () => {
         const rows = build002045_1221Rows();
         computeBoll(rows);
         const res = buildBollSignal(rows, {
@@ -779,9 +781,12 @@ describe('B10 买点·涨停价闸门（2027-01-02 用户口径：信号落在�
         expect(res.limitUpBlocked.limitUp).toBeCloseTo(14.81, 6);
         expect(res.progressText).toContain('涨停价');
         expect(res.progressText).toContain('买不进');
-        expect(res.progressText).toContain('不标买入');
+        expect(res.progressText).toContain('自行决定');
+        expect(res.progressText).toContain('开板');
+        expect(res.progressText).toContain('下杀买');
         expect(res.explainRows.some(function(r) { return r.label === '逻辑' && r.text.includes('涨停价'); })).toBe(true);
         expect(res.explainRows.some(function(r) { return r.text.includes('B10'); })).toBe(true);
+        expect(res.explainRows.some(function(r) { return r.text.includes('开板') && r.text.includes('下杀买'); })).toBe(true);
         // 图不变、只是不标「买」：美国线 / 三线 / 成交量照旧，signalMarker 必须为空
         const view = buildBollPanelView(res.bars, res.signal);
         expect(view).toBeTruthy();
@@ -851,7 +856,7 @@ describe('B10 买点·涨停价闸门（2027-01-02 用户口径：信号落在�
         expect(comp).toContain('name: t.name,');
         const badge = readFileSync(new URL('../../components/bollsignal/BollSignalBadge.vue', import.meta.url), 'utf8');
         expect(badge).toContain("s.status === 'limit-up'");
-        expect(badge).toContain('涨停价·买不进');
+        expect(badge).toContain('涨停价·看开板');
         expect(badge).toContain('.boll-badge-status-limit-up');
     });
 });

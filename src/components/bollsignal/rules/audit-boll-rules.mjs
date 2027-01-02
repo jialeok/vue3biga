@@ -97,7 +97,7 @@ say(/B6/.test(rules), 'BOLL_RULES.md 登记了 B6（卖点·后10分钟连续 2 
 say(/B7/.test(rules), 'BOLL_RULES.md 登记了 B7（卖点·两窗口无信号→最后一根卖出兜底）');
 say(/B8/.test(rules), 'BOLL_RULES.md 登记了 B8（卖点·弱票第 2 根起 1 根跌破下轨 / 9:40 兜底）');
 say(/B9/.test(rules), 'BOLL_RULES.md 登记了 B9（卖点·强势股 9:41 起延长监控到收盘）');
-say(/B10/.test(rules), 'BOLL_RULES.md 登记了 B10（买点·涨停价闸门：信号落在涨停价不标买入）');
+say(/B10/.test(rules), 'BOLL_RULES.md 登记了 B10（买点·涨停价闸门：信号落在涨停价此刻买不进，不直接标买入、自行决定看开板）');
 
 // ── 2. 判定代码的 ruleText 编号与方向不交叉 ─────────────────────
 console.log('\n=== 2. 判定代码 ruleText（B1/B3/B5 买点 / B2/B4/B6/B7/B8/B9 卖点） ===');
@@ -149,11 +149,12 @@ say(b9Line.includes('全天无信号') && b9Line.includes('尾盘'),
 say(/EXT_WINDOW_START = '0941'/.test(code) && /EXT_WINDOW_END = '1000'/.test(code),
     '强势股延长监控常量 9:41 / 10:00 存在');
 say(/CLOSE_HM = '1500'/.test(code), '收盘时刻常量 15:00 存在');
-// ★★ [BOLL-LIMIT-UP-GATE 2027-01-02 用户口径 · B10] 买点信号落在涨停价 ⇒ 不标买入
+// ★★ [BOLL-LIMIT-UP-GATE 2027-01-02 用户口径 · B10] 买点信号落在涨停价 ⇒ 此刻买不进，自行决定看开板
 const b10Line = (code.match(/'B10 买点闸门：[^']*'/) || [''])[0];
 say(b10Line.length > 0, 'boll-signal.js 有 B10 买点闸门 ruleText');
-say(b10Line.includes('涨停价') && b10Line.includes('不标买入'),
-    'B10 规则文案含「涨停价」/「不标买入」');
+say(b10Line.includes('涨停价') && b10Line.includes('买不进') && b10Line.includes('自行决定') &&
+    b10Line.includes('开板') && b10Line.includes('下杀买'),
+    'B10 规则文案含「涨停价」/「此刻买不进」/「自行决定」/「开板」/「下杀买」');
 say(/export function resolveLimitUpPrice\(/.test(code), '存在涨停价纯函数 resolveLimitUpPrice（B10）');
 say(/from '\.\.\/auction\/limit-up\.js'/.test(code) && /getLimitUpPct\(code, name\)/.test(code),
     '涨停幅度复用 auction/limit-up.js#getLimitUpPct（§6 唯一实现，不另抄前缀表）');
@@ -218,8 +219,8 @@ say(test.includes('B9') && test.includes("tier: 'strong'"),
     '单测含 B9 / tier strong（G12 强势股延长监控 / 尾盘兜底）');
 say(test.includes('resolveBollSellTier') && test.includes('attachSellBollTier'),
     '单测含档位判定 resolveBollSellTier / attachSellBollTier（弱票→强势股→普通票）');
-say(test.includes('14.81') && test.includes('limit-up') && test.includes('B10'),
-    '单测含国光电器 12-21 9:33 14.81 = 涨停价 ⇒ 不标买入（G13 · B10 涨停价闸门）');
+say(test.includes('14.81') && test.includes('limit-up') && test.includes('B10') && test.includes('涨停价·看开板'),
+    '单测含国光电器 12-21 9:33 14.81 = 涨停价 ⇒ 买不进自行决定看开板（G13 · B10 涨停价闸门）');
 
 // ── 8. 与选股规则隔离 ─────────────────────────────────────────
 console.log('\n=== 8. 与选股规则隔离 ===');
